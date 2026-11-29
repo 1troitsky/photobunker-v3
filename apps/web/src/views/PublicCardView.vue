@@ -9,6 +9,12 @@ const zoomed=ref(false),days=computed(()=>Math.max(0,Math.ceil((expiresAt.value-
 const zoomTrigger=ref<HTMLButtonElement|null>(null),zoomClose=ref<HTMLButtonElement|null>(null)
 watch(zoomed,open=>{void nextTick(()=>{if(open)zoomClose.value?.focus();else zoomTrigger.value?.focus()})})
 let generation=0,controller:AbortController|null=null,timer:ReturnType<typeof setTimeout>|null=null
+let noticeTimer:ReturnType<typeof setTimeout>|undefined
+function notify(message:string):void{
+  clearTimeout(noticeTimer)
+  notice.value=message
+  noticeTimer=setTimeout(()=>{notice.value=''},2600)
+}
 function clear():void{if(image.value)URL.revokeObjectURL(image.value);image.value='';name.value='';description.value='';expiresAt.value=0;allowDownload.value=false;zoomed.value=false}
 async function load():Promise<void>{
   const epoch=++generation;controller?.abort();controller=new AbortController();if(timer)clearTimeout(timer);loading.value=true
@@ -21,11 +27,11 @@ async function load():Promise<void>{
   }catch{if(epoch===generation)clear()}
   finally{if(epoch===generation)loading.value=false}
 }
-async function copy():Promise<void>{try{await navigator.clipboard.writeText(location.href);notice.value='Ссылка скопирована'}catch{notice.value='Скопируйте ссылку из адресной строки'}}
+async function copy():Promise<void>{try{await navigator.clipboard.writeText(location.href);notify('Ссылка скопирована')}catch{notify('Скопируйте ссылку из адресной строки')}}
 async function share():Promise<void>{if(navigator.share){try{await navigator.share({url:location.href,title:name.value})}catch{}}else await copy()}
 function download():void{if(!image.value||!allowDownload.value||expiresAt.value<=Date.now())return;const a=document.createElement('a');a.href=image.value;a.download='safe-photo.jpg';a.rel='noopener';a.click()}
 watch(()=>route.fullPath,()=>{clear();void load()},{immediate:true})
-onUnmounted(()=>{generation++;controller?.abort();if(timer)clearTimeout(timer);clear()})
+onUnmounted(()=>{clearTimeout(noticeTimer);generation++;controller?.abort();if(timer)clearTimeout(timer);clear()})
 </script>
 
 <template>
@@ -44,10 +50,10 @@ onUnmounted(()=>{generation++;controller?.abort();if(timer)clearTimeout(timer);c
       </div>
     </template>
     <footer class="bottom-brand">Опубликовано через <RouterLink to="/install">{{brand.name}}</RouterLink><span class="copyright">© {{new Date().getFullYear()}} {{brand.name}}</span></footer>
-    <p v-if="notice" role="status">{{notice}}</p>
   </main>
+  <div v-if="notice" class="toast" role="status">{{notice}}</div>
   <div v-if="zoomed&&image" class="lightbox" role="dialog" aria-modal="true" aria-label="Увеличенное фото"
-    data-testid="public-card-lightbox" @keydown.esc.stop.prevent="zoomed=false" @keydown.tab.prevent="zoomClose?.focus()">
+    data-testid="public-card-lightbox" @click.self="zoomed=false" @keydown.esc.stop.prevent="zoomed=false" @keydown.tab.prevent="zoomClose?.focus()">
     <button ref="zoomClose" type="button" class="lightbox-close" aria-label="Закрыть увеличенное фото" @click="zoomed=false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
     <img :src="image" :alt="name" class="safe-media">
   </div>

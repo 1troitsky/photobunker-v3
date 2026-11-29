@@ -1502,7 +1502,7 @@ onUnmounted(()=>{
 <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
 </svg>
 <Teleport :to="cameraModeTarget??'body'" :disabled="!cameraModeTarget">
-<nav class="mode-tabs" aria-label="Режим съёмки" data-testid="camera-mode-tabs">
+<nav class="approved-camera mode-tabs" aria-label="Режим съёмки" data-testid="camera-mode-tabs">
   <button v-for="mode in (['photo','video','audio'] as const)" :key="mode" type="button"
     :class="{active:captureMode===mode}" :aria-pressed="captureMode===mode"
     :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy" @click="captureMode=mode">

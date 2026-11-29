@@ -648,12 +648,12 @@ function replaceShapeMarks(marks:PhotoShapeMark[]):void{
   invalidateTextOutput()
   if(!draggingShape)commitPhotoEdit()
 }
-const shapeTypes:readonly {kind:ShapeKind;label:string;glyph:string}[]=[
-  {kind:'arrow',label:'Стрелка',glyph:'↗'},
-  {kind:'circle',label:'Круг',glyph:'○'},
-  {kind:'square',label:'Квадрат',glyph:'□'},
-  {kind:'triangle',label:'Треугольник',glyph:'△'},
-  {kind:'star',label:'Звезда',glyph:'☆'},
+const shapeTypes:readonly {kind:ShapeKind;label:string}[]=[
+  {kind:'arrow',label:'Стрелка'},
+  {kind:'circle',label:'Круг'},
+  {kind:'square',label:'Квадрат'},
+  {kind:'triangle',label:'Треугольник'},
+  {kind:'star',label:'Звезда'},
 ]
 function addPhotoShape(kind:ShapeKind='arrow'):void{
   if(!cropResult.value||cropBusy.value||showBefore.value
@@ -827,13 +827,13 @@ function commitInlinePhotoText():void{
     inlineTextError.value=explain(e)
   }
 }
-function addPhotoText():void{
-  if(!cropResult.value||cropBusy.value||textMarks.value.length>=MAX_TEXT_MARKS)return
-  const mark:PhotoTextMark={
-    id:crypto.randomUUID(),text:'Надпись',x:10,y:15,size:6,color:'#ffffff',
-  }
-  replaceTextMarks([...textMarks.value,mark])
-  selectedTextId.value=mark.id
+async function beginCenteredPhotoText():Promise<void>{
+  if(photoTool.value!=='text'||!cropResult.value||cropBusy.value||showBefore.value
+    ||inlinePhotoText.value||textMarks.value.length>=MAX_TEXT_MARKS)return
+  inlinePhotoText.value={id:crypto.randomUUID(),text:'',x:50,y:50,size:6,color:'#ffffff'}
+  inlineTextError.value=''
+  await nextTick()
+  inlineTextInput.value?.focus()
 }
 function selectPhotoText(id:string):void{
   if(cropBusy.value)return
@@ -1070,7 +1070,6 @@ function applyPhotoAspect(preset:PhotoAspectPreset):void{
     cropError.value=explain(e)
   }
 }
-function markCropCustom():void{cropAspectPreset.value='custom'}
 function changePhotoRotation(next:CropSelection['turns']):void{
   if(cropBusy.value||preview.value?.type!=='photo')return
   cropTurns.value=next
@@ -1081,11 +1080,6 @@ function changePhotoRotation(next:CropSelection['turns']):void{
 function turnPhoto(delta:-1|1):void{
   const next=((cropTurns.value+delta+4)%4) as CropSelection['turns']
   changePhotoRotation(next)
-}
-function setCropTurns(event:Event):void{
-  const next=Number((event.target as HTMLSelectElement).value)
-  if(next===0||next===1||next===2||next===3)
-    changePhotoRotation(next)
 }
 const audioClipFileName=computed(()=>{
   if(!preview.value||!audioClip.value)return ''
@@ -2307,7 +2301,7 @@ onUnmounted(()=>{
       </div>
       <div v-show="panel!==null||editorMode" class="file-viewer-overlay"
         data-testid="file-viewer-sheet-layer" @click.self="closePanel">
-        <section class="file-viewer-sheet" :class="{'approved-viewer-sheet':!editorMode}"
+        <section class="file-viewer-sheet" :class="{'approved-viewer-sheet':!editorMode,'approved-editor':editorMode}"
           :role="editorMode?undefined:'dialog'"
           :aria-modal="editorMode?undefined:'true'"
           :aria-label="editorMode?undefined:panel==='editor'?'Редактирование файла':'Информация о файле'"
@@ -2318,26 +2312,27 @@ onUnmounted(()=>{
             <button ref="sheetClose" type="button" data-testid="viewer-panel-close"
               aria-label="Закрыть" @click="closePanel">✕</button>
           </header>
-          <div v-else class="file-editor-route-heading">
-            <nav class="file-editor-route-path" aria-label="Путь редактора">
-              <button type="button" @click="cancelEditor" aria-label="Вернуться к файлу">‹</button>
-              <span>Browser<template v-for="(folder,i) in originFolderNames" :key="i"> › {{folder}}</template> › {{preview?.name??'Файл'}}</span>
+          <template v-else>
+            <nav class="path" aria-label="Путь редактора">
+              <button type="button" @click="cancelEditor" aria-label="Назад"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M8 12h12"/></svg></button>
+              <div class="crumbs">
+                <button type="button" @click="router.push('/browser')">Browser</button>
+                <template v-for="(folder,i) in originFolderNames" :key="i"><span>›</span><span>{{folder}}</span></template>
+                <span>›</span><button type="button" @click="cancelEditor">{{preview?.name??'Файл'}}</button>
+              </div>
             </nav>
-            <h1>{{ preview?.type==='photo'?'Редактировать фото':
-              preview?.type==='audio'?'Редактировать аудио':'Редактировать видео' }}</h1>
-            <nav class="file-editor-route-tabs" aria-label="Вкладки редактора"
-              data-testid="file-editor-tabs">
-              <button type="button" :aria-current="editorTab==='info'?'page':undefined"
+            <div class="title"><h1>{{ preview?.type==='photo'?'Редактировать фото':
+              preview?.type==='audio'?'Редактировать аудио':'Редактировать видео' }}</h1></div>
+            <nav class="tabs" aria-label="Вкладки редактора" data-testid="file-editor-tabs">
+              <button type="button" :class="{active:editorTab==='info'}" :aria-current="editorTab==='info'?'page':undefined"
                 @click="selectEditorTab('info')">Информация</button>
-              <button type="button" :aria-current="editorTab==='media'?'page':undefined"
-                @click="selectEditorTab('media')">
-                {{ preview?.type==='photo'?'Фото':preview?.type==='audio'?'Аудио':'Видео' }}
-              </button>
-              <button type="button" :aria-current="editorTab==='review'?'page':undefined"
+              <button type="button" :class="{active:editorTab==='media'}" :aria-current="editorTab==='media'?'page':undefined"
+                @click="selectEditorTab('media')">{{ preview?.type==='photo'?'Фото':preview?.type==='audio'?'Аудио':'Видео' }}</button>
+              <button type="button" :class="{active:editorTab==='review'}" :aria-current="editorTab==='review'?'page':undefined"
                 @click="selectEditorTab('review')">Проверка</button>
             </nav>
-          </div>
-          <div ref="editorBody" class="file-viewer-sheet-body">
+          </template>
+          <div ref="editorBody" class="file-viewer-sheet-body" :class="{scroll:editorMode}">
             <p v-if="editorMode&&busy" role="status" class="file-viewer-wait">
               Открываем защищённый файл…
             </p>
@@ -2346,7 +2341,7 @@ onUnmounted(()=>{
               Для редактирования требуется подтверждённая сессия.
             </p>
             <div v-show="panel==='editor'||(editorMode&&editorTab==='media')"
-              class="file-viewer-editor-sections">
+              class="file-viewer-editor-sections" :class="{page:editorMode}">
               <div v-if="editorMode&&fileUrl&&preview" class="file-editor-source" :class="{'photo-source':preview.type==='photo'}"
                 data-testid="file-editor-source">
                 <img v-if="preview.type==='photo'" ref="photoElement"
@@ -2363,9 +2358,9 @@ onUnmounted(()=>{
                   data-testid="file-viewer-audio"/>
               </div>
       <section v-if="preview?.type==='photo'&&fileUrl"
-        class="file-viewer-photo-editor" data-testid="file-viewer-photo-editor">
+        class="file-viewer-photo-editor workspace" data-testid="file-viewer-photo-editor">
         <div v-show="!cropResult&&!showBefore"
-          class="file-viewer-still-preview" data-testid="file-viewer-photo-live-region">
+          class="file-viewer-still-preview stage" data-testid="file-viewer-photo-live-region">
           <canvas ref="livePreviewCanvas" v-show="livePreviewReady"
             data-testid="file-viewer-photo-live-preview"
             role="img" aria-label="Предпросмотр фото с текущими настройками и слоями"
@@ -2373,15 +2368,17 @@ onUnmounted(()=>{
           <p v-if="livePreviewError" role="alert"
             data-testid="file-viewer-photo-live-error">{{ livePreviewError }}</p>
         </div>
-        <div v-if="cropResult&&cropUrl" class="file-viewer-still-preview">
+        <div v-if="cropResult&&cropUrl" class="file-viewer-still-preview stage">
           <div class="file-viewer-photo-composition-wrap">
             <div ref="photoComposition" class="file-viewer-photo-composition"
               data-testid="file-viewer-photo-composition">
               <img :src="showBefore?fileUrl:(composedPhotoUrl||cropUrl)"
                 :alt="showBefore?(preview?.name??'Исходное фото'):croppedFileName"
                 data-testid="file-viewer-crop-preview" draggable="false"
-                :class="{'file-viewer-photo-text-target':!activePaintTool&&!showBefore}"
-                @click="beginInlinePhotoTextAt">
+                :class="{'file-viewer-photo-text-target':photoTool==='text'&&!showBefore}"
+                @click="beginInlinePhotoTextAt" :tabindex="photoTool==='text'&&!showBefore?0:undefined"
+                :role="photoTool==='text'&&!showBefore?'button':undefined"
+                @keydown.enter.prevent="beginCenteredPhotoText" @keydown.space.prevent="beginCenteredPhotoText">
               <template v-if="!showBefore&&!composedPhotoUrl">
                 <svg v-for="shape in shapeMarks" :key="shape.id"
                   class="file-viewer-photo-shape-layer"
@@ -2482,177 +2479,111 @@ onUnmounted(()=>{
           </div>
         </div>
         <img v-if="showBefore&&!cropResult" :src="fileUrl" :alt="preview.name"
-          class="editor-original-preview" draggable="false">
-        <div class="file-viewer-photo-history-bar"
-          data-testid="file-viewer-photo-history-bar">
-          <button type="button" data-testid="file-viewer-photo-compare"
-            :disabled="!editorMediaUnsaved||cropBusy" :aria-pressed="showBefore"
-            @click="toggleBeforeAfter">
-            {{ showBefore?'Показать после':'До / После' }}
-          </button>
-          <button type="button" data-testid="file-viewer-photo-undo"
-            :disabled="showBefore||!canUndoPhoto||cropBusy"
-            @click="travelPhotoEdit(-1)">↶ Отменить</button>
-          <button type="button" data-testid="file-viewer-photo-redo"
-            :disabled="showBefore||!canRedoPhoto||cropBusy"
-            @click="travelPhotoEdit(1)">Повторить ↷</button>
-          <button type="button" data-testid="file-viewer-photo-reset"
-            :disabled="cropBusy||!editorMediaUnsaved"
-            @click="resetPhotoDraft">Отменить изменения</button>
+          class="editor-original-preview stage" draggable="false">
+        <div class="photo-actions" data-testid="file-viewer-photo-history-bar">
+          <div class="left">
+            <button type="button" data-testid="file-viewer-photo-undo" aria-label="Назад" title="Назад"
+              :disabled="showBefore||!canUndoPhoto||cropBusy" @click="travelPhotoEdit(-1)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
+            <button type="button" data-testid="file-viewer-photo-redo" aria-label="Вперёд" title="Вперёд"
+              :disabled="showBefore||!canRedoPhoto||cropBusy" @click="travelPhotoEdit(1)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 14 5-5 5 5M20 9H10a6 6 0 0 0 0 12h2"/></svg></button>
+            <button type="button" data-testid="file-viewer-photo-reset" :disabled="cropBusy||!editorMediaUnsaved"
+              @click="resetPhotoDraft">Отменить изменения</button>
+          </div>
+          <button type="button" class="compare" data-testid="file-viewer-photo-compare"
+            :disabled="!editorMediaUnsaved||cropBusy" :class="{active:showBefore}" :aria-pressed="showBefore"
+            @click="toggleBeforeAfter"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>До / После</button>
         </div>
         <nav class="tooltabs" aria-label="Инструменты фото">
           <button v-for="tool in photoTools" :key="tool.id" type="button"
             :class="{active:photoTool===tool.id}" :aria-pressed="photoTool===tool.id"
             :disabled="cropBusy" @click="selectPhotoTool(tool.id)">{{tool.label}}</button>
         </nav>
-        <div v-show="photoTool==='frame'" class="editor-toolbody">
-        <div class="file-viewer-photo-aspects"
-          data-testid="file-viewer-crop-aspects" aria-label="Пропорции кадра">
-          <span>Пропорции</span>
+        <div class="toolbody" v-show="photoTool==='frame'||photoTool==='color'">
+          <div class="toolpane" v-show="photoTool==='frame'">
+            <div class="field" data-testid="file-viewer-crop-aspects"><span>Пропорции</span><div class="choices">
           <button type="button" data-testid="file-viewer-aspect-original"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='original'"
+            :disabled="cropBusy" :class="{active:cropAspectPreset==='original'}" :aria-pressed="cropAspectPreset==='original'"
             @click="applyPhotoAspect('original')">Исходные</button>
           <button type="button" data-testid="file-viewer-aspect-square"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='1:1'"
+            :disabled="cropBusy" :class="{active:cropAspectPreset==='1:1'}" :aria-pressed="cropAspectPreset==='1:1'"
             @click="applyPhotoAspect('1:1')">1:1</button>
           <button type="button" data-testid="file-viewer-aspect-four-three"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='4:3'"
+            :disabled="cropBusy" :class="{active:cropAspectPreset==='4:3'}" :aria-pressed="cropAspectPreset==='4:3'"
             @click="applyPhotoAspect('4:3')">4:3</button>
           <button type="button" data-testid="file-viewer-aspect-sixteen-nine"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='16:9'"
+            :disabled="cropBusy" :class="{active:cropAspectPreset==='16:9'}" :aria-pressed="cropAspectPreset==='16:9'"
             @click="applyPhotoAspect('16:9')">16:9</button>
-        </div>
-        <div class="file-viewer-crop-controls">
-          <label>Слева · {{ cropLeft }}%
-            <input v-model.number="cropLeft" type="range" min="0" step="1"
-              :max="100-cropWidth" data-testid="file-viewer-crop-left" @input="markCropCustom">
+            </div></div>
+            <div class="field"><span>Поворот</span><div class="choices">
+              <button type="button" data-testid="file-viewer-rotate-left" :disabled="cropBusy" @click="turnPhoto(-1)">↶ −90°</button>
+              <strong class="rotation">{{cropTurns*90}}°</strong>
+              <button type="button" data-testid="file-viewer-rotate-right" :disabled="cropBusy" @click="turnPhoto(1)">+90° ↷</button>
+            </div></div>
+          </div>
+          <div class="toolpane" v-show="photoTool==='color'">
+          <label class="slider"><span>Яркость <strong>{{ photoBrightness }}%</strong></span>
+            <input v-model.number="photoBrightness" :style="{'--fill':photoBrightness/2+'%'}" type="range" min="0" max="200"
+              step="1" data-testid="file-viewer-photo-brightness">
           </label>
-          <label>Сверху · {{ cropTop }}%
-            <input v-model.number="cropTop" type="range" min="0" step="1"
-              :max="100-cropHeight" data-testid="file-viewer-crop-top" @input="markCropCustom">
+          <label class="slider"><span>Контраст <strong>{{ photoContrast }}%</strong></span>
+            <input v-model.number="photoContrast" :style="{'--fill':photoContrast/2+'%'}" type="range" min="0" max="200"
+              step="1" data-testid="file-viewer-photo-contrast">
           </label>
-          <label>Ширина · {{ cropWidth }}%
-            <input v-model.number="cropWidth" type="range" min="10" step="1"
-              :max="100-cropLeft" data-testid="file-viewer-crop-width" @input="markCropCustom">
+          <label class="slider"><span>Насыщенность <strong>{{ photoSaturation }}%</strong></span>
+            <input v-model.number="photoSaturation" :style="{'--fill':photoSaturation/2+'%'}" type="range" min="0" max="200"
+              step="1" data-testid="file-viewer-photo-saturation">
           </label>
-          <label>Высота · {{ cropHeight }}%
-            <input v-model.number="cropHeight" type="range" min="10" step="1"
-              :max="100-cropTop" data-testid="file-viewer-crop-height" @input="markCropCustom">
-          </label>
-          <label>Поворот
-            <select :value="cropTurns" data-testid="file-viewer-crop-turn"
-              @change="setCropTurns">
-              <option value="0">0°</option>
-              <option value="1">90°</option>
-              <option value="2">180°</option>
-              <option value="3">270°</option>
-            </select>
-          </label>
-        </div>
-        <div class="file-viewer-photo-rotate-controls">
-          <button type="button" data-testid="file-viewer-rotate-left"
-            :disabled="cropBusy" @click="turnPhoto(-1)">−90°</button>
-          <span>Поворот: {{ cropTurns*90 }}°</span>
-          <button type="button" data-testid="file-viewer-rotate-right"
-            :disabled="cropBusy" @click="turnPhoto(1)">+90°</button>
-        </div>
-        </div>
-        <div v-show="photoTool==='color'" class="editor-toolbody">
-        <div class="file-viewer-crop-controls">
-          <label>Яркость · {{ photoBrightness }}%
-            <input v-model.number="photoBrightness" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-brightness">
-          </label>
-          <label>Контраст · {{ photoContrast }}%
-            <input v-model.number="photoContrast" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-contrast">
-          </label>
-          <label>Насыщенность · {{ photoSaturation }}%
-            <input v-model.number="photoSaturation" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-saturation">
-          </label>
-        </div>
+          </div>
         </div>
         <template v-if="cropResult&&cropUrl">
           <div v-if="!showBefore" class="file-viewer-photo-text-editor" v-show="photoTool==='draw'"
             data-testid="file-viewer-photo-draw-editor">
-            <div class="file-viewer-photo-text-head">
-              <strong>Рисовать ({{ strokeMarks.length }}/{{ MAX_PHOTO_STROKES }})</strong>
-            </div>
-            <div class="file-viewer-photo-draw-tools" role="group"
+
+            <div class="icon-tools three" role="group"
               aria-label="Инструменты рисования"
               data-testid="file-viewer-photo-draw-tools">
               <button type="button" data-testid="file-viewer-tool-brush"
-                :class="{selected:activePaintTool==='brush'}"
+                :class="{active:activePaintTool==='brush'}"
                 :aria-pressed="activePaintTool==='brush'"
                 :disabled="cropBusy" @click="choosePhotoTool('brush')">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round"
-                  stroke-linejoin="round" aria-hidden="true">
-                  <path d="M15 5 19 1l4 4-4 4"/>
-                  <path d="M15 5 6 14c-1.6 1.6-1 4.6-4 8 4-1 6.4-1.9 8-4l9-9"/>
-                </svg>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5 5 5-8 8-5-5zM13 6l3-3 5 5-3 3M5 16c-3 0-3 4-3 5 3 0 7 0 7-4"/></svg>
                 <span>Кисть</span>
               </button>
               <button type="button" data-testid="file-viewer-tool-pencil"
-                :class="{selected:activePaintTool==='pencil'}"
+                :class="{active:activePaintTool==='pencil'}"
                 :aria-pressed="activePaintTool==='pencil'"
                 :disabled="cropBusy" @click="choosePhotoTool('pencil')">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round"
-                  stroke-linejoin="round" aria-hidden="true">
-                  <path d="m15 5 4 4"/>
-                  <path d="M3 21 5 15 16 4a3 3 0 0 1 4 4L9 19l-6 2z"/>
-                </svg>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 21 4-1 13-13-3-3L4 17zM15 6l3 3M3 21l1-4"/></svg>
                 <span>Карандаш</span>
               </button>
               <button type="button" data-testid="file-viewer-tool-eraser"
-                :class="{selected:activePaintTool==='eraser'}"
+                :class="{active:activePaintTool==='eraser'}"
                 :aria-pressed="activePaintTool==='eraser'"
                 :disabled="cropBusy" @click="choosePhotoTool('eraser')">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round"
-                  stroke-linejoin="round" aria-hidden="true">
-                  <path d="m14 3 8 8-9 9H7l-5-5L14 3z"/>
-                  <path d="m9 8 8 8M13 20h9"/>
-                </svg>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 4 12 12-5 5H9L2 14zM5 17l9-9M9 21h12"/></svg>
                 <span>Ластик</span>
               </button>
             </div>
-            <div class="file-viewer-photo-text-settings file-viewer-photo-paint-settings"
+            <div class="settings-row"
               data-testid="file-viewer-photo-paint-settings">
-              <label>Цвет
+              <label class="color-field">Цвет
                 <input type="color" :value="paintColor"
                   :disabled="cropBusy" data-testid="file-viewer-paint-color"
                   @input="setPaintColor">
               </label>
-              <label>Толщина · {{ paintWidth }}
+              <label class="slider">Толщина
                 <input type="range" min="2" max="36" step="1"
                   :value="paintWidth" :disabled="cropBusy"
                   data-testid="file-viewer-paint-width"
                   @input="setPaintWidth">
               </label>
             </div>
-            <p class="muted">Выберите инструмент и рисуйте на фотографии.
-              Ластик стирает только нанесённые штрихи, не оригинал,
-              текст или фигуры. Рисунок хранится только в памяти
-              до зашифрованного сохранения копии.</p>
+
           </div>
           <div v-if="!showBefore" class="file-viewer-photo-text-editor" v-show="photoTool==='text'"
             data-testid="file-viewer-photo-text-editor">
-            <div class="file-viewer-photo-text-head">
-              <strong>Надписи ({{ textMarks.length }}/{{ MAX_TEXT_MARKS }})</strong>
-              <button type="button" data-testid="file-viewer-add-text"
-                :disabled="cropBusy||textMarks.length>=MAX_TEXT_MARKS"
-                @click="addPhotoText">Добавить текст</button>
-            </div>
-            <p v-if="!textMarks.length" class="muted">
-              Нажми на фотографию, чтобы добавить текст. Пустая надпись
-              не создаётся. Для отмены ввода нажмите Escape.
-            </p>
-            <p v-else class="muted">Нажмите на свободную область фотографии,
-              чтобы создать ещё одну надпись. Двойное нажатие по существующей
-              надписи открывает редактирование прямо на изображении.</p>
+            <div class="text-head"><strong>Надписи</strong><small>{{textMarks.length}}</small></div>
+            <div v-if="!textMarks.length" class="text-empty">Нажми на фотографию, чтобы добавить текст.</div>
             <p v-if="inlineTextError" role="alert" class="error-text"
               data-testid="file-viewer-inline-text-error">{{ inlineTextError }}</p>
             <div v-for="(mark,index) in textMarks" :key="mark.id"
@@ -2679,14 +2610,14 @@ onUnmounted(()=>{
                   :disabled="cropBusy" data-testid="file-viewer-edit-text"
                   @input="setTextValue"/>
               </label>
-              <div class="file-viewer-photo-text-color-size"
+              <div class="settings-row"
                 data-testid="file-viewer-text-color-size">
-                <label>Цвет
+                <label class="color-field">Цвет
                   <input type="color" :value="selectedText.color"
                     :disabled="cropBusy" data-testid="file-viewer-text-color"
                     @input="setTextColor">
                 </label>
-                <label>Размер · {{ selectedText.size }}% ширины кадра
+                <label class="slider">Размер
                   <input type="range" min="2" max="12" step="1"
                     :value="selectedText.size" :disabled="cropBusy"
                     data-testid="file-viewer-text-size"
@@ -2718,10 +2649,10 @@ onUnmounted(()=>{
             <p v-if="!shapeMarks.length" class="muted">Выберите одну из пяти
               фигур: она появится на фотографии. Положение и размер можно
               изменить на изображении или в полях ниже.</p>
-            <div class="file-viewer-shape-choices" role="group"
+            <div class="icon-tools five" role="group"
               aria-label="Фигуры" data-testid="file-viewer-shape-choices">
               <button v-for="kind in shapeTypes" :key="kind.kind"
-                type="button" class="file-viewer-shape-choice"
+                type="button" :class="{active:selectedShape?.kind===kind.kind}"
                 :data-testid="'file-viewer-shape-type-'+kind.kind"
                 :aria-label="kind.label"
                 :title="kind.label"
@@ -2729,7 +2660,11 @@ onUnmounted(()=>{
                 :disabled="cropBusy||showBefore||(
                   !selectedShape&&shapeMarks.length>=MAX_SHAPE_MARKS)"
                 @click="choosePhotoShapeKind(kind.kind)">
-                <span aria-hidden="true" class="file-viewer-shape-glyph">{{kind.glyph}}</span>
+                <svg v-if="kind.kind==='arrow'" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20 20 4M11 4h9v9"/></svg>
+                <svg v-if="kind.kind==='circle'" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
+                <svg v-if="kind.kind==='square'" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
+                <svg v-if="kind.kind==='triangle'" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 22 21H2z"/></svg>
+                <svg v-if="kind.kind==='star'" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1z"/></svg>
                 <span class="file-viewer-shape-label">{{kind.label}}</span>
               </button>
             </div>
@@ -3035,28 +2970,33 @@ onUnmounted(()=>{
           {{ stillError }}</p>
       </section>
             </div>
-            <div v-show="panel==='info'||(editorMode&&editorTab==='info')">
+            <div v-show="panel==='info'||(editorMode&&editorTab==='info')" :class="{page:editorMode}">
       <section v-if="editorMode&&preview"
         class="file-editor-private-copy" data-testid="file-editor-private-copy">
-        <h2>Информация</h2>
         <template v-if="personalCopyEligible">
-          <label for="personal-copy-name">Название файла</label>
+          <div class="panel">
+          <label class="field">Название
           <input id="personal-copy-name" v-model="privateCopyDraft.name"
             type="text" maxlength="160" autocomplete="off"
-            :disabled="privateCopyBusy" data-testid="private-copy-name"/>
-          <label for="personal-copy-description">Описание</label>
+            :disabled="privateCopyBusy" data-testid="private-copy-name"/></label>
+          <label class="field">Описание
           <textarea id="personal-copy-description"
             v-model="privateCopyDraft.description" rows="3"
             maxlength="4000" :disabled="privateCopyBusy"
-            data-testid="private-copy-description"/>
-          <label for="personal-copy-category">Категория</label>
+            data-testid="private-copy-description"/></label>
+          <label class="field">GPS координаты
+            <input :value="preview.gps?formatGPS(preview.gps):'—'" readonly>
+          </label>
+          </div>
+          <div class="panel"><strong class="panel-title">Категория и теги</strong>
+          <label class="field">Категория
           <input id="personal-copy-category" v-model="privateCopyDraft.category"
             maxlength="64" autocomplete="off" :disabled="privateCopyBusy"
-            data-testid="private-copy-category"/>
+            data-testid="private-copy-category"/></label>
           <span class="file-editor-private-tag-label">Теги</span>
-          <div class="file-editor-private-tags" data-testid="private-copy-tags">
+          <div class="chips" data-testid="private-copy-tags">
             <span v-for="(tag,index) in privateCopyDraft.tags" :key="tag"
-              class="file-editor-private-tag">
+              class="chip">
               <button type="button" :disabled="privateCopyBusy"
                 :aria-label="'Изменить тег '+tag"
                 @click="openPrivateTagEditor(index)">{{ tag }}</button>
@@ -3064,11 +3004,11 @@ onUnmounted(()=>{
                 :aria-label="'Удалить тег '+tag"
                 @click="removePrivateTag(index)">×</button>
             </span>
-            <button type="button" :disabled="privateCopyBusy
-              ||privateCopyDraft.tags.length>=12" class="file-editor-add-tag"
-              data-testid="private-copy-add-tag"
-              @click="openPrivateTagEditor(null)">Добавить / выбрать тег</button>
           </div>
+            <button type="button" :disabled="privateCopyBusy
+              ||privateCopyDraft.tags.length>=12" class="picker"
+              data-testid="private-copy-add-tag"
+              @click="openPrivateTagEditor(null)"><svg viewBox="0 0 24 24"><path d="m3 12 9-9h8l1 1v8l-9 9z"/><circle cx="16" cy="8" r="1"/></svg>Добавить / выбрать тег<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
           <div v-if="privateTagForm" class="file-editor-private-tag-form"
             data-testid="private-copy-tag-editor">
             <label for="personal-copy-tag-text">
@@ -3081,6 +3021,7 @@ onUnmounted(()=>{
               <button type="button" @click="commitPrivateTag">Готово</button>
               <button type="button" @click="closePrivateTagEditor">Отмена</button>
             </div>
+          </div>
           </div>
           <p v-if="privateCopyChanged&&!privateCopyValidation"
             class="error-text" data-testid="private-copy-invalid">
@@ -3126,16 +3067,18 @@ onUnmounted(()=>{
         </dl>
       </div>
             </div>
-            <section v-if="editorMode" v-show="editorTab==='review'"
-              class="file-editor-review" data-testid="file-editor-review">
-              <h2>Проверка куратором</h2>
-              <p>Решения куратора требуют подтверждённых ролей, политики задания
-                и серверного аудита. Этот раздел пока доступен только для просмотра.</p>
-              <div class="file-editor-review-controls">
-                <button disabled type="button">Принять</button>
-                <button disabled type="button">Исправить</button>
-                <button disabled type="button">Переснять</button>
-                <button disabled type="button">Отклонить</button>
+            <section v-if="editorMode" v-show="editorTab==='review'" class="page" data-testid="file-editor-review">
+              <div class="panel">
+                <strong class="panel-title">Проверка куратором</strong>
+                <div class="field"><span>Решение</span>
+                  <div class="decisions">
+                    <button disabled type="button"><i class="dot green"></i>Принять</button>
+                    <button disabled type="button"><i class="dot"></i>Исправить</button>
+                    <button disabled type="button"><i class="dot blue"></i>Переснять</button>
+                    <button disabled type="button"><i class="dot red"></i>Отклонить</button>
+                  </div>
+                </div>
+                <p class="hint">Этот раздел пока доступен только для просмотра.</p>
               </div>
             </section>
           </div>
@@ -3175,3 +3118,5 @@ onUnmounted(()=>{
 </template>
 
 <style scoped src="../features/browser/ui/ViewerFieldwork.css"></style>
+
+<style scoped src="../ui/approved/photo-editor.css"></style>

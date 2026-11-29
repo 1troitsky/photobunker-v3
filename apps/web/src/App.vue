@@ -122,19 +122,13 @@ const dock = computed(() => displayedDock.value
     <header class="shell-header app-header">
       <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" aria-label="Назад к заданиям" @click="router.push('/assignments')">‹</button>
       <span class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <div class="brand-copy brand-state">
+      <RouterLink to="/notifications" class="brand-copy brand-state shell-status-link"
+        data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
+        aria-label="Открыть локальные уведомления" title="Уведомления аккаунта">
         <strong>{{ brand.name }}</strong>
-        <!-- The accepted Shell status opens the currently implemented,
-             owner-key-encrypted local event inbox. This is NOT a complete
-             server-operation journal or a promise of push delivery. -->
-        <RouterLink to="/notifications" class="shell-status-link"
-          data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" aria-label="Открыть локальные уведомления"
-          title="Уведомления аккаунта">
-          <small><span class="state-led status-dot"
-            :class="{'session-online':sessionDisplayedOnline}"
-            aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?'В работе':'Нет сети'):'Без аккаунта'}}</small>
-        </RouterLink>
-      </div>
+        <small><span class="state-led status-dot" :class="{'session-online':sessionDisplayedOnline}"
+          aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?'В работе':'Нет сети'):'Без аккаунта'}}</small>
+      </RouterLink>
       <RouterLink v-if="verifiedPlan&&route.path.startsWith('/settings')"
         to="/settings/payments" class="shell-plan-pill" data-testid="verified-plan-link">
         Тариф: {{verifiedPlan}}

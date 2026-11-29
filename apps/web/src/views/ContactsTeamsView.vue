@@ -539,7 +539,7 @@ onUnmounted(()=>{
               <small v-if="team.description">{{team.description}}</small>
               <span class="item-sub">
                 <span class="mini-stack">
-                  <span class="mini-avatar avatar-moss">Вы</span>
+                  <span class="mini-avatar avatar-gray" title="Вы">Вы</span>
                   <span v-for="id in teamAvatars[team.teamId]?.slice(0,3)" :key="id" class="mini-avatar avatar-gray" :title="participantName(id)">{{participantName(id).charAt(0).toUpperCase()}}</span>
                 </span>
                 <span>{{team.memberCount}} участников</span>
@@ -552,7 +552,7 @@ onUnmounted(()=>{
             <button type="button" class="item-main" @click="openJoinedTeam(team.teamId)">
               <strong>{{team.name}}</strong>
               <small v-if="team.description">{{team.description}}</small>
-              <span class="item-sub"><span class="mini-stack"><span class="mini-avatar avatar-moss">Вы</span></span>
+              <span class="item-sub"><span class="mini-stack"><span class="mini-avatar avatar-gray" :title="participantName(team.ownerAccountId)">{{participantName(team.ownerAccountId).replace(/^#/,'').slice(0,2).toUpperCase()}}</span><span class="mini-avatar avatar-gray" title="Вы">Вы</span></span>
                 <span>{{teamRoleOptions.find(role=>role.value===team.role)?.label}}<template v-if="!team.verifiedOnline"> · Локальная копия</template></span>
               </span>
             </button>
