@@ -47,7 +47,7 @@ export function editorDraftFromListing(row:AssignmentListing):EditorDraft{
   }
 }
 function positiveGoal(value:string,max:number):number|null{
-  if(value.trim()==='')return null
+  if(String(value).trim()==='')return null
   const n=Number(value)
   if(!Number.isInteger(n)||n<1||n>max)throw Error('assignment.invalid_goal')
   return n
@@ -62,8 +62,8 @@ function advanced(categories:string,tags:string):{
   allowedCategories:string[];requiredTags:string[]
 }{
   return {
-    allowedCategories:parseRulesCsv(categories,16,64),
-    requiredTags:parseRulesCsv(tags,12,48),
+    allowedCategories:parseRulesCsv(categories.replace(/\r?\n/g,','),16,64),
+    requiredTags:parseRulesCsv(tags.replace(/\r?\n/g,','),12,48),
   }
 }
 export function buildEditorPolicy(draft:EditorDraft):Parameters<typeof queueAssignmentPolicyChange>[1]{

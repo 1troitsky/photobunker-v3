@@ -10,14 +10,43 @@ if [[ -f "$DIR/project-name" ]]; then
   [[ "$persisted_project" =~ ^[a-z0-9][a-z0-9_-]{1,62}$ ]] || fail "Invalid saved Compose project name"
   export PB3_COMPOSE_PROJECT="${PB3_COMPOSE_PROJECT:-$persisted_project}"
 fi
-[[ "$(uname -s)" == Darwin ]] || fail "macOS required"
-command -v docker >/dev/null || fail "Install OrbStack or Docker Desktop"
+os="$(uname -s)"
+case "$os" in
+  Darwin|Linux) ;;
+  *) fail "macOS or Linux required";;
+esac
+command -v docker >/dev/null || fail "Install Docker with Docker Compose v2"
 command -v openssl >/dev/null || fail "openssl missing"
-docker info >/dev/null 2>&1 || fail "Start OrbStack or Docker Desktop first"
+docker info >/dev/null 2>&1 || fail "Start Docker and check access to the Docker daemon"
 docker compose version >/dev/null || fail "Docker Compose v2 required"
 [[ -f "$ROOT/apps/api/artisan" && -f "$ROOT/apps/web/vite.config.ts" ]] ||
   fail "Unpack the FULL PB3 repository, not the launcher-only archive"
 cd "$ROOT"
+source "$DIR/original-local-stack.sh"
+port_owners="$(docker ps --format '{{.Ports}} {{.Label "com.docker.compose.project"}}' | awk '/:5173->/{print $NF}')"
+if [[ -f "$original_config" ]]; then
+  expected_project=pb3-local
+else
+  expected_project="${PB3_COMPOSE_PROJECT:-pb3-local-real}"
+fi
+while IFS= read -r project; do
+  [[ -z "$project" || "$project" == "$expected_project" ]] || fail "Port 5173 belongs to $project"
+done <<< "$port_owners"
+if [[ -f "$original_config" ]]; then
+  command -v pnpm >/dev/null || fail "Install pnpm to build the frontend"
+  pnpm build
+  "${original_dc[@]}" start
+  for n in $(seq 1 60); do
+    if curl -fsS --max-time 2 http://127.0.0.1:5173/api/readyz >/dev/null &&
+       curl -fsS --max-time 2 http://127.0.0.1:5173/ >/dev/null; then
+      echo "PhotoBunker PB3 running: http://127.0.0.1:5173"
+      if [[ "$os" == Darwin && "${PB3_OPEN_BROWSER:-1}" == 1 ]]; then open "http://127.0.0.1:5173"; fi
+      exit 0
+    fi
+    sleep 1
+  done
+  fail "pb3-local is not ready"
+fi
 secrets="$DIR/secrets.env"
 conf="$DIR/garage.toml"
 if [[ ! -e "$secrets" ]]; then
@@ -109,4 +138,4 @@ done
 if [[ "$ready" != 1 ]]; then dc logs --tail 100 api web; fail "App not ready"; fi
 echo "PhotoBunker PB3 running: http://127.0.0.1:5173"
 echo "Do not delete Docker volumes unless you intend to destroy local encrypted data."
-if [[ "${PB3_OPEN_BROWSER:-1}" == 1 ]]; then open "http://127.0.0.1:5173"; fi
+if [[ "$os" == Darwin && "${PB3_OPEN_BROWSER:-1}" == 1 ]]; then open "http://127.0.0.1:5173"; fi

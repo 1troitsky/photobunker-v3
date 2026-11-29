@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatGPS } from '../ui/fieldwork/format-gps'
 import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
@@ -106,10 +107,34 @@ const route=useRoute()
 const router=useRouter()
 const editorMode=computed(()=>route.name==='browser-editor')
 const editorTab=ref<'info'|'media'|'review'>(
-  editorMode.value&&route.query.tab==='info'?'info':'media',
+  route.query.tab==='media'?'media':'info',
 )
+const photoTools=[
+  {id:'frame',label:'Кадр'},{id:'color',label:'Цвет'},{id:'draw',label:'Рисовать'},
+  {id:'text',label:'Текст'},{id:'shape',label:'Фигуры'},
+] as const
+type PhotoTool=typeof photoTools[number]['id']
+const photoTool=ref<PhotoTool>('frame')
+const photoDimensions=ref('')
+function updatePhotoDimensions(event:Event):void{
+  const image=event.currentTarget
+  if(image instanceof HTMLImageElement&&image.currentSrc===fileUrl.value)
+    photoDimensions.value=`${image.naturalWidth} × ${image.naturalHeight}`
+}
+async function selectPhotoTool(tool:PhotoTool):Promise<void>{
+  if(inlinePhotoText.value)commitInlinePhotoText()
+  if(inlinePhotoText.value)return
+  photoTool.value=tool
+  if(tool!=='draw')activePaintTool.value=null
+  if(tool==='draw'||tool==='text'||tool==='shape'){
+    if(showBefore.value)showBefore.value=false
+    if(!cropResult.value)await createCroppedPhoto()
+    if(photoTool.value==='draw'&&cropResult.value&&!activePaintTool.value)choosePhotoTool('brush')
+  }
+}
 const editorBody=ref<HTMLElement|null>(null)
 function selectEditorTab(tab:'info'|'media'|'review'):void{
+  if(cropBusy.value||privateCopyBusy.value)return
   editorTab.value=tab
   nextTick(()=>{if(editorBody.value)editorBody.value.scrollTop=0})
 }
@@ -121,10 +146,10 @@ async function openPanel(kind:'info'|'editor'):Promise<void>{
   if(!fileUrl.value||!preview.value)return
   if(kind==='editor'){
     if(!current.value)return
-    editorTab.value='media'
+    editorTab.value=preview.value.type==='photo'?'info':'media'
     await router.push({name:'browser-editor',params:{
       protocol:current.value.protocol,id:current.value.id,
-    }})
+    },query:preview.value.type==='photo'?{}:{tab:'media'}})
     return
   }
   panelOpener=document.activeElement instanceof HTMLElement
@@ -172,10 +197,14 @@ const photoAdjustments=computed<PhotoAdjustments>(()=>({
   brightness:photoBrightness.value,contrast:photoContrast.value,
   saturation:photoSaturation.value,
 }))
-const cropSelection=computed<CropSelection>(()=>({
-  left:cropLeft.value,top:cropTop.value,
-  width:cropWidth.value,height:cropHeight.value,turns:cropTurns.value,
-}))
+const cropSelection=computed<CropSelection>(()=>{
+  const aspect=cropAspectPreset.value
+  return {
+    left:cropLeft.value,top:cropTop.value,
+    width:cropWidth.value,height:cropHeight.value,turns:cropTurns.value,
+    aspect:aspect==='original'||aspect==='custom'?undefined:aspect,
+  }
+})
 const cropResult=ref<CroppedPhoto|null>(null)
 const showBefore=ref(false)
 const cropUrl=ref('')
@@ -311,11 +340,39 @@ function resetPrivateCopyDraft():void{
 }
 const personalCopyEligible=computed(()=>{
   const target=current.value,source=preview.value
-  if(!target||target.protocol!=='media'||!source||source.origin!=='local'
+  if(!target||!source||source.origin!=='local'
     ||!activeSession.value||!fileBlob.value||!fileUrl.value)return false
+  if(target.protocol==='photo')return photoLocal.value.some(row=>row.photoId===target.id
+    &&mayCopyPersonalMediaSource(row))
   return mediaLocal.value.some(row=>row.mediaId===target.id
     &&mayCopyPersonalMediaSource(row))
 })
+const canCopyPhoto=computed(()=>personalCopyEligible.value&&preview.value?.type==='photo'
+  &&!!photoDimensions.value&&typeof ClipboardItem!=='undefined'&&!!navigator.clipboard?.write)
+async function copyViewerPhoto():Promise<void>{
+  const image=photoElement.value
+  const session=activeSession.value
+  const epoch=fileEpoch
+  if(!canCopyPhoto.value||!image||image.currentSrc!==fileUrl.value||!session)return
+  error.value='';notice.value=''
+  try{
+    const scale=Math.min(1,2048/Math.max(image.naturalWidth,image.naturalHeight))
+    const canvas=document.createElement('canvas')
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale))
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale))
+    const context=canvas.getContext('2d')
+    if(!context)throw Error('canvas unavailable')
+    context.drawImage(image,0,0,canvas.width,canvas.height)
+    const png=new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>{
+      if(blob&&sameSession(session,epoch)&&canCopyPhoto.value)resolve(blob)
+      else reject(Error('copy source unavailable'))
+    },'image/png'))
+    await navigator.clipboard.write([new ClipboardItem({'image/png':png})])
+    if(sameSession(session,epoch))notice.value='Фото скопировано.'
+  }catch{
+    if(sameSession(session,epoch))error.value='Не удалось скопировать фото.'
+  }
+}
 const privateCopyChanged=computed(()=>!!preview.value
   &&!privateCopySavedId.value
   &&isPersonalMediaCopyChanged(
@@ -454,8 +511,19 @@ function travelPhotoEdit(delta:-1|1):void{
   if(!shapeMarks.value.some(mark=>mark.id===selectedShapeId.value))
     selectedShapeId.value=null
   invalidateTextOutput()
-  if(changeView)
-    cropNotice.value='Кадр и цвет восстановлены из истории. Создайте JPEG-предпросмотр перед сохранением.'
+  if(changeView&&(photoTool.value==='draw'||photoTool.value==='text'||photoTool.value==='shape'))
+    void createCroppedPhoto()
+}
+function resetPhotoDraft():void{
+  if(cropBusy.value||!editorMediaUnsaved.value||!window.confirm('Отменить изменения фотографии?'))return
+  showBefore.value=false
+  resetPhotoAnnotations()
+  clearCrop()
+  cropLeft.value=0;cropTop.value=0
+  cropWidth.value=100;cropHeight.value=100;cropTurns.value=0
+  cropAspectPreset.value='original'
+  photoBrightness.value=100;photoContrast.value=100;photoSaturation.value=100
+  photoTool.value='frame'
 }
 function resetPhotoAnnotations():void{
   if(cropBusy.value||draftStroke.value||showBefore.value)return
@@ -692,7 +760,7 @@ function endShapeDrag(event:PointerEvent):void{
 /** A tap on the actual visible image opens a VOLATILE text draft, not a mark.
  * No list item or exportable annotation exists until explicit completion. */
 async function beginInlinePhotoTextAt(event:MouseEvent):Promise<void>{
-  if(!cropResult.value||cropBusy.value||showBefore.value||activePaintTool.value
+  if(photoTool.value!=='text'||!cropResult.value||cropBusy.value||showBefore.value||activePaintTool.value
     ||textMarks.value.length>=MAX_TEXT_MARKS)return
   if(inlinePhotoText.value){
     commitInlinePhotoText()
@@ -922,7 +990,7 @@ function renderPaintCanvas():void{
   if(strokes.length)drawPhotoStrokes(ctx,width,height,strokes)
 }
 function toggleBeforeAfter():void{
-  if(!cropResult.value||cropBusy.value||strokePointer!==null)return
+  if(cropBusy.value||strokePointer!==null)return
   showBefore.value=!showBefore.value
 }
 function clearLivePhotoPreview():void{
@@ -1274,6 +1342,7 @@ function clearStill():void{
   stillSavedId.value=null
 }
 function clearBlob():void{
+  photoDimensions.value=''
   downloadOpen.value=false;downloadIntent=null
   publicationOpen.value=false
   // The accepted File Viewer keeps media in one fixed stage. Stop BOTH
@@ -1603,7 +1672,6 @@ async function createCroppedPhoto():Promise<void>{
       ||viewerKey(current.value)!==viewerKey(target))return
     cropResult.value=result
     cropUrl.value=URL.createObjectURL(result.blob)
-    cropNotice.value='Полноразмерный JPEG подготовлен в памяти. Оригинал не изменён.'
   }catch(e){
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch)
       cropError.value=describePhotoExportError(e)
@@ -1637,7 +1705,9 @@ async function saveCroppedPhoto():Promise<void>{
     return
   }
   const session=activeSession.value,result=cropResult.value
-  const name=croppedFileName.value
+  const details=privateCopyChanged.value?privateCopyValidation.value:null
+  if(privateCopyChanged.value&&!details)return
+  const name=details?.name??croppedFileName.value
   const epoch=cropEpoch,currentEpoch=fileEpoch
   const version=textRevision
   const marks=textMarks.value.map(mark=>({...mark}))
@@ -1656,13 +1726,17 @@ async function saveCroppedPhoto():Promise<void>{
       result.blob,marks,shapes,strokes,blackouts)
     if(!sameSession(session,currentEpoch)||epoch!==cropEpoch
       ||version!==textRevision)return
-    const id=await enqueueEncryptedMedia(
-      new File([flattened],name,{type:'image/jpeg'}))
+    const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
+      undefined,details?.fields,()=>{
+        if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision
+          ||(details&&!personalCopyEligible.value))throw Error('copy.source_changed')
+      })
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch
       &&version===textRevision){
       if(marks.length||shapes.length||strokes.length||blackouts.length)
         setComposedCrop(flattened)
       cropSavedId.value=id
+      if(details)privateCopySavedId.value=id
       cropNotice.value='Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
       if(markedCandidate&&sourceMediaId){
         try{
@@ -1681,44 +1755,6 @@ async function saveCroppedPhoto():Promise<void>{
   }catch(e){
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch)
       cropError.value=describePhotoExportError(e)
-  }finally{
-    if(sameSession(session,currentEpoch)&&epoch===cropEpoch)
-      cropBusy.value=false
-  }
-}
-async function downloadCroppedPhoto():Promise<void>{
-  const session=activeSession.value,result=cropResult.value
-  const name=croppedFileName.value
-  const epoch=cropEpoch,currentEpoch=fileEpoch,version=textRevision
-  const marks=textMarks.value.map(mark=>({...mark}))
-  const shapes=shapeMarks.value.map(shape=>({...shape}))
-  const strokes=strokeMarks.value.map(stroke=>({...stroke,
-    points:stroke.points.map(point=>({...point})),
-  }))
-  const blackouts=photoBlackouts.value.map(item=>({...item}))
-  if(!session||!result||!cropUrl.value||!name||cropBusy.value
-    ||showBefore.value||preview.value?.type!=='photo')return
-  if(!window.confirm('Скачать JPEG-копию на устройство? Файл будет вне защищённого Browser и может появиться в системной галерее.'))return
-  cropBusy.value=true;cropError.value=''
-  try{
-    const flattened=composedPhotoBlob??await preparedCropWithText(
-      result.blob,marks,shapes,strokes,blackouts)
-    if(!sameSession(session,currentEpoch)||epoch!==cropEpoch
-      ||version!==textRevision)return
-    if((marks.length||shapes.length||strokes.length||blackouts.length)
-      &&!composedPhotoUrl.value)
-      setComposedCrop(flattened)
-    const anchor=document.createElement('a')
-    anchor.href=marks.length||shapes.length||strokes.length||blackouts.length
-      ?composedPhotoUrl.value:cropUrl.value
-    anchor.download=name
-    anchor.rel='noopener'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-  }catch(e){
-    if(sameSession(session,currentEpoch)&&epoch===cropEpoch
-      &&version===textRevision)cropError.value=describePhotoExportError(e)
   }finally{
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch)
       cropBusy.value=false
@@ -1892,7 +1928,7 @@ function confirmDownload():void{
 async function savePersonalMetadataCopy():Promise<void>{
   const session=activeSession.value,target=current.value,source=preview.value
   const epoch=fileEpoch,checked=privateCopyValidation.value
-  if(!session||!target||target.protocol!=='media'||!source||!checked
+  if(!session||!target||!source||!checked
     ||!editorMode.value||!personalCopyEligible.value||privateCopyBusy.value)
     return
   if(!window.confirm(
@@ -1902,23 +1938,26 @@ async function savePersonalMetadataCopy():Promise<void>{
   ))return
   privateCopyBusy.value=true;privateCopyError.value=''
   try{
-    const rows=await listLocalMedia()
+    let original:Blob
+    if(target.protocol==='photo'){
+      const row=(await listLocalPhotos()).find(row=>row.photoId===target.id)
+      if(!mayCopyPersonalMediaSource(row))throw Error('copy.source_not_personal')
+      const metadata=await readLocalPhotoMetadata(target.id)
+      if(metadata.assignmentCapture)throw Error('copy.source_not_personal')
+      original=await readLocalPhoto(target.id)
+    }else{
+      const eligible=(await listLocalMedia()).find(row=>row.mediaId===target.id
+        &&mayCopyPersonalMediaSource(row))
+      if(!eligible)throw Error('copy.source_not_personal')
+      const result=await readLocalMedia(target.id)
+      if(result.metadata.fileName!==source.name||result.metadata.mime!==source.mime
+        ||result.blob.size!==eligible.plainBytes)throw Error('copy.source_changed')
+      original=result.blob
+    }
     if(!sameSession(session,epoch)||!editorMode.value||!current.value
       ||current.value.id!==target.id)return
-    const eligible=rows.find(row=>row.mediaId===target.id
-      &&mayCopyPersonalMediaSource(row))
-    if(!eligible)throw Error('copy.source_not_personal')
-    // Re-read/decrypt the source with its original owner key. An arbitrary
-    // Viewer blob URL is not an authorization to clone other people's files.
-    const original=await readLocalMedia(target.id)
-    if(!sameSession(session,epoch)||!editorMode.value||!current.value
-      ||current.value.id!==target.id)return
-    if(original.metadata.fileName!==source.name
-      ||original.metadata.mime!==source.mime
-      ||original.blob.size!==eligible.plainBytes)
-      throw Error('copy.source_changed')
     const id=await enqueueEncryptedMedia(
-      new File([original.blob],checked.name,{type:original.metadata.mime}),
+      new File([original],checked.name,{type:source.mime}),
       undefined,checked.fields,
     )
     if(!sameSession(session,epoch)||!editorMode.value||!current.value
@@ -1940,7 +1979,7 @@ const editorMediaUnsaved=computed(()=>{
   if(preview.value.type==='photo'){
     if(inlinePhotoText.value?.text.trim())return true
     if(cropSavedId.value)return false
-    return !!cropResult.value||!!cropBusy.value||cropLeft.value!==0
+    return cropLeft.value!==0
       ||cropTop.value!==0||cropWidth.value!==100||cropHeight.value!==100
       ||cropTurns.value!==0||photoBrightness.value!==100
       ||photoContrast.value!==100||photoSaturation.value!==100
@@ -1958,20 +1997,19 @@ const editorMediaUnsaved=computed(()=>{
       ||(videoDuration.value>0&&(videoTrimStart.value>0.001
         ||Math.abs(videoTrimEnd.value-videoDuration.value)>0.051))))
 })
-// Never silently lose an edited metadata tab or save one half of a mixed
-// draft. Separate derivative save and metadata-copy save are intentional
-// independent operations, NOT one transactional in-place revision.
 const editorReady=computed(()=>{
   if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value
     ||busy.value||privateCopyBusy.value||privateTagForm.value
     ||!!inlinePhotoText.value)return false
   if(editorTab.value==='review')return false
+  if(privateCopyChanged.value&&!privateCopyValidation.value)return false
+  if(preview.value.type==='photo'&&editorMediaUnsaved.value)
+    return !cropBusy.value&&!cropSavedId.value
   if(editorTab.value==='info')
     return !!privateCopyValidation.value&&!editorMediaUnsaved.value
   if(privateCopyChanged.value)return false
   if(preview.value.type==='photo')
-    return !!cropResult.value&&!cropBusy.value&&!showBefore.value
-      &&!cropSavedId.value
+    return editorMediaUnsaved.value&&!cropBusy.value&&!cropSavedId.value
   if(preview.value.type==='audio')
     return !!audioClip.value&&!audioClipBusy.value&&!audioClipSavedId.value
   return !!still.value&&!stillBusy.value&&!stillSavedId.value
@@ -1982,6 +2020,7 @@ const editorUnsaved=computed(()=>editorMode.value
     ||(privateTagForm.value&&privateTagText.value.trim().length>0)))
 function resetEditorDraft():void{
   restoringPhotoHistory=true
+  photoTool.value='frame'
   clearTextMarks()
   clearCrop()
   cropLeft.value=0;cropTop.value=0
@@ -2014,10 +2053,18 @@ async function cancelEditor():Promise<void>{
 }
 async function saveEditor():Promise<void>{
   if(!editorReady.value||!editorMode.value||!preview.value||!current.value)return
-  if(editorTab.value==='info'){await savePersonalMetadataCopy();return}
+  if(editorTab.value==='info'&&!(preview.value.type==='photo'&&editorMediaUnsaved.value)){
+    await savePersonalMetadataCopy()
+    return
+  }
   const before=viewerKey(current.value)
   const kind=preview.value.type
-  if(kind==='photo')await saveCroppedPhoto()
+  if(kind==='photo'){
+    showBefore.value=false
+    if(!cropResult.value)await createCroppedPhoto()
+    if(!current.value||viewerKey(current.value)!==before||!editorMode.value)return
+    await saveCroppedPhoto()
+  }
   else if(kind==='audio')await saveAudioFragment()
   else await saveStillToBrowser()
   if(!activeSession.value||!editorMode.value||!current.value
@@ -2060,13 +2107,8 @@ watch([cropLeft,cropTop,cropWidth,cropHeight,cropTurns,cropAspectPreset,
   // volatile overlay drafts. Clearing annotations here silently deleted
   // text, shapes, strokes, blackout masks and all Undo history. Preserve
   // those layers until the user explicitly resets them or leaves the file.
-  const hasAnnotations=textMarks.value.length>0||shapeMarks.value.length>0
-    ||strokeMarks.value.length>0||photoBlackouts.value.length>0
-    ||!!inlinePhotoText.value
   clearCrop() // revokes stale blob URL and prevents save of old pixels
   commitPhotoEdit() // ONE batched state for rotation+aspect, or slider input
-  if(hasAnnotations)
-    cropNotice.value='Параметры кадра изменены. Надписи, фигуры, штрихи, закрытые области и история сохранены в памяти. Нажмите «Создать JPEG-копию», чтобы применить настройки перед сохранением.'
 })
 watch([trimStart,trimEnd],()=>{clearAudioClip()})
 watch([videoTrimStart,videoTrimEnd],()=>{
@@ -2081,7 +2123,7 @@ watch(preview,value=>{if(value&&value.type!=='photo')closePhotoFullscreen()})
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
-watch([fileUrl,preview,activeSession,editorMode,editorReady],()=>{
+watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto],()=>{
   if(editorMode.value){
     setViewerShellActions({download,editor:{
       cancel:()=>{void cancelEditor()},
@@ -2090,12 +2132,12 @@ watch([fileUrl,preview,activeSession,editorMode,editorReady],()=>{
     }})
   }else{
     setViewerShellActions(activeSession.value&&fileUrl.value&&preview.value
-      ?{download}:null)
+      ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined}:null)
   }
 },{immediate:true})
 watch(editorMode,opened=>{
   panel.value=null
-  editorTab.value=opened&&route.query.tab==='info'?'info':'media'
+  editorTab.value=route.query.tab==='media'?'media':'info'
   if(opened)resetPrivateCopyDraft()
 })
 watch(activeSession,(next,previous)=>{
@@ -2207,7 +2249,7 @@ onUnmounted(()=>{
         <p>Скачать расшифрованный файл на устройство? Копия будет доступна вне защищённого приложения.</p>
         <div class="download-buttons"><button type="button" data-testid="viewer-download-cancel" @click="cancelDownload">Отмена</button><button type="button" data-testid="viewer-download-confirm" @click="confirmDownload">Скачать</button></div>
       </div>
-      <div class="file-viewer-fixed viewer" data-testid="file-viewer-fixed">
+      <div v-if="!editorMode" class="file-viewer-fixed viewer" data-testid="file-viewer-fixed">
         <nav class="file-viewer-path browser-path"
           data-testid="file-viewer-path" aria-label="Путь Browser">
           <RouterLink to="/browser" class="file-viewer-back path-back" aria-label="В Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7M8 12h12"/></svg></RouterLink>
@@ -2220,7 +2262,7 @@ onUnmounted(()=>{
         @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
         <div v-if="busy" role="status" class="file-viewer-wait">Открываем защищённый файл…</div>
         <button v-else-if="!editorMode&&fileUrl&&preview?.type==='photo'" type="button" class="photo-trigger" aria-label="На весь экран" @click="openPhotoFullscreen">
-          <img ref="photoElement" :src="fileUrl" :alt="preview?.name??'Фото'" draggable="false" data-testid="file-viewer-image">
+          <img ref="photoElement" :src="fileUrl" :alt="preview?.name??'Фото'" draggable="false" data-testid="file-viewer-image" @load="updatePhotoDimensions">
         </button>
         <video v-else-if="!editorMode&&fileUrl&&preview?.type==='video'" :key="fileUrl"
           ref="videoElement" :src="fileUrl" controls playsinline preload="metadata"
@@ -2279,7 +2321,7 @@ onUnmounted(()=>{
           <div v-else class="file-editor-route-heading">
             <nav class="file-editor-route-path" aria-label="Путь редактора">
               <button type="button" @click="cancelEditor" aria-label="Вернуться к файлу">‹</button>
-              <span>Browser › {{ preview?.name??'Файл' }}</span>
+              <span>Browser<template v-for="(folder,i) in originFolderNames" :key="i"> › {{folder}}</template> › {{preview?.name??'Файл'}}</span>
             </nav>
             <h1>{{ preview?.type==='photo'?'Редактировать фото':
               preview?.type==='audio'?'Редактировать аудио':'Редактировать видео' }}</h1>
@@ -2305,11 +2347,11 @@ onUnmounted(()=>{
             </p>
             <div v-show="panel==='editor'||(editorMode&&editorTab==='media')"
               class="file-viewer-editor-sections">
-              <div v-if="editorMode&&fileUrl&&preview" class="file-editor-source"
+              <div v-if="editorMode&&fileUrl&&preview" class="file-editor-source" :class="{'photo-source':preview.type==='photo'}"
                 data-testid="file-editor-source">
                 <img v-if="preview.type==='photo'" ref="photoElement"
                   :src="fileUrl" :alt="preview.name" draggable="false"
-                  @load="scheduleLivePhotoPreview"
+                  @load="updatePhotoDimensions($event);scheduleLivePhotoPreview()"
                   data-testid="file-viewer-image">
                 <video v-else-if="preview.type==='video'" :key="fileUrl"
                   ref="videoElement" :src="fileUrl" controls playsinline preload="metadata"
@@ -2322,120 +2364,16 @@ onUnmounted(()=>{
               </div>
       <section v-if="preview?.type==='photo'&&fileUrl"
         class="file-viewer-photo-editor" data-testid="file-viewer-photo-editor">
-        <h2>Кадрирование и поворот</h2>
-        <p class="muted">Кадр, поворот, цвет и уже созданные слои видны
-          сразу в локальном предпросмотре. JPEG-копия создаётся только
-          по кнопке; оригинал не изменяется.</p>
-        <div class="file-viewer-photo-aspects"
-          data-testid="file-viewer-crop-aspects" aria-label="Пропорции кадра">
-          <span>Пропорции</span>
-          <button type="button" data-testid="file-viewer-aspect-original"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='original'"
-            @click="applyPhotoAspect('original')">Исходные</button>
-          <button type="button" data-testid="file-viewer-aspect-square"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='1:1'"
-            @click="applyPhotoAspect('1:1')">1:1</button>
-          <button type="button" data-testid="file-viewer-aspect-four-three"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='4:3'"
-            @click="applyPhotoAspect('4:3')">4:3</button>
-          <button type="button" data-testid="file-viewer-aspect-sixteen-nine"
-            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='16:9'"
-            @click="applyPhotoAspect('16:9')">16:9</button>
-        </div>
-        <div class="file-viewer-crop-controls">
-          <label>Слева · {{ cropLeft }}%
-            <input v-model.number="cropLeft" type="range" min="0" step="1"
-              :max="100-cropWidth" data-testid="file-viewer-crop-left" @input="markCropCustom">
-          </label>
-          <label>Сверху · {{ cropTop }}%
-            <input v-model.number="cropTop" type="range" min="0" step="1"
-              :max="100-cropHeight" data-testid="file-viewer-crop-top" @input="markCropCustom">
-          </label>
-          <label>Ширина · {{ cropWidth }}%
-            <input v-model.number="cropWidth" type="range" min="10" step="1"
-              :max="100-cropLeft" data-testid="file-viewer-crop-width" @input="markCropCustom">
-          </label>
-          <label>Высота · {{ cropHeight }}%
-            <input v-model.number="cropHeight" type="range" min="10" step="1"
-              :max="100-cropTop" data-testid="file-viewer-crop-height" @input="markCropCustom">
-          </label>
-          <label>Поворот
-            <select :value="cropTurns" data-testid="file-viewer-crop-turn"
-              @change="setCropTurns">
-              <option value="0">0°</option>
-              <option value="1">90°</option>
-              <option value="2">180°</option>
-              <option value="3">270°</option>
-            </select>
-          </label>
-        </div>
-        <div class="file-viewer-photo-rotate-controls">
-          <button type="button" data-testid="file-viewer-rotate-left"
-            :disabled="cropBusy" @click="turnPhoto(-1)">−90°</button>
-          <span>Поворот: {{ cropTurns*90 }}°</span>
-          <button type="button" data-testid="file-viewer-rotate-right"
-            :disabled="cropBusy" @click="turnPhoto(1)">+90°</button>
-        </div>
-        <h3 class="file-viewer-adjustments-heading">Цвет и свет</h3>
-        <div class="file-viewer-crop-controls">
-          <label>Яркость · {{ photoBrightness }}%
-            <input v-model.number="photoBrightness" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-brightness">
-          </label>
-          <label>Контраст · {{ photoContrast }}%
-            <input v-model.number="photoContrast" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-contrast">
-          </label>
-          <label>Насыщенность · {{ photoSaturation }}%
-            <input v-model.number="photoSaturation" type="range" min="0" max="200"
-              step="10" data-testid="file-viewer-photo-saturation">
-          </label>
-        </div>
         <div v-show="!cropResult&&!showBefore"
           class="file-viewer-still-preview" data-testid="file-viewer-photo-live-region">
-          <p class="muted">Живой предпросмотр в памяти устройства.
-            Размер ограничен для скорости; сохранение JPEG и выдача доступа
-            не происходят автоматически.</p>
           <canvas ref="livePreviewCanvas" v-show="livePreviewReady"
             data-testid="file-viewer-photo-live-preview"
             role="img" aria-label="Предпросмотр фото с текущими настройками и слоями"
-            style="display:block;width:auto;height:auto;max-width:100%;max-height:340px;margin:8px auto;background:#111"/>
+            style="display:block;width:auto;height:auto;max-width:100%"/>
           <p v-if="livePreviewError" role="alert"
             data-testid="file-viewer-photo-live-error">{{ livePreviewError }}</p>
         </div>
-        <button type="button" :disabled="busy||cropBusy||showBefore"
-          data-testid="file-viewer-create-crop"
-          @click="createCroppedPhoto">
-          {{ cropBusy?'Обработка…':'Создать JPEG-копию' }}
-        </button>
-        <div class="file-viewer-photo-history-bar"
-          data-testid="file-viewer-photo-history-bar">
-          <button type="button" data-testid="file-viewer-photo-compare"
-            :disabled="!cropResult||cropBusy" :aria-pressed="showBefore"
-            @click="toggleBeforeAfter">
-            {{ showBefore?'Показать после':'До / После' }}
-          </button>
-          <button type="button" data-testid="file-viewer-photo-undo"
-            :disabled="showBefore||!canUndoPhoto||cropBusy"
-            @click="travelPhotoEdit(-1)">↶ Отменить</button>
-          <button type="button" data-testid="file-viewer-photo-redo"
-            :disabled="showBefore||!canRedoPhoto||cropBusy"
-            @click="travelPhotoEdit(1)">Повторить ↷</button>
-          <button type="button" data-testid="file-viewer-photo-reset"
-            :disabled="showBefore||cropBusy||!canUndoPhoto||(
-              !textMarks.length&&!shapeMarks.length&&!strokeMarks.length
-              &&!photoBlackouts.length)"
-            @click="resetPhotoAnnotations">Сбросить аннотации</button>
-        </div>
-        <p class="muted">Undo/Redo: кадр, поворот, цвет, надписи, фигуры,
-          штрихи и закрытые области. После возврата к другой геометрии
-          пересоздайте JPEG, прежде чем сохранять производный файл.</p>
         <div v-if="cropResult&&cropUrl" class="file-viewer-still-preview">
-          <p v-if="showBefore" class="muted"
-            data-testid="file-viewer-photo-before-notice">
-            Сейчас показан исходный файл. Переключитесь на обработанную
-            копию, чтобы продолжить редактирование, сохранить или скачать её.
-          </p>
           <div class="file-viewer-photo-composition-wrap">
             <div ref="photoComposition" class="file-viewer-photo-composition"
               data-testid="file-viewer-photo-composition">
@@ -2542,9 +2480,101 @@ onUnmounted(()=>{
               </div>
             </div>
           </div>
-          <p class="muted">{{ cropResult.width }} × {{ cropResult.height }}
-            · {{ croppedFileName }}</p>
-          <div v-if="!showBefore" class="file-viewer-photo-text-editor"
+        </div>
+        <img v-if="showBefore&&!cropResult" :src="fileUrl" :alt="preview.name"
+          class="editor-original-preview" draggable="false">
+        <div class="file-viewer-photo-history-bar"
+          data-testid="file-viewer-photo-history-bar">
+          <button type="button" data-testid="file-viewer-photo-compare"
+            :disabled="!editorMediaUnsaved||cropBusy" :aria-pressed="showBefore"
+            @click="toggleBeforeAfter">
+            {{ showBefore?'Показать после':'До / После' }}
+          </button>
+          <button type="button" data-testid="file-viewer-photo-undo"
+            :disabled="showBefore||!canUndoPhoto||cropBusy"
+            @click="travelPhotoEdit(-1)">↶ Отменить</button>
+          <button type="button" data-testid="file-viewer-photo-redo"
+            :disabled="showBefore||!canRedoPhoto||cropBusy"
+            @click="travelPhotoEdit(1)">Повторить ↷</button>
+          <button type="button" data-testid="file-viewer-photo-reset"
+            :disabled="cropBusy||!editorMediaUnsaved"
+            @click="resetPhotoDraft">Отменить изменения</button>
+        </div>
+        <nav class="tooltabs" aria-label="Инструменты фото">
+          <button v-for="tool in photoTools" :key="tool.id" type="button"
+            :class="{active:photoTool===tool.id}" :aria-pressed="photoTool===tool.id"
+            :disabled="cropBusy" @click="selectPhotoTool(tool.id)">{{tool.label}}</button>
+        </nav>
+        <div v-show="photoTool==='frame'" class="editor-toolbody">
+        <div class="file-viewer-photo-aspects"
+          data-testid="file-viewer-crop-aspects" aria-label="Пропорции кадра">
+          <span>Пропорции</span>
+          <button type="button" data-testid="file-viewer-aspect-original"
+            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='original'"
+            @click="applyPhotoAspect('original')">Исходные</button>
+          <button type="button" data-testid="file-viewer-aspect-square"
+            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='1:1'"
+            @click="applyPhotoAspect('1:1')">1:1</button>
+          <button type="button" data-testid="file-viewer-aspect-four-three"
+            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='4:3'"
+            @click="applyPhotoAspect('4:3')">4:3</button>
+          <button type="button" data-testid="file-viewer-aspect-sixteen-nine"
+            :disabled="cropBusy" :aria-pressed="cropAspectPreset==='16:9'"
+            @click="applyPhotoAspect('16:9')">16:9</button>
+        </div>
+        <div class="file-viewer-crop-controls">
+          <label>Слева · {{ cropLeft }}%
+            <input v-model.number="cropLeft" type="range" min="0" step="1"
+              :max="100-cropWidth" data-testid="file-viewer-crop-left" @input="markCropCustom">
+          </label>
+          <label>Сверху · {{ cropTop }}%
+            <input v-model.number="cropTop" type="range" min="0" step="1"
+              :max="100-cropHeight" data-testid="file-viewer-crop-top" @input="markCropCustom">
+          </label>
+          <label>Ширина · {{ cropWidth }}%
+            <input v-model.number="cropWidth" type="range" min="10" step="1"
+              :max="100-cropLeft" data-testid="file-viewer-crop-width" @input="markCropCustom">
+          </label>
+          <label>Высота · {{ cropHeight }}%
+            <input v-model.number="cropHeight" type="range" min="10" step="1"
+              :max="100-cropTop" data-testid="file-viewer-crop-height" @input="markCropCustom">
+          </label>
+          <label>Поворот
+            <select :value="cropTurns" data-testid="file-viewer-crop-turn"
+              @change="setCropTurns">
+              <option value="0">0°</option>
+              <option value="1">90°</option>
+              <option value="2">180°</option>
+              <option value="3">270°</option>
+            </select>
+          </label>
+        </div>
+        <div class="file-viewer-photo-rotate-controls">
+          <button type="button" data-testid="file-viewer-rotate-left"
+            :disabled="cropBusy" @click="turnPhoto(-1)">−90°</button>
+          <span>Поворот: {{ cropTurns*90 }}°</span>
+          <button type="button" data-testid="file-viewer-rotate-right"
+            :disabled="cropBusy" @click="turnPhoto(1)">+90°</button>
+        </div>
+        </div>
+        <div v-show="photoTool==='color'" class="editor-toolbody">
+        <div class="file-viewer-crop-controls">
+          <label>Яркость · {{ photoBrightness }}%
+            <input v-model.number="photoBrightness" type="range" min="0" max="200"
+              step="10" data-testid="file-viewer-photo-brightness">
+          </label>
+          <label>Контраст · {{ photoContrast }}%
+            <input v-model.number="photoContrast" type="range" min="0" max="200"
+              step="10" data-testid="file-viewer-photo-contrast">
+          </label>
+          <label>Насыщенность · {{ photoSaturation }}%
+            <input v-model.number="photoSaturation" type="range" min="0" max="200"
+              step="10" data-testid="file-viewer-photo-saturation">
+          </label>
+        </div>
+        </div>
+        <template v-if="cropResult&&cropUrl">
+          <div v-if="!showBefore" class="file-viewer-photo-text-editor" v-show="photoTool==='draw'"
             data-testid="file-viewer-photo-draw-editor">
             <div class="file-viewer-photo-text-head">
               <strong>Рисовать ({{ strokeMarks.length }}/{{ MAX_PHOTO_STROKES }})</strong>
@@ -2608,7 +2638,7 @@ onUnmounted(()=>{
               текст или фигуры. Рисунок хранится только в памяти
               до зашифрованного сохранения копии.</p>
           </div>
-          <div v-if="!showBefore" class="file-viewer-photo-text-editor"
+          <div v-if="!showBefore" class="file-viewer-photo-text-editor" v-show="photoTool==='text'"
             data-testid="file-viewer-photo-text-editor">
             <div class="file-viewer-photo-text-head">
               <strong>Надписи ({{ textMarks.length }}/{{ MAX_TEXT_MARKS }})</strong>
@@ -2677,7 +2707,7 @@ onUnmounted(()=>{
               </label>
             </div>
           </div>
-          <div v-if="!showBefore" class="file-viewer-photo-text-editor"
+          <div v-if="!showBefore" class="file-viewer-photo-text-editor" v-show="photoTool==='shape'"
             data-testid="file-viewer-photo-shape-editor">
             <div class="file-viewer-photo-text-head">
               <strong>Фигуры ({{ shapeMarks.length }}/{{ MAX_SHAPE_MARKS }})</strong>
@@ -2771,8 +2801,8 @@ onUnmounted(()=>{
               </label>
             </div>
           </div>
-          <div v-if="!showBefore" class="file-viewer-photo-text-editor"
-            data-testid="file-viewer-photo-blackout-editor">
+          <div v-if="!showBefore&&safeSourceEligible" v-show="photoTool==='shape'"
+            class="file-viewer-photo-text-editor" data-testid="file-viewer-photo-blackout-editor">
             <div class="file-viewer-photo-text-head">
               <strong>Закрыть области ({{ photoBlackouts.length }}/{{ MAX_PHOTO_BLACKOUTS }})</strong>
               <button type="button" data-testid="file-viewer-add-blackout"
@@ -2826,7 +2856,7 @@ onUnmounted(()=>{
               отдельной проверки прав доступа и метаданных.</p>
           </div>
           <div v-if="!showBefore&&photoBlackouts.length&&safeSourceEligible
-            &&!cropSavedId" class="file-viewer-photo-text-editor"
+            &&!cropSavedId" v-show="photoTool==='shape'" class="file-viewer-photo-text-editor"
             data-testid="file-viewer-safe-intent">
             <label class="file-viewer-shape-filled">
               <input v-model="safeCandidateIntent" type="checkbox"
@@ -2840,33 +2870,7 @@ onUnmounted(()=>{
               Это не публичная карточка и не автоматическая проверка
               того, что все чувствительные участки закрыты.</p>
           </div>
-          <p v-if="textMarks.length||shapeMarks.length||strokeMarks.length
-            ||photoBlackouts.length" class="muted">
-            При сохранении или скачивании надписи, фигуры, штрихи и
-            закрытые области превращаются в пиксели нового JPEG.
-            Редактируемые черновики не отправляются серверу открытым текстом.
-          </p>
-          <div v-if="!showBefore" class="file-viewer-still-actions">
-            <button type="button" :disabled="cropBusy||!!cropSavedId"
-              data-testid="file-viewer-save-crop" @click="saveCroppedPhoto">
-              {{ cropSavedId?'Сохранено в Browser':'Сохранить зашифрованно в Browser' }}
-            </button>
-            <button type="button" :disabled="cropBusy"
-              data-testid="file-viewer-download-crop"
-              @click="downloadCroppedPhoto">Скачать JPEG на устройство</button>
-            <RouterLink v-if="cropSavedId"
-              :to="{name:'browser-viewer',params:{protocol:'media',id:cropSavedId}}">
-              Открыть сохранённую копию
-            </RouterLink>
-          </div>
-        </div>
-        <p class="muted">Копия — независимый личный E2EE-файл. Доступы,
-          GPS, задание и TTL оригинала автоматически не наследуются.
-          Яркость, контраст и насыщенность применяются к пикселям
-          только при создании копии. Надписи, фигуры и отдельный
-          рисованный слой накладываются поверх итогового кадра.
-          Ластик не удаляет пиксели исходной фотографии.
-          Это не маска приватности.</p>
+        </template>
         <p v-if="cropNotice" role="status" data-testid="file-viewer-crop-status">
           {{ cropNotice }}</p>
         <p v-if="cropError" role="alert" data-testid="file-viewer-crop-error">
@@ -3034,11 +3038,7 @@ onUnmounted(()=>{
             <div v-show="panel==='info'||(editorMode&&editorTab==='info')">
       <section v-if="editorMode&&preview"
         class="file-editor-private-copy" data-testid="file-editor-private-copy">
-        <h2>Информация · личная копия</h2>
-        <p class="muted">Изменения информации создают <strong>новый личный
-          зашифрованный файл</strong>. Подписанный оригинал и задание остаются
-          без изменений. GPS, разрешения на чтение и срок хранения не
-          копируются. Подтверждение облака отдельно.</p>
+        <h2>Информация</h2>
         <template v-if="personalCopyEligible">
           <label for="personal-copy-name">Название файла</label>
           <input id="personal-copy-name" v-model="privateCopyDraft.name"
@@ -3067,7 +3067,7 @@ onUnmounted(()=>{
             <button type="button" :disabled="privateCopyBusy
               ||privateCopyDraft.tags.length>=12" class="file-editor-add-tag"
               data-testid="private-copy-add-tag"
-              @click="openPrivateTagEditor(null)">Добавить тег</button>
+              @click="openPrivateTagEditor(null)">Добавить / выбрать тег</button>
           </div>
           <div v-if="privateTagForm" class="file-editor-private-tag-form"
             data-testid="private-copy-tag-editor">
@@ -3087,7 +3087,7 @@ onUnmounted(()=>{
             Проверьте название, описание, категорию и теги.
             Расширение файла менять нельзя; до 12 уникальных тегов.
           </p>
-          <p v-if="privateCopyChanged&&editorMediaUnsaved"
+          <p v-if="privateCopyChanged&&editorMediaUnsaved&&preview.type!=='photo'"
             class="error-text" data-testid="private-copy-mixed-warning">
             Есть также несохранённые правки медиа. Нельзя сохранить лишь
             часть изменений: завершите или отмените одну операцию, затем другую.
@@ -3103,10 +3103,7 @@ onUnmounted(()=>{
           </p>
         </template>
         <p v-else class="muted" data-testid="private-copy-unavailable">
-          Изменение информации недоступно: требуется подтверждённый
-          локальный личный MediaFile. Для файлов заданий, облачных
-          источников и просроченных файлов нужна отдельная проверенная
-          серверная политика. Исходные сведения доступны ниже только для чтения.
+          Редактирование информации доступно для личных файлов на этом устройстве.
         </p>
         <p v-if="privateCopyBusy" role="status">Шифруем отдельную копию…</p>
         <p v-if="privateCopyError" class="error-text" role="alert"
@@ -3119,11 +3116,12 @@ onUnmounted(()=>{
           <div><dt>Название</dt><dd>{{preview.name}}</dd></div>
           <div><dt>Тип</dt><dd>{{preview.type==='photo'?'Фото':preview.type==='video'?'Видео':'Аудио'}}</dd></div>
           <div><dt>Формат</dt><dd>{{preview.mime}}</dd></div>
+          <div v-if="preview.type==='photo'&&photoDimensions"><dt>Разрешение</dt><dd>{{photoDimensions}}</dd></div>
           <div v-if="preview.capturedAt"><dt>Создано</dt><dd>{{new Date(preview.capturedAt).toLocaleString('ru-RU')}}</dd></div>
           <div v-if="fileExpiresAt"><dt>Удаление</dt><dd>{{new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
           <div v-if="preview.category"><dt>Категория</dt><dd>{{preview.category}}</dd></div>
           <div v-if="preview.tags.length"><dt>Теги</dt><dd>{{preview.tags.join(', ')}}</dd></div>
-          <div v-if="preview.gps"><dt>GPS</dt><dd>{{preview.gps.latitude}}, {{preview.gps.longitude}} · ±{{Math.round(preview.gps.accuracyMeters)}} м</dd></div>
+          <div v-if="preview.gps"><dt>GPS</dt><dd>{{formatGPS(preview.gps)}}</dd></div>
           <div><dt>Источник</dt><dd>{{preview.origin==='local'?'Расшифровано локально':'Получено из облака и расшифровано локально'}}</dd></div>
         </dl>
       </div>

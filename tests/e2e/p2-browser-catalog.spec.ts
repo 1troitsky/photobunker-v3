@@ -107,12 +107,12 @@ test('P2 Browser v3: real anonymous login → offline encrypted media → catalo
     await page.getByRole('button',{name:'Сетка',exact:true}).click()
     await expect(page.getByTestId('browser-catalog')).toHaveClass(/browser-grid/)
     await ensureFileMenu(rows.first())
-    await rows.first().getByRole('button',{name:/Открыть файл/}).click()
-    const preview=page.getByTestId('browser-preview')
-    await expect(preview).toContainText('PRIVATE-VIDEO-TEST.webm')
-    await expect(preview.locator('video')).toBeVisible()
-    await preview.getByRole('button',{name:'Закрыть просмотр'}).click()
-    await expect(preview).toHaveCount(0)
+    await page.getByTestId('browser-file-menu-panel').getByText('Открыть файл',{exact:true}).click()
+    const viewer=page.getByTestId('file-viewer')
+    await expect(viewer).toContainText('PRIVATE-VIDEO-TEST.webm')
+    await expect(viewer.getByTestId('file-viewer-video')).toBeVisible()
+    await viewer.getByRole('link',{name:'В Browser',exact:true}).click()
+    await expect(viewer).toHaveCount(0)
 
     // Reload a live document then disconnect again: encrypted IndexedDB
     // survives reload. Cold offline app boot is a separate signed-PWA gate.

@@ -12,12 +12,29 @@ import WelcomeView from './views/WelcomeView.vue'
 import { readVerifiedGraceStatus } from './features/billing/application/grace-client'
 import { notificationShellActions } from './features/notifications/application/notification-shell-actions'
 import {contactsShellActions} from './features/people/application/contacts-shell-actions'
+import PeopleIcon from './features/people/ui/PeopleIcon.vue'
 import {viewerShellActions} from './features/browser/application/viewer-shell-actions'
 import {browserShellActions} from './features/browser/application/browser-shell-actions'
 import {cameraShellActions} from './features/media/application/camera-shell-actions'
+import {locationEnabled,startGrantedLocation,stopLocation} from './features/media/application/camera-location'
+import {assignmentShellActions} from './features/assignments/application/assignment-shell-actions'
 import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
+const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
+const locationVisible=ref(!document.hidden)
+const locationScope=computed(()=>{
+  const session=activeSession.value
+  return session&&route.matched.length&&!route.meta.standalone&&identityBootstrapReady.value
+    &&!pendingPinUnlock.value&&!identityBootstrapError.value
+    ?session.accountId+':'+session.deviceId:''
+})
+function updateLocationVisibility():void{locationVisible.value=!document.hidden}
+function stopForegroundLocation():void{locationVisible.value=false}
+watch([locationScope,locationVisible,locationEnabled],([scope,visible,enabled])=>{
+  if(scope&&visible&&enabled)startGrantedLocation(scope)
+  else stopLocation()
+},{immediate:true,flush:'sync'})
 // Session proof alone does NOT mean a browser is online. A previously
 // authenticated account can remain in encrypted Local-First mode after
 // Wi-Fi/airplane-mode loss without any new server acknowledgment.
@@ -30,10 +47,17 @@ function updateNetworkOnline():void{
 onMounted(()=>{
   window.addEventListener('online',updateNetworkOnline)
   window.addEventListener('offline',updateNetworkOnline)
+  document.addEventListener('visibilitychange',updateLocationVisibility)
+  window.addEventListener('pagehide',stopForegroundLocation)
+  window.addEventListener('pageshow',updateLocationVisibility)
 })
 onUnmounted(()=>{
   window.removeEventListener('online',updateNetworkOnline)
   window.removeEventListener('offline',updateNetworkOnline)
+  document.removeEventListener('visibilitychange',updateLocationVisibility)
+  window.removeEventListener('pagehide',stopForegroundLocation)
+  window.removeEventListener('pageshow',updateLocationVisibility)
+  stopLocation()
 })
 const verifiedPlan=ref('')
 let planRequest=0
@@ -94,10 +118,11 @@ const dock = computed(() => displayedDock.value
   <PinShell v-else-if="pendingPinUnlock||identityBootstrapError" :mutation-pending="pinMutationPending"/>
   <!-- Welcome remains a standalone route once PIN and local bootstrap settle. -->
   <RouterView v-else-if="route.meta?.standalone"/>
-  <div v-else class="shell">
-    <header class="shell-header">
+  <div v-else class="shell approved-shell">
+    <header class="shell-header app-header">
+      <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" aria-label="Назад к заданиям" @click="router.push('/assignments')">‹</button>
       <span class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <div class="brand-copy">
+      <div class="brand-copy brand-state">
         <strong>{{ brand.name }}</strong>
         <!-- The accepted Shell status opens the currently implemented,
              owner-key-encrypted local event inbox. This is NOT a complete
@@ -105,17 +130,25 @@ const dock = computed(() => displayedDock.value
         <RouterLink to="/notifications" class="shell-status-link"
           data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" aria-label="Открыть локальные уведомления"
           title="Уведомления аккаунта">
-          <small><span class="status-dot"
+          <small><span class="state-led status-dot"
             :class="{'session-online':sessionDisplayedOnline}"
             aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?'В работе':'Нет сети'):'Без аккаунта'}}</small>
         </RouterLink>
       </div>
-      <RouterLink v-if="verifiedPlan&&route.path!=='/notifications'&&route.path!=='/browser'&&route.path!=='/camera'&&route.name!=='browser-viewer'&&route.name!=='browser-editor'"
+      <RouterLink v-if="verifiedPlan&&route.path.startsWith('/settings')"
         to="/settings/payments" class="shell-plan-pill" data-testid="verified-plan-link">
         Тариф: {{verifiedPlan}}
       </RouterLink>
+      <div v-if="route.path==='/assignments'" class="shell-header-actions">
+        <button type="button" aria-label="Поиск" @click="assignmentShellActions?.search()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg></button>
+        <button type="button" aria-label="Настройки заданий" @click="assignmentShellActions?.settings()"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button>
+        <button type="button" aria-label="Новое задание" @click="router.push('/assignments/new')"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+      </div>
+      <div v-else-if="route.path.startsWith('/assignments/')" class="shell-header-actions">
+        <button type="button" aria-label="О редакторе" title="О редакторе" @click="assignmentHelp?.showModal()">ⓘ</button>
+      </div>
       <div class="shell-header-actions notification-header-actions"
-        v-if="route.path==='/notifications'" data-testid="notifications-header-actions">
+        v-else-if="route.path==='/notifications'" data-testid="notifications-header-actions">
         <button type="button" aria-label="Прочитать все" title="Прочитать все"
           data-testid="notifications-mark-all"
           :disabled="!notificationShellActions?.canMarkAll"
@@ -141,8 +174,8 @@ const dock = computed(() => displayedDock.value
             <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/>
           </svg>
         </button>
-        <button type="button" disabled aria-label="Копировать"
-          title="Безопасное копирование во внешний буфер обмена ещё не проверено">
+        <button type="button" :disabled="!viewerShellActions?.copyPhoto" aria-label="Копировать"
+          @click="viewerShellActions?.copyPhoto?.()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
             <rect x="8" y="8" width="12" height="12" rx="2"/>
@@ -174,7 +207,10 @@ const dock = computed(() => displayedDock.value
         <button class="editor-shell-save" type="button"
           data-testid="editor-shell-save"
           :disabled="!viewerShellActions?.editor?.canSave"
-          @click="viewerShellActions?.editor?.save()">Сохранить</button>
+          @click="viewerShellActions?.editor?.save()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg>
+          Сохранить
+        </button>
       </div>
       <div class="shell-header-actions camera-header-actions"
         v-else-if="route.path==='/camera'" data-testid="camera-shell-actions"
@@ -211,15 +247,15 @@ const dock = computed(() => displayedDock.value
             aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
         </button>
         <button type="button" data-testid="browser-header-upload"
-          aria-label="Загрузить файлы" title="Открыть импорт файлов"
-          :disabled="!activeSession||!browserShellActions"
+          aria-label="Загрузить файлы" title="Загрузить файлы"
+          :disabled="!browserShellActions?.canUpload"
           @click="browserShellActions?.openUpload()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
         </button>
         <button type="button" data-testid="browser-header-select"
           :aria-label="browserShellActions?.selecting?'Отменить выбор':'Выбрать'"
-          :title="browserShellActions?.selecting?'Отменить выбор файлов':'Выбрать файлы'"
+          :title="browserShellActions?.selecting?'Отменить выбор':'Выбрать элементы'"
           :aria-pressed="!!browserShellActions?.selecting"
           :disabled="!browserShellActions?.canSelect"
           @click="browserShellActions?.toggleSelection()">
@@ -228,7 +264,7 @@ const dock = computed(() => displayedDock.value
             <path d="m8 12 3 3 5-6"/></svg>
         </button>
         <button type="button" data-testid="browser-header-search"
-          aria-label="Поиск" title="Приватный поиск"
+          aria-label="Поиск" title="Поиск"
           :disabled="!activeSession||!browserShellActions"
           @click="browserShellActions?.focusSearch()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -266,25 +302,33 @@ const dock = computed(() => displayedDock.value
         <button type="button" data-testid="contacts-blacklist-toggle"
           aria-label="Blacklist" title="Локально заблокированные контакты — не отзыв серверных прав"
           :disabled="!activeSession||!contactsShellActions"
-          :aria-expanded="contactsShellActions?.open?'true':'false'"
+          :aria-pressed="contactsShellActions?.open?'true':'false'"
           aria-controls="contacts-local-blacklist"
           @click="contactsShellActions?.toggle()">
-          <svg viewBox="0 0 24 24" width="19" height="19"
-            fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <circle cx="9" cy="9" r="4"/>
-            <path d="M2 21v-2a7 7 0 0 1 10-6.3M17 16l5 5M22 16l-5 5"/>
-          </svg>
+          <PeopleIcon name="ban"/>
         </button>
       </div>
     </header>
 
-    <main class="shell-main" :class="{'shell-main-viewer':route.name==='browser-viewer'||route.name==='browser-editor'}" id="main">
+    <div v-if="route.path==='/camera'" id="camera-mode-slot"></div>
+    <dialog v-if="route.path.startsWith('/assignments/')" ref="assignmentHelp" class="assignment-help">
+      <strong>Редактор задания</strong>
+      <p>Настройте сроки, разрешённые типы файлов, участников и правила.</p>
+      <form method="dialog"><button type="submit">Закрыть</button></form>
+    </dialog>
+    <main class="shell-main" :class="{
+      'shell-main-viewer':route.name==='browser-viewer'||route.name==='browser-editor',
+      'shell-main-camera':route.path==='/camera',
+    }"
+      :id="route.path==='/browser'?'browser-content':'main'">
       <RouterView />
     </main>
 
-    <nav class="shell-dock" aria-label="Главная навигация"
+    <nav class="shell-dock app-dock" aria-label="Главная навигация"
       :style="{gridTemplateColumns:'repeat('+dock.length+',minmax(0,1fr))'}">
-      <RouterLink v-for="item in dock" :key="item.to" :to="item.to"
+      <RouterLink v-for="item in dock" :key="item.to"
+        :to="item.to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
+          ?{path:item.to,query:{assignmentId:route.query.assignmentId}}:item.to"
         custom v-slot="{ href, navigate }">
         <a :href="href" :class="{ active: isActive(item.to) }"
           :aria-current="isActive(item.to) ? 'page' : undefined"
@@ -310,6 +354,8 @@ const dock = computed(() => displayedDock.value
 <style scoped src="./ui/fieldwork/shell.css"></style>
 
 <style scoped>
+.assignment-help{max-width:min(480px,calc(100% - 24px));background:#292929;color:#f3f3f3;border:0;border-radius:12px;padding:18px}
+.assignment-help::backdrop{background:#000b}
 .pin-bootstrap{min-height:100dvh;display:grid;place-items:center;
   background:#121212;color:#aeb7af;font-size:14px;font-weight:650}
 </style>

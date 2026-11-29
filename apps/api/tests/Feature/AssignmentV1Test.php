@@ -950,6 +950,9 @@ final class AssignmentV1Test extends TestCase
         $this->as('owner');
         for($n=0;$n<3;$n++)$this->getJson('/assignments/v1/usage')->assertOk();
         $this->getJson('/assignments/v1/usage')->assertStatus(429);
+        $this->createAssignment(); // A saturated read budget still allows a signed write and replay.
+        $this->postJson('/assignments/v1',[])->assertStatus(422);
+        $this->postJson('/assignments/v1',[])->assertStatus(429);
         // A completed assignment journey must not block unrelated team setup.
         config()->set('operational_limits.teams.requests_per_minute_per_account',3);
         for($n=0;$n<3;$n++)$this->getJson('/teams/v1')->assertOk();
@@ -1050,6 +1053,8 @@ final class AssignmentV1Test extends TestCase
 
     public function test_verified_go_allows_paid_creations_and_deleted_items_do_not_refund_month():void
     {
+        // The grace transition below must remain within the same UTC quota month.
+        $this->travelTo(now('UTC')->startOfMonth()->addDays(10));
         $owner=$this->people['owner']['account'];
         $ledger=app(\App\Billing\EntitlementLedger::class);
         $ledger->current($owner);
@@ -1511,11 +1516,17 @@ final class AssignmentV1Test extends TestCase
             ->assertJsonPath('items.0.policyContract',$record->contract_json)
             ->assertJsonPath('items.0.policySignature',$record->owner_signature)
             ->assertJsonPath('items.0.ownerAccountSpki',$this->people['owner']['spki']);
+        $editor='/assignments/v1/'.$this->assignmentId.'/editor';
+        $this->getJson($editor)->assertOk()
+            ->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.assignmentId',$this->assignmentId)
+            ->assertJsonPath('items.0.policyContract',$record->contract_json);
         // The client can independently authenticate the immutable signed
         // capture policy instead of relying on unsigned server flags.
         $this->assertTrue(P::verify($this->people['owner']['spki'],
             'pb3.assignment.v1'."\n".$record->contract_json,$record->owner_signature));
         $this->as('outsider');
+        $this->getJson($editor)->assertNotFound();
         $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
         $this->postJson('/assignments/v1',[
             'contract'=>'{}','signature'=>P::encode(random_bytes(64)),
@@ -1535,6 +1546,7 @@ final class AssignmentV1Test extends TestCase
             ->assertJsonPath('items.0.inviteId',$invite);
         $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
         $this->accept($invite);
+        $this->getJson('/assignments/v1/'.$this->assignmentId.'/editor')->assertNotFound();
         $this->getJson('/assignments/v1')
             ->assertJsonPath('items.0.assignmentId',$this->assignmentId)
             ->assertJsonPath('items.0.ownerAccountSpki',$this->people['owner']['spki'])

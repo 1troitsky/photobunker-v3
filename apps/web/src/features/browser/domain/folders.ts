@@ -152,6 +152,30 @@ export function removeEmptyFolder(s:FolderWorkspace,id:string):FolderWorkspace{
   delete next.folders[id]
   return next
 }
+export type FolderTree={parentId:string|null;folderIds:string[];fileKeys:string[]}
+export function folderTree(s:FolderWorkspace,id:string):FolderTree{
+  const folder=s.folders[id]
+  if(!folder)throw Error('browser.folder_missing')
+  const folderIds=Object.keys(s.folders)
+    .filter(candidate=>folderPath(s,candidate).some(part=>part.id===id)).sort()
+  const ids=new Set(folderIds)
+  const fileKeys=Object.keys(s.placements).filter(key=>ids.has(s.placements[key]!)).sort()
+  return {parentId:folder.parentId,folderIds,fileKeys}
+}
+/** Commit the metadata only for the tree reviewed before the file operations. */
+export function removeFolderTree(s:FolderWorkspace,id:string,confirmed:FolderTree):FolderWorkspace{
+  const current=folderTree(s,id)
+  if(current.parentId!==confirmed.parentId
+    ||current.folderIds.length!==confirmed.folderIds.length
+    ||current.fileKeys.length!==confirmed.fileKeys.length
+    ||current.folderIds.some((folder,index)=>folder!==confirmed.folderIds[index])
+    ||current.fileKeys.some((file,index)=>file!==confirmed.fileKeys[index]))
+    throw Error('browser.folder_contents_changed')
+  const next=clone(s)
+  for(const folder of current.folderIds)delete next.folders[folder]
+  for(const file of current.fileKeys)delete next.placements[file]
+  return next
+}
 export function folderPath(s:FolderWorkspace,id:string|null):UserFolder[]{
   const result:UserFolder[]=[]
   let cursor=id,steps=0

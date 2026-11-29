@@ -11,7 +11,9 @@ import type {PhotoAdjustments} from './photo-effects'
 
 export type CropSelection={
   left:number;top:number;width:number;height:number;turns:0|1|2|3
+  aspect?:keyof typeof PHOTO_ASPECT_PARTS
 }
+export const PHOTO_ASPECT_PARTS={'1:1':[1,1],'4:3':[4,3],'16:9':[16,9]} as const
 export type CropGeometry={
   sx:number;sy:number;sw:number;sh:number
   drawnWidth:number;drawnHeight:number
@@ -33,19 +35,31 @@ export function cropGeometry(
     ||region.left<0||region.top<0||region.width<10||region.height<10
     ||region.left+region.width>100||region.top+region.height>100)
     throw Error('viewer.crop_invalid_region')
-  const sx=Math.floor(naturalWidth*region.left/100)
-  const sy=Math.floor(naturalHeight*region.top/100)
+  let sx=Math.floor(naturalWidth*region.left/100)
+  let sy=Math.floor(naturalHeight*region.top/100)
   const right=Math.min(naturalWidth,
     Math.ceil(naturalWidth*(region.left+region.width)/100))
   const bottom=Math.min(naturalHeight,
     Math.ceil(naturalHeight*(region.top+region.height)/100))
-  const sw=right-sx,sh=bottom-sy
+  let sw=right-sx,sh=bottom-sy
   if(sw<1||sh<1)throw Error('viewer.crop_empty')
+  const rotated=region.turns%2===1
+  const parts=region.aspect?PHOTO_ASPECT_PARTS[region.aspect]:null
+  const unitWidth=parts?parts[rotated?1:0]:1
+  const unitHeight=parts?parts[rotated?0:1]:1
+  if(parts){
+    const units=Math.floor(Math.min(sw/unitWidth,sh/unitHeight))
+    if(!units)throw Error('viewer.crop_preset_unavailable')
+    sx+=Math.floor((sw-units*unitWidth)/2)
+    sy+=Math.floor((sh-units*unitHeight)/2)
+    sw=units*unitWidth
+    sh=units*unitHeight
+  }
   const scale=Math.min(1,MAX_DIMENSION/sw,MAX_DIMENSION/sh,
     Math.sqrt(MAX_PIXELS/(sw*sh)))
-  const drawnWidth=Math.max(1,Math.floor(sw*scale))
-  const drawnHeight=Math.max(1,Math.floor(sh*scale))
-  const rotated=region.turns%2===1
+  const drawnUnits=parts?Math.max(1,Math.floor(sw/unitWidth*scale)):null
+  const drawnWidth=drawnUnits===null?Math.max(1,Math.floor(sw*scale)):drawnUnits*unitWidth
+  const drawnHeight=drawnUnits===null?Math.max(1,Math.floor(sh*scale)):drawnUnits*unitHeight
   return {
     sx,sy,sw,sh,drawnWidth,drawnHeight,
     outputWidth:rotated?drawnHeight:drawnWidth,
@@ -74,7 +88,7 @@ export function cropFileName(
   effects:PhotoAdjustments=DEFAULT_PHOTO_ADJUSTMENTS,
 ):string{
   // No private GPS, notes or metadata are embedded in an output name.
-  cropGeometry(100,100,region) // canonical bounds check, no pixel allocation
+  cropGeometry(100,100,{...region,aspect:undefined})
   validatePhotoAdjustments(effects)
   const suffix=effects.brightness===100&&effects.contrast===100
     &&effects.saturation===100?''

@@ -165,6 +165,8 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
 
 Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(function(){
     Route::get('/',[AssignmentV1Controller::class,'index']);
+    Route::get('/{assignmentId}/editor',[AssignmentV1Controller::class,'editor'])
+        ->whereUuid('assignmentId')->name('assignments.editor');
     Route::get('/usage',[AssignmentV1Controller::class,'usage']);
     Route::post('/',[AssignmentV1Controller::class,'create']);
     Route::get('/invites/received',[AssignmentV1Controller::class,'inbox']);
@@ -265,6 +267,10 @@ Route::prefix('browser/v1/archive')->middleware('throttle:pb3-media')->group(fun
     Route::get('/',[BrowserArchiveController::class,'index']);
     Route::post('/actions',[BrowserArchiveController::class,'mutate']);
     Route::post('/inspect',[BrowserArchiveController::class,'inspect']);
+    Route::get('/target/{kind}/{assetId}',[BrowserArchiveController::class,'target'])
+        ->whereIn('kind',['photo','media'])->whereUuid('assetId');
+    Route::post('/{entryId}/cleanup',[BrowserArchiveController::class,'retryCleanup'])
+        ->whereUuid('entryId');
     Route::get('/preferences',[BrowserArchivePreferencesController::class,'show']);
     Route::post('/preferences',[BrowserArchivePreferencesController::class,'update']);
 });

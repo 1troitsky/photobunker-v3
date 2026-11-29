@@ -1,82 +1,191 @@
 <script setup lang="ts">
-import {ref,watch} from 'vue'
-import {RouterLink,useRouter,onBeforeRouteLeave} from 'vue-router'
+import {computed,reactive,ref,watch} from 'vue'
+import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
 import {activeSession} from '../features/identity/application/session'
-import {queueAssignmentCreation} from '../features/assignments/application/assignment-outbox'
+import {buildEditorSchedule,localDatetime} from '../features/assignments/application/schedule-editor'
+import {buildEditorRetention} from '../features/assignments/application/retention-editor'
+import {queueAssignmentCreation,type AllowedAssignmentMedia} from '../features/assignments/application/assignment-outbox'
+import {parseRulesCsv} from '../features/assignments/domain/advanced-rules'
+import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
 const router=useRouter()
-const tab=ref<'main'|'files'>('main')
+const route=useRoute()
+const initialTeamId=typeof route.query.teamId==='string'?route.query.teamId:null
+const teamId=ref(initialTeamId)
+const activeTab=ref<'main'|'files'|'people'|'rules'>('main')
 const title=ref(''),instructions=ref(''),photoInstructions=ref(''),goal=ref('')
 const video=ref(false),audio=ref(false),videoGoal=ref(''),audioGoal=ref('')
 const videoInstructions=ref(''),audioInstructions=ref('')
 const busy=ref(false),error=ref(''),saved=ref(false)
+const openedAt=ref(Date.now())
+const hasFinish=ref(false),endsAt=ref('')
+const startsAt=ref(localDatetime(openedAt.value))
+const blockBefore=ref(false),blockAfter=ref(false)
+const retention=reactive({filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
+const categoryRequired=ref(false),categoriesEnabled=ref(false),categories=ref('')
+const tagsEnabled=ref(false),tags=ref('')
+const descriptionEnabled=ref(false),descriptionMin=ref(1),gpsRequired=ref(false)
+const effectiveFinish=computed(()=>hasFinish.value&&endsAt.value?endsAt.value:[
+  retention.filesEnabled?retention.filesDate:'',
+  retention.assignmentEnabled?retention.assignmentDate:'',
+].filter(Boolean).sort()[0])
+const finishLabel=computed(()=>effectiveFinish.value
+  ? new Date(effectiveFinish.value).toLocaleString('ru-RU')
+  : 'Без срока окончания')
+const photoGoalLabel=computed(()=>goal.value ? ' · цель '+goal.value : '')
 watch(()=>activeSession.value?.accountId,()=>{
+  teamId.value=initialTeamId
+  openedAt.value=Date.now();hasFinish.value=false;endsAt.value=''
+  startsAt.value=localDatetime(openedAt.value);blockBefore.value=false;blockAfter.value=false
+  Object.assign(retention,{filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
+  categoryRequired.value=false;categoriesEnabled.value=false;categories.value=''
+  tagsEnabled.value=false;tags.value='';descriptionEnabled.value=false;descriptionMin.value=1;gpsRequired.value=false
   title.value='';instructions.value='';photoInstructions.value='';goal.value=''
   video.value=false;audio.value=false;videoGoal.value='';audioGoal.value=''
   videoInstructions.value='';audioInstructions.value='';error.value='';saved.value=false
 })
-onBeforeRouteLeave(()=>saved.value||(!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value)
+onBeforeRouteLeave(()=>saved.value||(!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
+  &&startsAt.value===localDatetime(openedAt.value)&&!blockBefore.value&&!retention.filesEnabled&&!retention.assignmentEnabled
+  &&teamId.value===initialTeamId
+  &&!categoryRequired.value&&!categoriesEnabled.value&&!tagsEnabled.value&&!descriptionEnabled.value&&!gpsRequired.value)
   ||window.confirm('Отменить несохранённое задание?'))
 async function create():Promise<void>{
   if(busy.value)return
   error.value=''
-  if(!title.value.trim()){tab.value='main';error.value='Введите название задания';return}
+  if(!title.value.trim()){activeTab.value='main';error.value='Введите название задания';return}
   const photoGoal=goal.value===''?null:Number(goal.value)
   if(photoGoal!==null&&(!Number.isInteger(photoGoal)||photoGoal<1||photoGoal>9999)){
-    tab.value='files';error.value='Цель для фото — от 1 до 9999';return
+    activeTab.value='files';error.value='Цель для фото — от 1 до 9999';return
   }
   for(const [enabled,value] of [[video.value,videoGoal.value],[audio.value,audioGoal.value]] as const){
     if(enabled&&value!==''&&(!Number.isInteger(Number(value))||Number(value)<1||Number(value)>999)){
-      tab.value='files';error.value='Цель для видео и аудио — от 1 до 999';return
+      activeTab.value='files';error.value='Цель для видео и аудио — от 1 до 999';return
     }
   }
+  const finish=hasFinish.value ? Date.parse(endsAt.value) : null
+  const tomorrow=new Date()
+  tomorrow.setHours(0,0,0,0)
+  tomorrow.setDate(tomorrow.getDate()+1)
+  if(finish!==null&&(!Number.isFinite(finish)||finish<tomorrow.getTime())){
+    activeTab.value='main';error.value='Дата окончания должна быть не раньше завтра';return
+  }
+  const now=Date.now()
+  let initialSchedule:ReturnType<typeof buildEditorSchedule>
+  let initialRetention:ReturnType<typeof buildEditorRetention>
+  try{
+    const start=startsAt.value===localDatetime(openedAt.value)?localDatetime(now):startsAt.value
+    if(start<localDatetime(now))throw Error('Дата начала не может быть раньше текущего времени')
+    initialSchedule=buildEditorSchedule({
+      startsAt:start,endsAt:hasFinish.value?endsAt.value:'',
+      blockBeforeStart:blockBefore.value,blockAfterEnd:hasFinish.value&&blockAfter.value,
+    },{startsAt:now,endsAt:null,blockBeforeStart:false,blockAfterEnd:false})
+    initialRetention=buildEditorRetention(retention,{
+      filesAccessUntil:null,assignmentAccessUntil:null,deleteOriginals:false,
+    },initialSchedule.endsAt,now)
+    if([initialRetention.filesAccessUntil,initialRetention.assignmentAccessUntil]
+      .some(date=>date!==null&&date<=initialSchedule.startsAt))
+      throw Error('Срок доступа должен быть позже даты начала')
+  }catch(e){
+    activeTab.value='main'
+    error.value=e instanceof Error&& !e.message.startsWith('assignment.')?e.message
+      :'Проверьте даты. Окончание должно быть позже начала, а сроки доступа — не раньше окончания.'
+    return
+  }
+  let photoAdvanced
+  const length=descriptionEnabled.value?Number(descriptionMin.value):0
+  try{
+    photoAdvanced={
+      allowedCategories:categoriesEnabled.value?parseRulesCsv(categories.value.replace(/\r?\n/g,','),16,64):[],
+      requiredTags:tagsEnabled.value?parseRulesCsv(tags.value.replace(/\r?\n/g,','),12,48):[],
+    }
+    if(categoriesEnabled.value&&!photoAdvanced.allowedCategories.length)throw Error('Укажите разрешённые категории')
+    if(tagsEnabled.value&&!photoAdvanced.requiredTags.length)throw Error('Укажите обязательные теги')
+    if(descriptionEnabled.value&&(!Number.isInteger(length)||length<1||length>2000))
+      throw Error('Минимальная длина описания — от 1 до 2000')
+  }catch(e){
+    activeTab.value='rules'
+    error.value=e instanceof Error&&!e.message.startsWith('assignment.')?e.message
+      :'Проверьте список категорий и тегов. Уберите дубликаты, пустые строки и слишком длинные названия.'
+    return
+  }
+  const allowedMedia:AllowedAssignmentMedia=['photo']
+  if(video.value)allowedMedia.push('video')
+  if(audio.value)allowedMedia.push('audio')
+  const initialPolicy=allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
+    ||photoAdvanced.allowedCategories.length||photoAdvanced.requiredTags.length
+    ?{allowedMedia,requiredCategory:categoryRequired.value,requiredGps:gpsRequired.value,
+      descriptionMinLength:length,photoAdvanced,
+      videoGoal:video.value&&videoGoal.value!==''?Number(videoGoal.value):null,
+      audioGoal:audio.value&&audioGoal.value!==''?Number(audioGoal.value):null}
+    :undefined
   busy.value=true
   try{
-    const id=await queueAssignmentCreation({title:title.value,instructions:instructions.value,
+    await queueAssignmentCreation({title:title.value,instructions:instructions.value,
       photoInstructions:photoInstructions.value,videoInstructions:videoInstructions.value,
-      audioInstructions:audioInstructions.value,photoGoal,
-      ...(video.value||audio.value?{mixedCreation:{
-        allowedMedia:['photo',...(video.value?['video' as const]:[]),...(audio.value?['audio' as const]:[])],
-        videoGoal:video.value&&videoGoal.value!==''?Number(videoGoal.value):null,
-        audioGoal:audio.value&&audioGoal.value!==''?Number(audioGoal.value):null,
-      }}:{})})
+      audioInstructions:audioInstructions.value,photoGoal,initialSchedule,initialRetention,initialPolicy,
+      teamId:teamId.value??undefined})
     saved.value=true
-    await router.push({path:'/assignments',query:{created:id}})
+    await router.push('/assignments')
   }catch(e){error.value=e instanceof Error?e.message:'Не удалось сохранить задание. Повторите попытку.'}
   finally{busy.value=false}
 }
+
+const isCreation=true,editable=true,peopleCount=1
+const videoEnabled=video,audioEnabled=audio
+
+function resetForm():void{void router.push('/assignments')}
+const submitForm=create
+
 </script>
-
-<!-- Markup copied from docs/ux/assignments/editor/index.html, Media 2.2.
-     Photo MVP uses its General Data and photo controls; no demo data/actions. -->
 <template>
-<section class="assignment-create content-inner" data-testid="assignment-create">
-  <RouterLink to="/assignments" class="text-link">‹ Назад к заданиям</RouterLink>
-  <div class="editor-heading"><h1>Новое задание</h1><span id="draft-state">Черновик</span></div>
-  <p v-if="!activeSession" role="status">Для создания задания <RouterLink to="/welcome">войдите в аккаунт</RouterLink>.</p>
-  <form v-else novalidate @submit.prevent="create">
-    <nav class="editor-tabs" aria-label="Разделы нового задания">
-      <button type="button" :class="{selected:tab==='main'}" :aria-pressed="tab==='main'" @click="tab='main'">Основное</button>
-      <button type="button" :class="{selected:tab==='files'}" :aria-pressed="tab==='files'" @click="tab='files'">Файлы</button>
-    </nav>
-    <fieldset :disabled="busy">
-      <section v-show="tab==='main'" class="tab-pane">
+<section class="approved-assignment-editor app" data-testid="assignment-create">
+<div class="app-main" id="editor-content"><div class="content-inner">
+<div class="editor-heading"><h1>{{isCreation?'Новое задание':'Редактор задания'}}</h1><span id="draft-state">{{busy?'Сохранение…':'Черновик'}}</span></div>
+<nav class="editor-tabs" role="tablist" aria-label="Разделы задания"><button type="button" role="tab" :class="{selected:activeTab==='main'}" :aria-selected="activeTab==='main'" @click="activeTab='main'">Основное</button><button type="button" role="tab" :class="{selected:activeTab==='files'}" :aria-selected="activeTab==='files'" @click="activeTab='files'">Файлы</button><button type="button" role="tab" :class="{selected:activeTab==='people'}" :aria-selected="activeTab==='people'" @click="activeTab='people'">Участники</button><button type="button" role="tab" :class="{selected:activeTab==='rules'}" :aria-selected="activeTab==='rules'" @click="activeTab='rules'">Правила</button></nav>
+<section class="tab-pane" data-pane="basics" v-show="activeTab==='main'">
 <div class="form-section"><h2>Общие данные</h2>
-<label class="field">Название задания<input id="assignment-title" name="name" v-model="title" maxlength="80" required></label>
-<label class="field">Описание и инструкции<textarea id="assignment-instructions" name="instructions" v-model="instructions" maxlength="4000" rows="4"></textarea></label>
+<label class="field">Название задания<input name="name" id="assignment-title" maxlength="80" required v-model="title" :disabled="!editable||busy"></label>
+<label class="field">Описание и инструкции<textarea name="instructions" id="assignment-instructions" maxlength="4000" rows="4" v-model="instructions" :disabled="!editable||busy"></textarea></label>
 </div>
+<div class="form-section"><h2>Период выполнения</h2>
+<label class="field">Дата начала<input name="startsAt" type="datetime-local" v-model="startsAt" :disabled="busy"><small class="hint">По умолчанию — при сохранении</small></label>
+<label class="rule-row"><span><strong>Запретить добавление файлов до начала</strong><small>Съёмка и импорт начнутся только с даты начала</small></span><input class="switch" type="checkbox" role="switch" name="blockBefore" v-model="blockBefore" :disabled="busy"></label>
+<label class="rule-row"><span><strong>Установить дату окончания</strong><small>Без срока окончания по умолчанию</small></span><input class="switch" type="checkbox" role="switch" name="hasFinish" v-model="hasFinish" :disabled="busy"></label>
+<div class="nested-block" v-show="hasFinish">
+<label class="field">Дата окончания<input type="datetime-local" name="finishesAt" v-model="endsAt" :disabled="busy"><small class="hint">Не раньше завтрашнего дня и позже даты начала</small></label>
+<label class="rule-row"><span><strong>Запретить добавление файлов после окончания</strong><small>Относится и к съёмке, и к загрузке</small></span><input class="switch" type="checkbox" role="switch" name="blockAfter" v-model="blockAfter" :disabled="busy"></label>
+</div></div>
+<div class="form-section"><h2>Автоматическое прекращение доступа</h2><p class="effective-finish" id="effective-finish" aria-live="polite">{{finishLabel}}</p>
+<label class="rule-row"><span><strong>Закрыть доступ к файлам задания</strong><small>Задаёт срок доступа через задание. Оригиналы хранятся согласно тарифу.</small></span><input class="switch" type="checkbox" role="switch" name="autoFiles" v-model="retention.filesEnabled" :disabled="busy"></label>
+<div class="nested-block" v-show="retention.filesEnabled"><label class="field">Доступ к файлам до<input type="datetime-local" name="removeFilesAt" v-model="retention.filesDate" :disabled="busy"><small class="hint">Если окончание не задано, эта дата учитывается при расчёте срока завершения.</small></label></div>
+<label class="rule-row"><span><strong>Закрыть доступ к заданию</strong><small>По умолчанию — никогда</small></span><input class="switch" type="checkbox" role="switch" name="autoAssignment" v-model="retention.assignmentEnabled" :disabled="busy"></label>
+<div class="nested-block" v-show="retention.assignmentEnabled"><label class="field">Доступ к заданию до<input type="datetime-local" name="removeAssignmentAt" v-model="retention.assignmentDate" :disabled="busy"><small class="hint">Если окончание не задано, эта дата учитывается при расчёте срока завершения.</small></label>
+<label class="rule-row"><span><strong>Удалить также файлы задания</strong><small>При выключенном параметре файлы остаются в каталоге; личные копии других участников не затрагиваются</small></span><input class="switch" type="checkbox" role="switch" name="removeFilesWithAssignment" disabled></label>
+</div></div>
+</section>
+<section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">
+<div class="form-section"><h2>Камера</h2><label class="field">Пресет камеры<select name="presetId" disabled><option>Настройки устройства</option></select></label><button class="secondary wide" type="button" @click="router.push('/camera')">Открыть настройки камеры</button><p class="hint">Пресет задаёт параметры съёмки. Разрешённые типы файлов выбираются ниже.</p></div>
+<div class="form-section" id="media-section"><h2>Разрешённые типы файлов</h2><p class="hint">Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.</p>
+<div class="media-type" data-type="photo"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>Фото</strong><small>Фотографии и изображения</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" aria-label="Разрешить фото" checked disabled></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно фотографий</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество фото</span><input type="number" name="photoCount" id="assignment-goal" min="1" max="9999" placeholder="Без цели" v-model="goal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для фото <span class="optional">(необязательно)</span><textarea name="photoShots" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label></div></div>
+<div class="media-type" data-type="video"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>Видео</strong><small>Видеозаписи объекта</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" id="assignment-create-video" aria-label="Разрешить видео" v-model="video" :disabled="!editable||busy"></label><div class="media-config" v-show="videoEnabled"><div class="target-line"><div><strong style="font-size:12px">Нужно видео</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество видео</span><input type="number" name="videoCount" id="assignment-create-video-goal" min="1" max="999" placeholder="Без цели" v-model="videoGoal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для видео <span class="optional">(необязательно)</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label></div></div>
+<div class="media-type" data-type="audio"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></svg></span><span><strong>Аудио</strong><small>Голос и звуковые записи</small></span></span><input class="switch media-enable" type="checkbox" name="allowAudio" id="assignment-create-audio" aria-label="Разрешить аудио" v-model="audio" :disabled="!editable||busy"></label><div class="media-config" v-show="audioEnabled"><div class="target-line"><div><strong style="font-size:12px">Нужно аудио</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество аудио</span><input type="number" name="audioCount" id="assignment-create-audio-goal" min="1" max="999" placeholder="Без цели" v-model="audioGoal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для аудио <span class="optional">(необязательно)</span><textarea name="audioShots" rows="3" v-model="audioInstructions" :disabled="!editable||busy"></textarea></label></div></div>
+</div>
+<div class="form-section"><div class="section-heading"><h2>Сводка задания</h2><small id="total-count">{{1+(videoEnabled?1:0)+(audioEnabled?1:0)}} типа</small></div><div class="summary-counts" id="media-summary"><span>Фото{{photoGoalLabel}}</span><span v-if="videoEnabled">Видео</span><span v-if="audioEnabled">Аудио</span></div><p class="hint">При пустой цели отображается только фактическое количество материалов. Инструкции не создают количественный лимит.</p></div>
+</section>
+<section class="tab-pane" data-pane="participants" v-show="activeTab==='people'"><AssignmentTeamPicker v-model="teamId" :disabled="busy||!activeSession"/><div class="form-section"><div class="section-heading"><h2>Участники</h2><small id="people-count">{{peopleCount}}</small></div><div class="people-list" id="people-list"><div class="person-row owner"><span class="person-avatar">Вы</span><span class="person-data"><strong>#{{activeSession?.accountId}}</strong><small>Владелец</small></span></div></div><p class="hint">Сохраните задание, чтобы отправить приглашения участникам.</p><button class="secondary wide" disabled>＋ Добавить участника</button><p class="hint">Роль и доступ к материалам задаются отдельно. Предпросмотр не расширяет права участника автоматически.</p></div></section>
+<section class="tab-pane" data-pane="rules" v-show="activeTab==='rules'">
+<p class="rules-intro">Правила применяются к разрешённым типам файлов и участникам задания.</p>
+<div class="rule-group"><h2>Нумерация и импорт</h2><label class="rule-row"><span><strong>ID задания — часть имени файла</strong><small>Например NAME0001; общая нумерация материалов</small></span><input class="switch" type="checkbox" role="switch" name="useAssignmentPhotoId" disabled></label><label class="rule-row"><span><strong>Разрешить загрузку файлов из других источников</strong><small>С устройства, из других приложений и по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" disabled></label></div>
+<div class="rule-group"><h2>Public Card</h2><label class="rule-row"><span><strong>Разрешить Public Card</strong><small>Какие поля можно показывать в карточке по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="publicEnabled" disabled></label><div v-show="!isCreation"><label class="rule-row"><span><strong>Автор / команда</strong></span><input class="switch" type="checkbox" role="switch" name="publicContributor" disabled></label><label class="rule-row"><span><strong>Дата добавления</strong></span><input class="switch" type="checkbox" role="switch" name="publicCapturedAt" disabled></label><label class="rule-row"><span><strong>Дата изменения</strong></span><input class="switch" type="checkbox" role="switch" name="publicEditedAt" disabled></label><label class="rule-row"><span><strong>GPS координаты</strong></span><input class="switch" type="checkbox" role="switch" name="publicLocation" disabled></label><label class="rule-row"><span><strong>Описание</strong></span><input class="switch" type="checkbox" role="switch" name="publicDescription" disabled></label><label class="rule-row"><span><strong>Теги</strong></span><input class="switch" type="checkbox" role="switch" name="publicTags" disabled></label><label class="rule-row"><span><strong>Метаданные</strong></span><input class="switch" type="checkbox" role="switch" name="publicMetadata" disabled></label></div><p class="hint public-hint">Настройки ограничивают поля карточки, но не создают публичную ссылку и не расширяют права доступа.</p></div>
+<div class="rule-group"><h2>Категории</h2><label class="rule-row"><span><strong>Категория обязательна</strong><small>Без категории файл считается незаполненным</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="categoryRequired" :disabled="busy"></label><label class="rule-row"><span><strong>Ограничить список категорий</strong><small>Разрешить только категории из списка</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="busy"></label><label class="field nested" v-show="categoriesEnabled">Разрешённые категории<textarea name="categories" rows="3" placeholder="По одной категории в строке" v-model="categories" :disabled="busy"></textarea></label></div>
+<div class="rule-group"><h2>Теги</h2><label class="rule-row"><span><strong>Теги обязательны</strong><small>Фотография должна содержать каждый тег из списка</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="busy"></label><label class="field nested" v-show="tagsEnabled">Обязательные теги<textarea name="requiredTags" rows="3" placeholder="По одному тегу в строке" v-model="tags" :disabled="busy"></textarea></label></div>
+<div class="rule-group"><h2>Описание и координаты</h2><label class="rule-row"><span><strong>Описание обязательно</strong><small>Требуется при добавлении файла</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="busy"></label><label class="field nested" v-show="descriptionEnabled">Минимальная длина описания<input name="minLength" type="number" min="1" max="2000" v-model="descriptionMin" :disabled="busy"></label><label class="rule-row"><span><strong>GPS координаты обязательны</strong><small>Если доступ к GPS или политика задания это позволяет</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="gpsRequired" :disabled="busy"></label></div>
+<div class="rule-group"><h2>Редактирование и удаление</h2><label class="rule-row"><span><strong>Разрешить изменение файлов</strong><small>Для фото, видео и аудио</small></span><input class="switch" type="checkbox" role="switch" name="changesAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Сохранять оригинал</strong><small>Если формат и тариф позволяют</small></span><input class="switch" type="checkbox" role="switch" name="keepOriginal" disabled></label></div><label class="rule-row"><span><strong>Разрешить удаление оригинального файла</strong><small>Не ограничивает удаление своей личной копии</small></span><input class="switch" type="checkbox" role="switch" name="deletionAllowed" disabled></label></div>
+<div class="rule-group"><h2>Просмотр</h2><label class="rule-row"><span><strong>Разрешить просмотр файлов</strong><small>В рамках предоставленных прав</small></span><input class="switch" type="checkbox" role="switch" name="galleryAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только предпросмотр (80×80)</strong><small>Фото и видео — миниатюры; аудио — имя и метаданные без прослушивания</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" disabled></label></div></div>
+<div class="rule-group"><h2>Передача файлов</h2><label class="rule-row"><span><strong>Разрешить делиться файлами</strong><small>В пределах разрешённых прав</small></span><input class="switch" type="checkbox" role="switch" name="sharingAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только между участниками</strong><small>Кому можно передавать материалы</small></span><input class="switch" type="checkbox" role="switch" name="participantsOnly" disabled></label><label class="rule-row"><span><strong>Только кураторы могут делиться</strong><small>Кто имеет право инициировать передачу</small></span><input class="switch" type="checkbox" role="switch" name="curatorsOnly" disabled></label></div></div>
+</section><p v-if="error" class="validation-error" id="form-error" role="alert">{{error}}</p>
+</div></div>
+<footer class="editor-footer"><div class="footer-caption"><small id="draft-caption">Черновик</small><button type="button" @click="resetForm">Отмена</button></div><button class="primary-save" type="button" @click="submitForm" :disabled="busy||!activeSession">{{busy?'Сохранение…':isCreation?'Создать задание':'Сохранить изменения'}} <span aria-hidden="true">✓</span></button></footer>
 
-      </section>
-      <section v-show="tab==='files'" class="tab-pane"><div class="form-section"><h2>Разрешённые типы файлов</h2>
-<div class="media-type" data-type="photo"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>Фото</strong><small>Фотографии и изображения</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" aria-label="Разрешить фото" checked disabled></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно фотографий</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество фото</span><input type="number" id="assignment-goal" name="photoCount" v-model="goal" min="1" max="9999" placeholder="Без цели"></label></div><label class="field">Инструкции для фото <span class="optional">(необязательно)</span><textarea name="photoShots" v-model="photoInstructions" maxlength="2000" rows="4"></textarea></label></div></div>
-
-<div class="media-type" data-type="video" :class="{off:!video}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>Видео</strong><small>Видеозаписи объекта</small></span></span><input class="switch media-enable" type="checkbox" id="assignment-create-video" name="allowVideo" v-model="video" aria-label="Разрешить видео"></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно видео</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество видео</span><input type="number" id="assignment-create-video-goal" name="videoCount" v-model="videoGoal" min="1" max="999" placeholder="Без цели"></label></div><label class="field">Инструкции для видео <span class="optional">(необязательно)</span><textarea name="videoShots" v-model="videoInstructions" maxlength="2000" rows="3"></textarea></label></div></div>
-<div class="media-type" data-type="audio" :class="{off:!audio}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></svg></span><span><strong>Аудио</strong><small>Голос и звуковые записи</small></span></span><input class="switch media-enable" type="checkbox" id="assignment-create-audio" name="allowAudio" v-model="audio" aria-label="Разрешить аудио"></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно аудио</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество аудио</span><input type="number" id="assignment-create-audio-goal" name="audioCount" v-model="audioGoal" min="1" max="999" placeholder="Без цели"></label></div><label class="field">Инструкции для аудио <span class="optional">(необязательно)</span><textarea name="audioShots" v-model="audioInstructions" maxlength="2000" rows="3"></textarea></label></div></div></div>
-      </section>
-    </fieldset>
-    <p class="hint">После сохранения откройте редактор задания для настройки участников, сроков и правил.</p>
-    <p v-if="error" role="alert">{{error}}</p>
-    <div class="editor-footer"><RouterLink to="/assignments" class="secondary">Отмена</RouterLink><button class="primary-save" type="submit" :disabled="busy">{{busy?'Сохранение…':'Создать зашифрованное задание'}}</button></div>
-  </form>
 </section>
 </template>
-<style scoped src="../features/assignments/ui/AssignmentCreateFieldwork.css"></style>
+<style scoped src="../ui/approved/assignment-editor.css"></style>

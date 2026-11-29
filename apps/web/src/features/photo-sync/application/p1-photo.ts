@@ -123,6 +123,14 @@ export async function listLocalPhotos():Promise<StoredPhoto[]> {
   const s=requireSession()
   return db.photos.where('accountId').equals(s.accountId).reverse().sortBy('createdAt')
 }
+/** Call only after an authenticated permanent-delete receipt. */
+export async function forgetDeletedPhoto(photoId:string):Promise<void>{
+  const s=requireSession()
+  await db.transaction('rw',db.photos,async()=>{
+    requireSame(s)
+    await db.photos.delete(s.accountId+'/'+photoId)
+  })
+}
 
 function serverManifest(m:CipherManifest):Omit<CipherManifest,'backend'|'storageKey'> {
   const {backend: _backend,storageKey:_storageKey,...server}=m
@@ -229,12 +237,14 @@ export async function readLocalPhotoMetadata(photoId:string):Promise<PhotoMetada
   return parsePrivateMetadata(plaintext)
 }
 
-export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null}
-export async function listCloudPhotos(after?:string):Promise<{items:CloudPhoto[];nextCursor:string|null}> {
+export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null;assignmentId?:string}
+export async function listCloudPhotos(after?:string,assignmentId?:string):Promise<{items:CloudPhoto[];nextCursor:string|null}> {
   const s=requireSession()
   if(!s.online)throw new Error('identity.offline')
-  const query=after?'?after='+encodeURIComponent(after):''
-  return jsonApi('/photos/v1'+query)
+  const query=new URLSearchParams()
+  if(after)query.set('after',after)
+  if(assignmentId)query.set('assignmentId',assignmentId)
+  return jsonApi('/photos/v1'+(query.size?'?'+query.toString():''))
 }
 
 type CloudManifest={

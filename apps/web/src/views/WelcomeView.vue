@@ -247,7 +247,7 @@ async function loadFile(e:Event):Promise<void>{
 }
 </script>
 <template>
-<div class="welcome-screen app" data-testid="welcome-screen">
+<div class="approved-welcome app" data-testid="welcome-screen">
   <main class="app-main"><div id="content" class="content welcome-content">
     <div v-if="isHome" class="welcome-view" data-testid="welcome-main">
       <div class="welcome-brand">
@@ -256,7 +256,6 @@ async function loadFile(e:Event):Promise<void>{
         </div>
         <div class="welcome-brand-name">{{brand.name}}</div>
       </div>
-      <div class="welcome-auth-slot">
         <div v-if="bootstrapOnly||sessionBootstrapPending" class="welcome-loading welcome-bootstrap-loading"
           role="status" aria-live="polite" data-testid="welcome-bootstrap-loading">
           <span class="welcome-loading-spinner welcome-spinner" aria-hidden="true"></span>
@@ -266,7 +265,6 @@ async function loadFile(e:Event):Promise<void>{
           <RouterLink class="welcome-link primary" to="/welcome/create">Создать аккаунт</RouterLink>
           <RouterLink class="welcome-link recover" to="/welcome/recover">Восстановить аккаунт</RouterLink>
         </nav>
-      </div>
       <section class="carousel" :aria-label="'Почему '+brand.name" aria-roledescription="carousel"
         :style="{'--slide-accent':current.accent}"
         @mouseenter="onCarouselMouseEnter" @mouseleave="onCarouselMouseLeave"
@@ -350,4 +348,5 @@ async function loadFile(e:Event):Promise<void>{
 </div>
 </template>
 
-<style scoped src="../features/identity/ui/WelcomeFieldwork.css"></style>
+<style scoped src="../ui/approved/welcome.css"></style>
+<style scoped src="../ui/approved/welcome-loader.css"></style>

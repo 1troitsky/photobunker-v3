@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('vue-router', () => ({
   useRoute: () => mocks.route,
+  useRouter: () => ({replace:vi.fn()}),
   RouterLink: {template: '<a><slot /></a>'},
 }))
 vi.mock('../features/photo-sync/application/p1-photo', () => ({captureEncrypted: mocks.capture}))
@@ -114,7 +115,8 @@ let requests: ReturnType<typeof deferred<MediaStream>>[]
 let getUserMedia: ReturnType<typeof vi.fn>
 let play = vi.fn<() => Promise<void>>()
 function button(text: string): HTMLButtonElement {
-  return [...host.querySelectorAll('button')].find(el => el.textContent?.trim() === text)!
+  return [...host.querySelectorAll('button')].find(el =>
+    el.getAttribute('aria-label')===text||el.textContent?.trim()===text)!
 }
 function selectMode(mode:'photo'|'video'|'audio'):void{
   const tab=host.querySelector<HTMLButtonElement>(`[data-testid="camera-mode-tab-${mode}"]`)

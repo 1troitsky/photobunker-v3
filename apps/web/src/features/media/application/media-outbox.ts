@@ -156,6 +156,14 @@ export async function listLocalMedia():Promise<StoredMedia[]>{
   return db.files.where('accountId').equals(session.accountId)
     .reverse().sortBy('createdAt')
 }
+/** Call only after an authenticated permanent-delete receipt. */
+export async function forgetDeletedMedia(mediaId:string):Promise<void>{
+  const session=requireSession()
+  await db.transaction('rw',db.files,async()=>{
+    same(session)
+    await db.files.delete(session.accountId+'/'+mediaId)
+  })
+}
 export async function listCloudMedia(after?:string):Promise<{
   items:CloudMedia[];nextCursor:string|null
 }>{

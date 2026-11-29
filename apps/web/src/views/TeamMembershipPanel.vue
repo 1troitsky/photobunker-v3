@@ -27,22 +27,46 @@ import type {
 } from '../features/people/application/team-epoch-invitations'
 import {pinnedPeer} from '../features/sharing/key-directory'
 import {listLocallyBlockedPeers} from '../features/people/application/contact-blocklist'
+import PeopleIcon from '../features/people/ui/PeopleIcon.vue'
+import PeopleSheet from '../features/people/ui/PeopleSheet.vue'
 
 const props=withDefaults(defineProps<{
   ownedTeams:TeamView[]
   contacts:ConfirmedContact[]
   initialTeamId?:string|null
+  hideJoined?:boolean
 }>(),{initialTeamId:null})
-const emit=defineEmits<{ refresh:[] }>()
+const emit=defineEmits<{refresh:[];joined:[teams:JoinedTeam[]];roster:[teamId:string,members:string[]]}>()
 const selectedTeam=ref('')
 const selectedContact=ref('')
 const selectedRole=ref<TeamRole>('contributor')
 const roster=ref<Array<TeamRosterMember|EpochRosterMember>>([])
 const incoming=ref<Array<TeamInvitation|EpochTeamInvite>>([])
 const joined=ref<JoinedTeam[]>([])
+watch(joined,teams=>emit('joined',teams))
 const revokedTeamIds=ref<string[]>([])
 const suspendedTeamIds=ref<string[]>([])
 const showInvite=ref(false)
+watch(roster,members=>{
+  if(selectedTeam.value)emit('roster',selectedTeam.value,
+    members.filter(member=>member.state==='accepted').map(member=>member.recipientAccountId))
+})
+const inviteSearch=ref('')
+const inviteSearchInput=ref<HTMLInputElement|null>(null)
+const inviteContacts=computed(()=>{
+  const query=inviteSearch.value.trim().replace(/^[@#]/,'').toLocaleLowerCase()
+  return props.contacts.filter(contact=>
+    !roster.value.some(member=>member.recipientAccountId===contact.peerAccountId&&member.state!=='revoked')
+    &&[contact.alias,contact.peerAccountId].some(value=>value.toLocaleLowerCase().includes(query)))
+})
+const inviteContact=computed(()=>props.contacts.find(contact=>contact.peerAccountId===selectedContact.value))
+function openInvite():void{
+  selectedContact.value=''
+  selectedRole.value='contributor'
+  inviteSearch.value=''
+  showInvite.value=true
+  void nextTick(()=>inviteSearchInput.value?.focus())
+}
 const rotationRequired=ref(false)
 const keyEpoch=ref(1)
 const roleEditId=ref<string|null>(null)
@@ -390,7 +414,8 @@ async function acceptInvite(item:TeamInvitation|EpochTeamInvite):Promise<void>{
       else await syncTeamMemberOperations()
       if(identity()===scope){
         await reload()
-        notice.value='Участие подтверждено сервером.'
+        if(joined.value.some(team=>team.teamId===item.teamId&&team.verifiedOnline))
+          notice.value='Участие подтверждено сервером.'
       }
     }catch(e){
       if(identity()===scope)
@@ -432,7 +457,8 @@ watch(activeSession,(next,previous)=>{
   ++generation;++rosterEpoch
   const scope=(s:typeof activeSession.value)=>s
     ?[s.accountId,s.deviceId,s.pkg.accountSpki,s.pkg.akek,s.pkg.revision].join('|'):''
-  if(scope(next)!==scope(previous)){
+  const changed=scope(next)!==scope(previous)
+  if(changed){
     selectedTeam.value='';selectedContact.value='';showInvite.value=false
     roster.value=[];incoming.value=[];joined.value=[]
     revokedTeamIds.value=[];suspendedTeamIds.value=[]
@@ -444,8 +470,7 @@ watch(activeSession,(next,previous)=>{
     notice.value='';error.value=''
   }
   void reload()
-  applyTeamContext()
-  if(selectedTeam.value)void reloadRoster()
+  if(!changed&&selectedTeam.value)void reloadRoster()
 })
 onMounted(()=>{void reload();window.addEventListener('online',online)})
 onUnmounted(()=>{
@@ -455,37 +480,29 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <div class="foundation-card" data-testid="team-membership-panel">
-    <div class="contacts-list-heading">
-      <h2>Участники и приглашения</h2>
-      <button type="button" :disabled="loading||busy" @click="reload">Обновить</button>
+  <div v-if="props.initialTeamId||incoming.length||joined.length||loading||error" class="approved-contacts" data-testid="team-membership-panel">
+    <div v-if="props.initialTeamId" class="section-head">
+      <strong>Участники</strong>
+      <small>{{1+roster.filter(member=>member.state==='accepted').length}}</small>
     </div>
-    <template v-if="ownedTeams.length">
-      <label v-if="!props.initialTeamId" for="team-member-selector">Моя команда</label>
-      <select v-if="!props.initialTeamId" id="team-member-selector" v-model="selectedTeam"
-        data-testid="team-member-selector" @change="reloadRoster">
-        <option value="">Выберите команду</option>
-        <option v-for="team in ownedTeams" :key="team.teamId"
-          :value="team.teamId" :disabled="team.delivery!=='synced'">
-          {{ team.name }}{{ team.delivery!=='synced'?' · в очереди':'' }}
-        </option>
-      </select>
+    <template v-if="ownedTeams.length&&props.initialTeamId">
       <template v-if="selectedTeam">
-        <div class="contacts-list-row" data-testid="team-owner-member">
-          <div class="contacts-row-label">
-            <strong>Владелец</strong><code>{{ activeSession?.accountId }}</code>
+        <section class="form-section">
+        <div class="team-member" data-testid="team-owner-member"><span class="person-avatar avatar-moss">Вы</span>
+          <div class="person-text">
+            <strong>Вы</strong><small>Владелец</small>
           </div>
-          <button type="button" class="contacts-member-more"
+          <button type="button" class="icon-more"
             data-testid="team-owner-actions"
             aria-label="Действия участника: владелец"
-            @click="openOwnerActions">•••</button>
+            @click="openOwnerActions"><PeopleIcon name="more"/></button>
         </div>
         <p v-if="rotationRequired" role="alert" class="error-text"
           data-testid="team-rotation-required">
           Выдача старого Team DEK заблокирована после исключения участника.
           Нужно выпустить новый ключ для оставшихся участников.
         </p>
-        <button v-if="rotationRequired" type="button" class="contacts-full-button"
+        <button v-if="rotationRequired" type="button" class="create-team-button"
           :disabled="busy||!hasNetwork()" data-testid="team-rotate-key"
           @click="rotateTeam">Обновить ключ команды</button>
         <p v-if="keyEpoch>1&&!rotationRequired" class="muted"
@@ -494,43 +511,59 @@ onUnmounted(()=>{
           Новые приглашения защищены ключом этой эпохи.
         </p>
         <div v-for="person in roster" :key="person.inviteId"
-          class="contacts-list-row"
-          :data-testid="'team-member-'+person.recipientAccountId">
-          <div class="contacts-row-label">
-            <code>{{ person.recipientAccountId }}</code>
+          class="team-member"
+          :data-testid="'team-member-'+person.recipientAccountId"><span class="person-avatar avatar-gray">{{(contacts.find(contact=>contact.peerAccountId===person.recipientAccountId)?.alias||'#').charAt(0).toUpperCase()}}</span>
+          <div class="person-text">
+            <strong>{{contacts.find(contact=>contact.peerAccountId===person.recipientAccountId)?.alias||'#'+person.recipientAccountId}}</strong>
             <small>{{ roleText(person.role) }} · {{ person.state==='accepted'?'Принято':person.state==='revoked'?'Исключён':'Ожидает согласия' }}</small>
           </div>
-          <button type="button" class="contacts-member-more"
+          <button type="button" class="icon-more"
             data-testid="team-member-actions"
             :aria-label="'Действия участника '+person.recipientAccountId"
-            @click="openMemberActions(person)">•••</button>
+            @click="openMemberActions(person)"><PeopleIcon name="more"/></button>
         </div>
-        <button type="button" class="contacts-full-button"
-          :disabled="!hasNetwork()||rotationRequired" @click="showInvite=!showInvite">
-          Добавить участника
+        </section>
+        <button type="button" class="create-team-button team-add-button"
+          :disabled="!hasNetwork()||rotationRequired" @click="openInvite">
+          <PeopleIcon name="plus"/> Добавить участника
         </button>
-        <form v-if="showInvite" data-testid="team-invite-form"
-          @submit.prevent="sendInvite">
-          <label for="team-invite-contact">Контакт</label>
-          <select id="team-invite-contact" v-model="selectedContact" required
-            data-testid="team-invite-contact">
-            <option value="" disabled>Подтверждённый контакт</option>
-            <option v-for="contact in contacts" :key="contact.peerAccountId"
-              :value="contact.peerAccountId">
-              {{ contact.alias||contact.peerAccountId }}
-            </option>
-          </select>
-          <label for="team-invite-role">Роль</label>
-          <select id="team-invite-role" v-model="selectedRole"
-            data-testid="team-invite-role">
-            <option value="curator">Куратор</option>
-            <option value="contributor">Исполнитель</option>
-            <option value="viewer">Наблюдатель</option>
-          </select>
-          <p class="muted">Участие в команде не выдаёт права на задания или файлы.</p>
-          <button type="submit" :disabled="busy||!selectedContact||!contacts.some(x=>x.peerAccountId===selectedContact)"
-            data-testid="team-invite-submit">Подписать и пригласить</button>
-        </form>
+        <button v-if="error||roster.some(member=>member.state==='pending')" type="button"
+          class="sheet-button ghost" :disabled="loading||busy" @click="reloadRoster">Обновить участников</button>
+        <PeopleSheet v-if="showInvite" :title="inviteContact?'Участник':'Добавить участника команды'" @close="showInvite=false">
+              <form class="sheet-body" data-testid="team-invite-form" @submit.prevent="sendInvite">
+                <template v-if="!inviteContact">
+                <p class="sheet-help">В команду можно добавлять пользователей из контактов.</p>
+                <div class="search-box" style="margin:0">
+                  <input ref="inviteSearchInput" v-model="inviteSearch" type="search"
+                    placeholder="Поиск контактов" autocomplete="off" aria-label="Поиск контактов">
+                </div>
+                <div class="mini-list" data-testid="team-invite-contact">
+                  <button v-for="contact in inviteContacts" :key="contact.peerAccountId"
+                    type="button" class="person-row" :class="{'selected-row':contact.peerAccountId===selectedContact}" :aria-pressed="contact.peerAccountId===selectedContact"
+                    :data-testid="'team-invite-contact-'+contact.peerAccountId" @click="selectedContact=contact.peerAccountId">
+                    <span class="person-avatar avatar-moss" aria-hidden="true">{{(contact.alias||'#').charAt(0).toUpperCase()}}</span>
+                    <span class="person-text"><strong>{{contact.alias||'#'+contact.peerAccountId}}</strong><small>#{{contact.peerAccountId}}</small></span>
+                    <span v-if="contact.peerAccountId===selectedContact" class="row-end" aria-hidden="true">✓</span>
+                  </button>
+                  <p v-if="!inviteContacts.length" class="sheet-help">Нет доступных контактов.</p>
+                </div>
+                </template>
+                <div v-else class="profile-in-sheet">
+                  <span class="person-avatar avatar-moss">{{(inviteContact.alias||'#').charAt(0).toUpperCase()}}</span>
+                  <span class="person-text"><strong>{{inviteContact.alias||'#'+inviteContact.peerAccountId}}</strong><small>#{{inviteContact.peerAccountId}}</small></span>
+                </div>
+                <label class="sheet-label" v-if="inviteContact">
+                  Роль
+                  <select v-model="selectedRole" data-testid="team-invite-role">
+                    <option value="curator">Куратор</option>
+                    <option value="contributor">Исполнитель</option>
+                    <option value="viewer">Наблюдатель</option>
+                  </select>
+                </label>
+                <p v-if="error" role="alert" class="dialog-error">{{error}}</p>
+                <button v-if="inviteContact" type="submit" class="sheet-button primary" :disabled="busy" data-testid="team-invite-submit">Пригласить</button>
+              </form>
+        </PeopleSheet>
       </template>
     </template>
     <p v-if="suspendedTeamIds.length" role="status"
@@ -545,8 +578,8 @@ onUnmounted(()=>{
     <div v-if="incoming.length" data-testid="team-incoming-invites">
       <h3>Полученные приглашения</h3>
       <div v-for="item in incoming" :key="item.inviteId"
-        :data-testid="'team-invite-'+item.inviteId" class="contacts-list-row">
-        <div class="contacts-row-label">
+        :data-testid="'team-invite-'+item.inviteId" class="team-member">
+        <div class="person-text">
           <strong>{{ roleText(item.role) }}</strong>
           <code>От {{ item.ownerAccountId }}</code>
           <small>{{ item.state==='revoked'?'Отозвано':item.state==='accepted'?'Принято':item.expired?'Истекло':'Ожидает ответа' }}</small>
@@ -559,39 +592,35 @@ onUnmounted(()=>{
           @click="acceptInvite(item)">Принять</button>
       </div>
     </div>
-    <div v-if="joined.length" data-testid="team-joined-list">
+    <div v-if="joined.length&&!hideJoined" data-testid="team-joined-list">
       <h3>Участие в командах</h3>
       <div v-for="team in joined" :key="team.teamId"
-        class="contacts-list-row" :data-testid="'joined-team-'+team.teamId">
+        class="team-member" :data-testid="'joined-team-'+team.teamId">
         <span class="contacts-avatar" aria-hidden="true">
           {{ team.name.slice(0,1).toUpperCase() }}
         </span>
-        <div class="contacts-row-label">
+        <div class="person-text">
           <strong>{{ team.name }}</strong>
           <p class="muted">{{ team.description }}</p>
           <small>{{ roleText(team.role) }} · {{ team.verifiedOnline?'Подтверждено сервером':'Локальная копия; права требуют сети' }}</small>
         </div>
       </div>
     </div>
-    <template v-if="(ownerActionsOpen||selectedMember)&&selectedTeam">
-      <div class="contacts-member-backdrop" data-testid="team-member-backdrop"
-        @click="closeMemberActions"></div>
-      <section class="contacts-member-sheet" role="dialog" aria-modal="true"
+    <Teleport to="body"><div v-if="(ownerActionsOpen||selectedMember)&&selectedTeam" class="approved-contacts overlay people-overlay" data-testid="team-member-backdrop" @click.self="closeMemberActions">
+      <section class="sheet" role="dialog" aria-modal="true"
         aria-label="Действия участника"
         data-testid="team-member-sheet" @keydown="memberSheetKeydown">
-        <header class="contacts-member-sheet-header">
+        <header class="sheet-header">
           <strong>Участник команды</strong>
           <button ref="memberSheetClose" type="button"
             data-testid="team-member-sheet-close" aria-label="Закрыть действия участника"
-            @click="closeMemberActions">✕</button>
-        </header>
-        <p v-if="ownerActionsOpen" data-testid="team-member-sheet-identity">
-          {{ activeSession?.accountId }}
-        </p>
-        <p v-else-if="selectedMember" data-testid="team-member-sheet-identity">
-          {{ selectedMember.recipientAccountId }}
-        </p>
-        <label class="contacts-member-sheet-field">
+            @click="closeMemberActions"><PeopleIcon name="close"/></button>
+        </header><div class="sheet-body">
+        <div class="profile-in-sheet" data-testid="team-member-sheet-identity">
+          <span class="person-avatar avatar-moss">{{ownerActionsOpen?'Вы':'#'}}</span>
+          <span class="person-text"><strong>{{ownerActionsOpen?'Вы':'#'+selectedMember?.recipientAccountId}}</strong></span>
+        </div>
+        <label class="sheet-label">
           Роль
           <select v-if="ownerActionsOpen" disabled data-testid="team-member-sheet-role">
             <option>Владелец</option>
@@ -609,27 +638,28 @@ onUnmounted(()=>{
         <p v-else-if="rotationRequired" role="alert" class="muted">
           Изменение состава заблокировано до ротации ключа команды.
         </p>
-        <p class="muted">
-          Доступ к файлам определяется настоящими правилами заданий и E2EE-ключами.
-          Эта панель не выдаёт самостоятельного разрешения на файлы.
-        </p>
+        <label class="sheet-label">Доступ к файлам
+          <select disabled><option>По правилам задания</option></select>
+        </label>
         <button v-if="selectedMember" type="button"
-          class="contacts-member-sheet-primary" data-testid="team-member-sheet-apply"
+          class="sheet-button primary" data-testid="team-member-sheet-apply"
           :disabled="busy||rotationRequired||selectedMember.state!=='accepted'
             ||roleDraft===selectedMember.role"
           @click="memberAction(selectedMember,'change_role',roleDraft)">
           Сохранить роль
         </button>
         <button v-if="selectedMember" type="button"
-          data-testid="team-member-sheet-remove"
+          class="sheet-button danger" data-testid="team-member-sheet-remove"
           :disabled="busy||rotationRequired||selectedMember.state==='revoked'"
           @click="memberAction(selectedMember,'remove',null)">
           Исключить из команды
         </button>
-      </section>
-    </template>
+      </div>      </section>
+    </div></Teleport>
     <p v-if="loading" role="status" class="muted">Проверяем доступ и согласия…</p>
     <p v-if="notice" role="status" class="status-text">{{ notice }}</p>
     <p v-if="error" role="alert" class="error-text">{{ error }}</p>
   </div>
 </template>
+
+<style scoped src="../ui/approved/contacts.css"></style>

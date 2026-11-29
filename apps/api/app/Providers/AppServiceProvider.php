@@ -72,8 +72,14 @@ final class AppServiceProvider extends ServiceProvider
                 :'operational_limits.'.$scope.'.unauthenticated_requests_per_minute_per_ip';
             $max=config($configKey);
             if(!is_int($max)||$max<1)throw new \RuntimeException('assignments.operational_limit_unconfigured');
+            // Opening assignment views must leave capacity for signed changes.
+            $bucket=$scope==='assignments'&&$request->is('assignments/v1','assignments/v1/*')
+                &&!in_array($request->method(),['GET','HEAD'],true)
+                ?'assignment-write':$scope;
+            if($scope==='assignments'&&$request->routeIs('assignments.editor'))
+                $bucket='assignment-editor';
             return Limit::perMinute($max)->by(
-                $authenticated?$scope.'-account:'.$account:$scope.'-ip:'.($request->ip()??'unknown'));
+                $authenticated?$bucket.'-account:'.$account:$scope.'-ip:'.($request->ip()??'unknown'));
         });
         }
     }

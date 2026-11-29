@@ -7,6 +7,26 @@
 
 .file-viewer-fixed.viewer{height:100%;width:100%}
 
+/* Photo Editor 3.2 workspace and tool tabs from docs/ux/browser/editor/style.css. */
+.file-viewer .file-editor-source.photo-source{display:none}
+.file-viewer .file-viewer-photo-editor{background:#202020;padding:10px;border:0;border-radius:8px;gap:0}
+.file-viewer-photo-editor .file-viewer-still-preview,.editor-original-preview{height:325px;display:grid;place-items:center;background:#0b0d0c;border-radius:6px;padding:8px;overflow:hidden;margin:0;min-width:0}
+.editor-original-preview{width:100%;object-fit:contain}
+.file-viewer-photo-editor .file-viewer-still-preview canvas{max-height:100%;margin:0}
+.file-viewer-photo-editor .file-viewer-photo-composition>img{max-height:309px}
+.file-viewer-photo-editor .file-viewer-photo-history-bar{display:flex;flex-wrap:wrap;gap:4px;padding:9px 0 13px}
+.file-viewer-photo-editor .file-viewer-photo-history-bar button{min-height:34px;padding:0 7px;background:#333;border:0;border-radius:5px;font-size:11px}
+.tooltabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:3px;background:#292929;border-radius:6px}
+.file-viewer-photo-editor .tooltabs button{border:0;background:transparent;border-radius:4px;padding:10px 1px;font-size:11px;color:#bbb;font-weight:650}
+.file-viewer-photo-editor .tooltabs button.active{background:#4e4e4e;color:#fff}
+.editor-toolbody{display:grid;gap:10px;padding:12px 0 3px}
+.file-viewer-photo-editor .file-viewer-photo-text-editor{margin-top:10px}
+.file-editor-route-heading{background:#121212}
+@media(max-width:440px){
+  .file-viewer-photo-editor .file-viewer-still-preview,.editor-original-preview{height:305px}
+  .file-viewer-photo-editor .file-viewer-photo-composition>img{max-height:289px}
+}
+
 .file-viewer-fixed.viewer{--green:#1ed760;--bg:#121212}
 .file-viewer-fixed.viewer .path-back{flex:0 0 27px;width:27px;height:33px;min-height:0;border:0;border-radius:0;font-size:inherit}
 .path-breadcrumbs a{border:0;background:none;color:#999;max-width:155px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;padding:5px 0;flex:0 0 auto;text-decoration:none}

@@ -29,8 +29,8 @@ onUnmounted(()=>{generation++;controller?.abort();if(timer)clearTimeout(timer);c
 </script>
 
 <template>
-<div class="public-page" :data-testid="image?'public-card-live':'public-card-unavailable'">
-  <header class="site-head"><RouterLink class="site-logo" to="/welcome" :aria-label="brand.name+' — главная'"><span class="site-logo-mark" aria-hidden="true"><img :src="brand.iconUrl" alt=""></span><strong>{{brand.name}}</strong></RouterLink><RouterLink to="/install" class="install-link" data-testid="public-card-install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2-4.5-4.4 6.2-.9Z"/><path d="m9.2 12 2 2 3.6-3.6"/></svg> Установить приложение</RouterLink></header>
+<div class="approved-public-card site" :data-testid="image?'public-card-live':'public-card-unavailable'">
+  <header class="site-head"><RouterLink class="site-logo" to="/welcome" :aria-label="brand.name+' — главная'"><span class="site-logo-mark" aria-hidden="true"><img :src="brand.iconUrl" alt="" width="22" height="22"></span><strong>{{brand.name}}</strong></RouterLink><RouterLink to="/install" class="install-link" data-testid="public-card-install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2-4.5-4.4 6.2-.9Z"/><path d="m9.2 12 2 2 3.6-3.6"/></svg> Установить приложение</RouterLink></header>
   <main class="page">
     <p v-if="loading&&!image" role="status">Загружаем карточку…</p>
     <template v-else>
@@ -53,4 +53,4 @@ onUnmounted(()=>{generation++;controller?.abort();if(timer)clearTimeout(timer);c
   </div>
 </div>
 </template>
-<style scoped src="../features/media/ui/PublicCardFieldwork.css"></style>
+<style scoped src="../ui/approved/public-card.css"></style>
