@@ -100,7 +100,7 @@ type PrivateGPS={latitude:number;longitude:number;accuracyMeters:number}
 type Preview={
   type:CatalogType;mime:string;name:string;description:string
   category:string;tags:string[];gps:PrivateGPS|null
-  capturedAt:number|null;expiresAt:number|null;origin:'local'|'cloud'
+  capturedAt:number|null;origin:'local'|'cloud'
 }
 const route=useRoute()
 const router=useRouter()
@@ -363,6 +363,10 @@ function removePrivateTag(index:number):void{
 const files=computed(()=>buildCatalog(
   photoLocal.value,photoCloud.value,mediaLocal.value,mediaCloud.value,
 ))
+const fileExpiresAt = computed(() => {
+  const target = current.value
+  return target ? files.value.find(item => item.key === viewerKey(target))?.expiresAt ?? null : null
+})
 const adjacent=computed(()=>{
   const identity=activeSession.value,target=current.value
   if(!target)return {previous:null,next:null,position:0,total:0}
@@ -1468,7 +1472,6 @@ async function openFile():Promise<void>{
         description:metadata.description??'',category:metadata.category??'',
         tags:metadata.tags??[],gps:metadata.gps??null,
         capturedAt:metadata.capturedAt,
-        expiresAt:files.value.find(x=>x.key===viewerKey(target))?.expiresAt??null,
         origin,
       }
     }else{
@@ -1491,7 +1494,6 @@ async function openFile():Promise<void>{
         description:m.description??'',category:m.category??'',
         tags:m.tags??[],gps:m.gps??null,
         capturedAt:m.createdAt,
-        expiresAt:files.value.find(x=>x.key===viewerKey(target))?.expiresAt??null,
         origin,
       }
     }
@@ -2236,14 +2238,14 @@ onUnmounted(()=>{
       <section class="file-viewer-summary photo-summary" data-testid="file-viewer-summary">
         <div class="name-row"><strong class="photo-name">{{ preview?.name??'Защищённый файл' }}</strong><small class="photo-id">#{{ current.id.slice(0,8) }}</small></div>
         <p class="photo-description">{{ preview?.description||'Описание не добавлено' }}</p>
-        <div class="date-row"><div><small>Создано</small><span>{{ preview?.capturedAt?new Date(preview.capturedAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—' }}</span></div><div><small>Удаление</small><span>{{ preview?.expiresAt?new Date(preview.expiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—' }}</span></div></div>
+        <div class="date-row"><div><small>Создано</small><span>{{ preview?.capturedAt?new Date(preview.capturedAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—' }}</span></div><div><small>Удаление</small><span>{{ fileExpiresAt?new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—' }}</span></div></div>
       </section>
-      <PublicCardPublication v-if="publicationOpen&&current&&fileBlob&&preview?.type==='photo'&&preview.expiresAt" :key="current.id" :source-kind="current.protocol" :source-id="current.id" :source="fileBlob" :name="preview.name" :expires-at="preview.expiresAt" @close="publicationOpen=false"/>
+      <PublicCardPublication v-if="publicationOpen&&current&&fileBlob&&preview?.type==='photo'&&fileExpiresAt" :key="current.id" :source-kind="current.protocol" :source-id="current.id" :source="fileBlob" :name="preview.name" :expires-at="fileExpiresAt" @close="publicationOpen=false"/>
       <nav class="file-viewer-actions action-tiles" aria-label="Действия с файлом"
         data-testid="file-viewer-actions">
         <button type="button" :disabled="!fileUrl" data-testid="viewer-action-info"
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>Информация</span></button>
-        <button v-if="preview?.type==='photo'" type="button" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
+        <button v-if="preview?.type==='photo'" type="button" :disabled="!fileUrl||!fileExpiresAt" :title="fileExpiresAt ? undefined : 'Ожидаем срок хранения файла в каталоге'" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button v-else type="button" disabled title="Публичная публикация доступна только для безопасной JPEG-копии фото"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button type="button" :disabled="!fileUrl" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>Редактировать</span></button>
@@ -3118,7 +3120,7 @@ onUnmounted(()=>{
           <div><dt>Тип</dt><dd>{{preview.type==='photo'?'Фото':preview.type==='video'?'Видео':'Аудио'}}</dd></div>
           <div><dt>Формат</dt><dd>{{preview.mime}}</dd></div>
           <div v-if="preview.capturedAt"><dt>Создано</dt><dd>{{new Date(preview.capturedAt).toLocaleString('ru-RU')}}</dd></div>
-          <div v-if="preview.expiresAt"><dt>Удаление</dt><dd>{{new Date(preview.expiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
+          <div v-if="fileExpiresAt"><dt>Удаление</dt><dd>{{new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
           <div v-if="preview.category"><dt>Категория</dt><dd>{{preview.category}}</dd></div>
           <div v-if="preview.tags.length"><dt>Теги</dt><dd>{{preview.tags.join(', ')}}</dd></div>
           <div v-if="preview.gps"><dt>GPS</dt><dd>{{preview.gps.latitude}}, {{preview.gps.longitude}} · ±{{Math.round(preview.gps.accuracyMeters)}} м</dd></div>

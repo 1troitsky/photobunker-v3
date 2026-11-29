@@ -307,6 +307,8 @@ const dock = computed(() => displayedDock.value
   </div>
 </template>
 
+<style scoped src="./ui/fieldwork/shell.css"></style>
+
 <style scoped>
 .pin-bootstrap{min-height:100dvh;display:grid;place-items:center;
   background:#121212;color:#aeb7af;font-size:14px;font-weight:650}

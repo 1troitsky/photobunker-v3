@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
 import {
@@ -17,7 +18,13 @@ import TeamMembershipPanel from './TeamMembershipPanel.vue'
 import {contactsShellActions,clearContactsShellActions}
   from '../features/people/application/contacts-shell-actions'
 
-const activeTab=ref<'contacts'|'teams'>('contacts')
+const route=useRoute()
+const router=useRouter()
+const activeTab = computed(() => route.query.tab === 'contacts' && !route.query.teamId ? 'contacts' : 'teams')
+function selectTab(tab: 'contacts' | 'teams'): void {
+  void router.replace({ query: { ...route.query, tab: tab === 'contacts' ? tab : undefined } })
+  if (tab === 'teams') void reloadTeams()
+}
 const contacts=ref<ConfirmedContact[]>([])
 const blocked=ref<LocallyBlockedPeer[]>([])
 const showBlacklist=ref(false)
@@ -347,10 +354,10 @@ onUnmounted(()=>{
     <nav class="contacts-tabs" aria-label="Контакты и команды">
       <button type="button" :class="{selected:activeTab==='teams'}"
         :aria-current="activeTab==='teams'?'page':undefined"
-        @click="activeTab='teams';void reloadTeams()">Команды ({{ teams.length }})</button>
+        @click="selectTab('teams')">Команды ({{ teams.length }})</button>
       <button type="button" :class="{selected:activeTab==='contacts'}"
         :aria-current="activeTab==='contacts'?'page':undefined"
-        @click="activeTab='contacts'">Контакты ({{ contacts.length }})</button>
+        @click="selectTab('contacts')">Контакты ({{ contacts.length }})</button>
     </nav>
 
     <div v-if="!activeSession" class="foundation-card">
