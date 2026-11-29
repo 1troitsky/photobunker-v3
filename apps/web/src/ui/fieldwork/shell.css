@@ -1,0 +1,79 @@
+/* Shared Fieldwork chrome from docs/ux/assignments and UI-SHELL-CONTRACT.md. */
+.shell-header, .shell-dock {
+  flex-shrink: 0;
+  background: var(--header);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border-inline: solid transparent;
+  border-inline-width: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+.shell-header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: calc(64px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 14px 0;
+  border-bottom: 1px solid var(--outline);
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  flex: none;
+  border-radius: 9px;
+  background: #363636;
+  color: #eee;
+  font-size: 17px;
+  font-weight: 850;
+  letter-spacing: -2px;
+}
+.brand-copy { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.brand-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 780; letter-spacing: -.035em; line-height: 1.15; }
+.shell-status-link { max-width: 100%; width: fit-content; color: inherit; text-decoration: none; }
+.shell-status-link:hover { text-decoration: underline; }
+.brand-copy small { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 10px; color: var(--shell-muted, #aaa); }
+.status-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #888; }
+.status-dot.session-online { background: var(--accent); }
+.back-button { border: 0; background: none; color: inherit; width: 22px; height: 40px; padding: 0; text-align: left; font-size: 30px; line-height: 1; }
+.shell-header-actions { display: flex; align-items: center; flex: none; margin-left: auto; }
+.shell-header-actions button {
+  display: grid; place-items: center; width: 35px; height: 40px;
+  border: 0; border-radius: 5px; padding: 0; background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.shell-header-actions button:hover:not(:disabled) { background: var(--outline); }
+.shell-header-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.shell-header-actions svg, .shell-dock svg {
+  flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.shell-header-actions svg { width: 21px; height: 21px; }
+.browser-header-actions button:first-child, .shell-header-actions button[aria-label="Новое задание"] { color: var(--accent); }
+.editor-header-actions { gap: 6px; }
+.editor-header-actions button { display: flex; align-items: center; justify-content: center; gap: 6px; width: auto; padding: 0 10px; }
+.editor-header-actions .editor-shell-save { background: var(--accent); color: #101810; font-weight: 700; }
+.editor-header-actions .editor-shell-save:hover:not(:disabled) { background: var(--accent); }
+.editor-shell-save svg { width: 15px; height: 15px; }
+.shell-plan-pill { margin-left: auto; padding: 7px 10px; border: 1px solid #408653; border-radius: 8px; background: #24432f; color: #d8f9e1; font-size: 11px; text-decoration: none; white-space: nowrap; }
+.shell-header :focus-visible, .shell-dock :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shell-dock {
+  display: grid; align-items: center;
+  height: calc(82px + env(safe-area-inset-bottom, 0px));
+  padding: 9px 2px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--outline);
+}
+.shell-dock a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 0; height: 54px; gap: 7px; padding: 2px;
+  color: var(--shell-muted, #999); text-decoration: none;
+}
+.shell-dock a.active { color: var(--accent); }
+.shell-dock svg { width: 23px; height: 23px; }
+.shell-dock small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+:global(:root[data-ui-scheme="light"]) { --shell-muted: #526357; }
+@media (max-width: 460px) {
+  .shell-header { padding-inline: 9px; gap: 5px; }
+  .brand-mark { width: 34px; height: 34px; }
+  .shell-header-actions button { width: 29px; }
+  .editor-header-actions button { width: auto; }
+}

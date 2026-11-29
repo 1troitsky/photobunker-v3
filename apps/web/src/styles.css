@@ -15,32 +15,6 @@ body { overflow: hidden; font-size: 13px; }
 a { color: inherit; }
 a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 .shell { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--background); }
-.shell-header {
-  flex: 0 0 64px; height: 64px; padding: 0 14px;
-  background: var(--header); border-bottom: 1px solid var(--outline);
-  display: flex; align-items: center; gap: 9px;
-}
-.brand-mark {
-  flex: 0 0 37px; height: 37px; border-radius: 9px;
-  display: grid; place-items: center; background: #353535;
-  font-size: 15px; font-weight: 800; overflow: hidden;
-}
-.brand-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.brand-copy strong { font-size: 14px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.brand-copy small { color: #a4a4a4; font-size: 10px; display: flex; gap: 6px; align-items: center; }
-/* The unified status remains visually unchanged, but its LOCAL event inbox
-   is keyboard/touch accessible without adding a second Header control. */
-.shell-header .brand-copy .shell-status-link {
-  display: inline-flex; width: fit-content; max-width: 100%;
-  min-width: 0; color: inherit; text-decoration: none; border-radius: 3px;
-}
-.shell-header .brand-copy .shell-status-link:hover small {
-  text-decoration: underline; text-underline-offset: 2px;
-}
-.shell-header .brand-copy .shell-status-link:focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 3px;
-}
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: #888; }
 .shell-main { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .foundation-content { max-width: 720px; margin: auto; padding: 28px 16px; }
 .foundation-content h1 { font-size: 27px; margin: 0; font-weight: 780; letter-spacing: -.035em; }
@@ -48,22 +22,6 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 .foundation-card { margin-top: 26px; padding: 17px; border-radius: 9px; background: var(--surface); line-height: 1.55; }
 .foundation-card p { margin: 0 0 9px; }
 .foundation-card p:last-child { margin-bottom: 0; }
-.shell-dock {
-  flex: 0 0 calc(82px + env(safe-area-inset-bottom, 0px));
-  display: grid; grid-template-columns: repeat(5,minmax(0,1fr));
-  background: var(--header); border-top: 1px solid var(--outline);
-  padding: 9px 2px calc(14px + env(safe-area-inset-bottom, 0px));
-}
-.shell-dock a {
-  min-width: 0; min-height: 48px; display: flex; flex-direction: column;
-  gap: 6px; align-items: center; justify-content: center;
-  text-decoration: none; color: #999; touch-action: manipulation;
-}
-.shell-dock a.active { color: var(--accent); }
-.shell-dock svg { width: 23px; height: 23px; flex-shrink: 0; }
-.shell-dock small { font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; }
-@media (max-width: 355px) { .shell-dock small { font-size: 9px; } }
-
 /* P1 vertical flow; Fieldwork final screen components arrive in P2. */
 .foundation-content { padding-bottom: 40px; }
 .foundation-card h2 { margin: 0 0 12px; font-size: 16px; }
@@ -240,58 +198,6 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   outline:2px solid var(--accent);outline-offset:3px
 }
 .contacts-page [data-testid="team-profile"] h2{overflow-wrap:anywhere}
-
-.shell-header-actions { margin-left:auto; flex:0 0 auto; display:flex;align-items:center;gap:0; }
-/* UI-SHELL-CONTRACT: context icons are unframed 36px actions in the fixed
-   64px header. Do not alter the separate Editor text actions or Viewer. */
-.shell-header-actions:not(.viewer-header-actions):not(.editor-header-actions) button {
-  display:grid;place-items:center;width:36px;height:36px;min-width:36px;
-  padding:0;border:0;border-radius:7px;background:transparent;color:#d7d7d7;
-  font:inherit;cursor:pointer;touch-action:manipulation;
-}
-.shell-header-actions:not(.viewer-header-actions):not(.editor-header-actions) button svg {
-  display:block;width:20px;height:20px;stroke-linecap:round;stroke-linejoin:round;
-}
-.shell-header-actions:not(.viewer-header-actions):not(.editor-header-actions) button:hover:not(:disabled) {
-  background:#303a32;color:var(--accent);
-}
-.shell-header-actions:not(.viewer-header-actions):not(.editor-header-actions) button:focus-visible {
-  outline:2px solid var(--accent);outline-offset:2px;
-}
-.shell-header-actions button:disabled { opacity:.5; cursor:not-allowed; }
-
-
-/* The accepted Browser v3 uses five CONTEXT icons in the common header.
-   Reserve room for the brand and status on 320px portrait devices; no
-   duplicate toolbar or new Shell. */
-.browser-header-actions{display:flex;align-items:center;gap:0;white-space:nowrap}
-@media(max-width:470px){
-  .shell-header:has(.browser-header-actions){padding-inline:7px;gap:5px}
-  .shell-header:has(.browser-header-actions) .brand-mark{
-    width:34px;height:34px;flex-basis:34px
-  }
-  .shell-header:has(.browser-header-actions) .brand-copy{
-    max-width:clamp(74px,25vw,113px)
-  }
-  .shell-header:has(.browser-header-actions) .brand-copy strong{
-    font-size:12px;overflow:hidden;text-overflow:ellipsis
-  }
-  .shell-header:has(.browser-header-actions) .brand-copy small{
-    font-size:9px;overflow:hidden;white-space:nowrap
-  }
-  .shell-header .shell-header-actions.browser-header-actions button{
-    width:30px;min-width:30px;height:36px
-  }
-  .shell-header .shell-header-actions.browser-header-actions button svg{
-    width:19px;height:19px
-  }
-}
-@media(max-width:355px){
-  .shell-header .shell-header-actions.browser-header-actions button{
-    width:28px;min-width:28px
-  }
-  .shell-header:has(.browser-header-actions) .brand-copy strong{font-size:11px}
-}
 
 /* P2 Browser v3: real encrypted local/cloud catalog, independent of Matrix. */
 .browser-v3{max-width:980px}
@@ -703,36 +609,8 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
     to{transform:translateY(0);opacity:1}}
 }
 
-/* P2 V-43: one contextual Header owned by App.vue, never a Viewer clone. */
-.viewer-header-actions{display:flex;align-items:center;gap:3px;
-  margin-left:auto;flex:0 0 auto}
-.viewer-header-actions button{
-  display:grid;place-items:center;width:34px;height:36px;min-width:0;
-  padding:0;border:0;border-radius:7px;background:transparent;color:#d7d7d7
-}
-.viewer-header-actions svg{width:20px;height:20px;stroke-linecap:round;
-  stroke-linejoin:round;flex:0 0 auto}
-.viewer-header-actions button:disabled{color:#777;opacity:.65}
-.viewer-header-actions button:not(:disabled):hover{background:#303a32;
-  color:var(--accent)}
-.viewer-header-actions button:focus-visible{outline:2px solid var(--accent);
-  outline-offset:2px}
-@media(max-width:420px){
-  .shell-header:has(.viewer-header-actions){padding-inline:8px;gap:5px}
-  .viewer-header-actions{gap:0}
-  .viewer-header-actions button{width:31px;height:36px}
-  .viewer-header-actions svg{width:19px;height:19px}
-}
-
 /* P2 V-45: Editor route reuses the Viewer E2EE instance and shared Shell;
    all editing/navigation UI is inside the existing bounded Shell main. */
-.editor-header-actions{display:flex;align-items:center;justify-content:flex-end;
-  margin-left:auto;gap:8px;min-width:0}
-.editor-header-actions button{background:transparent;color:#eaeaea;
-  border:0;border-radius:6px;padding:8px 10px;font-size:12px;min-height:38px}
-.editor-header-actions .editor-shell-save{background:var(--accent);
-  color:#101810;font-weight:700;padding:9px 13px}
-.editor-header-actions .editor-shell-save:disabled{opacity:.45;cursor:not-allowed}
 .file-viewer-editor-route .file-viewer-fixed{opacity:0;pointer-events:none}
 .file-viewer-editor-route .file-viewer-overlay{
   align-items:stretch;justify-content:center;background:#1d1d1d
@@ -782,9 +660,6 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   gap:9px;margin:20px 0}
 .file-editor-review-controls button{min-height:42px}
 @media(max-width:430px){
-  .editor-header-actions{gap:4px}
-  .editor-header-actions button{padding:8px 6px;font-size:11px}
-  .editor-header-actions .editor-shell-save{padding:8px 9px}
   .file-editor-route-heading h1{font-size:17px}
   .file-viewer-editor-route .file-viewer-sheet-body{padding:6px 10px 20px}
 }
@@ -1126,22 +1001,9 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   .messages-overlay-enter-active,.messages-overlay-leave-active{transition:none}
 }
 
-/* Owner-approved Fieldwork tariff pill: only authenticated server-verified plan. */
-.shell-header .shell-plan-pill{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;flex:0 1 auto;min-height:32px;padding:0 10px;max-width:175px;min-width:0;border:1px solid #408653;background:#24432f;color:#d8f9e1;border-radius:8px;text-decoration:none;font-size:11px;font-weight:690;white-space:nowrap}
-.shell-header .shell-plan-pill:hover{background:#2c5038}
-.shell-header .status-dot.session-online{background:var(--accent)}
-.shell-header .shell-plan-pill:focus-visible{outline:2px solid #a3edb6;outline-offset:2px}
-@media(max-width:410px){.shell-header .shell-plan-pill{font-size:9px;padding:0 7px;max-width:124px}.shell-header .brand-copy{max-width:128px}}
-
 /* Approved device-local Appearance controls: root tokens, no media pixel inversion. */
 :root{--ui-text-scale:1}
 .shell-main{zoom:var(--ui-text-scale)}
-:root[data-ui-scheme="light"] .shell,:root[data-ui-scheme="light"] .shell-header,
-:root[data-ui-scheme="light"] .shell-dock{color:#17251b}
-:root[data-ui-scheme="light"] .shell-header .brand-copy small{color:#526357}
-:root[data-ui-scheme="light"] .shell-dock a{color:#526357}
-:root[data-ui-scheme="light"] .shell-dock a.active{color:var(--accent)}
-
 /* Assignment Fieldwork 5.0: media-only-confirmed progress and card geometry.
    Owner-approved docs/ux/assignments/v5, reused in the actual E2EE list.
    No fake local queue receipts, fabricated archive or inferred team ownership. */
@@ -1540,30 +1402,6 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   .camera-fieldwork *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
 
-/* Approved Camera 1.2 has precisely three context icons in the shared Header.
-   Keep all of them visible on the smallest supported portrait viewport. */
-@media(max-width:420px){
-  .shell-header:has(.camera-header-actions){padding-inline:8px;gap:6px}
-  .shell-header:has(.camera-header-actions) .brand-copy{
-    max-width:clamp(80px,30vw,120px);min-width:0
-  }
-  .shell-header:has(.camera-header-actions) .brand-copy strong{
-    font-size:12px;overflow:hidden;text-overflow:ellipsis
-  }
-  .shell-header:has(.camera-header-actions) .brand-copy small{font-size:9px}
-  .shell-header .shell-header-actions.camera-header-actions button{
-    width:34px;min-width:34px;height:36px
-  }
-}
-@media(max-width:350px){
-  .shell-header .shell-header-actions.camera-header-actions button{
-    width:31px;min-width:31px
-  }
-  .shell-header:has(.camera-header-actions) .brand-copy{
-    max-width:85px
-  }
-}
-
 /* Browser v3 upload opens the same live E2EE import form as a bottom sheet:
    no duplicate plaintext file inputs or second upload pipeline. */
 .browser-upload-backdrop{
@@ -1946,48 +1784,3 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   .browser-batch-toolbar>button,
   .browser-batch-actions-root>button{padding:7px 8px;font-size:11px}
 }
-
-/* Unified Fieldwork shell: the approved 64px Header / 82px Dock. */
-@media(max-width:460px){.shell-header{padding:0 9px;gap:5px}.brand-mark{width:34px;height:34px;flex-basis:34px}.shell-dock svg{width:21px;height:21px}}
-
-/* Shared shell geometry from the owner-approved Fieldwork HTML, applied once. */
-.shell-header{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.shell-header .brand-mark{background:#363636;color:#eee;font-size:17px;font-weight:850;letter-spacing:-2px}
-.shell-header .brand-copy{gap:3px}
-.shell-header .brand-copy strong{font-size:14px;font-weight:780;letter-spacing:-.035em;line-height:1.15}
-.shell-header .brand-copy small{font-size:10px;color:#aaa}
-.shell-dock{padding:9px 2px calc(14px + env(safe-area-inset-bottom,0px))}
-.shell-dock a{gap:6px;font-weight:400}
-.shell-dock a small{font-size:10px}
-.shell-dock a svg{width:21px;height:21px}
-.browser-shell-actions button:first-child{color:var(--accent)}
-@media(max-width:460px){.shell-header{padding-inline:9px;gap:5px}.shell-header .brand-mark{height:34px;width:34px;flex-basis:34px}}
-
-.shell-header:has(.browser-header-actions){padding-inline:14px;gap:9px}
-.shell-header:has(.browser-header-actions) .brand-copy{max-width:none}
-.shell-header:has(.browser-header-actions) .brand-copy strong{font-size:14px}
-.shell-header:has(.browser-header-actions) .brand-copy small{font-size:10px}
-.shell-header .shell-header-actions.browser-header-actions button{width:32px;min-width:32px;height:40px;border-radius:5px}
-.shell-header .shell-header-actions.browser-header-actions button svg{width:20px;height:20px}
-.shell-header .browser-header-actions button:first-child{color:var(--accent)}
-@media(max-width:460px){.shell-header:has(.browser-header-actions){padding-inline:9px;gap:5px}.shell-header .shell-header-actions.browser-header-actions button{width:29px;min-width:29px}}
-@media(max-width:365px){.shell-header:has(.browser-header-actions){gap:4px}.shell-header:has(.browser-header-actions) .brand-copy strong{font-size:12px}.shell-header:has(.browser-header-actions) .brand-mark{width:31px;height:31px;flex-basis:31px}}
-@media(max-width:360px){.shell-header .shell-header-actions.browser-header-actions button{width:27px;min-width:27px}}
-
-/* Core routes use the normative shared Shell, without legacy compact overrides. */
-.shell-dock{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-@media(max-width:460px){.shell-header:has(.viewer-header-actions),.shell-header:has(.camera-header-actions){padding-inline:9px;gap:5px}.shell-header:has(.camera-header-actions) .brand-copy{max-width:none}.shell-header:has(.camera-header-actions) .brand-copy strong{font-size:14px}.shell-header:has(.camera-header-actions) .brand-copy small{font-size:10px}}
-
-/* Verbatim context-action geometry from the approved core references. */
-.shell-header .shell-header-actions.browser-header-actions button{width:32px;min-width:32px;flex:0 0 32px;height:40px}
-.shell-header .shell-header-actions.browser-header-actions button svg{width:20px;height:20px}
-.shell-header .shell-header-actions.viewer-header-actions button{width:35px;min-width:0;height:40px}
-.shell-header .shell-header-actions.camera-header-actions{gap:3px}
-.shell-header .shell-header-actions.camera-header-actions button{width:35px;min-width:35px;height:37px}
-.shell-header .shell-header-actions.camera-header-actions button svg{width:21px;height:21px}
-@media(max-width:460px){.shell-header .shell-header-actions.viewer-header-actions button{width:29px}.shell-header .shell-header-actions.viewer-header-actions button svg{width:19px;height:19px}}
-@media(max-width:375px){.shell-header .shell-header-actions.viewer-header-actions button{width:27px}}
-@media(max-width:365px){.shell-header:has(.browser-header-actions){gap:5px}.shell-header:has(.browser-header-actions) .brand-copy strong{font-size:14px}.shell-header:has(.browser-header-actions) .brand-mark{width:34px;height:34px;flex-basis:34px}}
-
-@media(max-width:460px){.shell-header .shell-header-actions.browser-header-actions button{width:29px;min-width:29px;flex-basis:29px}}
-@media(max-width:360px){.shell-header .shell-header-actions.browser-header-actions button{width:27px;min-width:27px;flex-basis:27px}}

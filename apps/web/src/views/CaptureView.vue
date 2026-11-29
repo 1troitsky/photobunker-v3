@@ -1666,11 +1666,11 @@ onUnmounted(()=>{
           <div class="camera-blind-controls">
           <button v-if="captureMode==='photo'" type="button" class="camera-blind-shutter"
             data-testid="camera-blind-shutter" aria-label="Сделать снимок"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
+            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||!canCaptureType"
             @click="capture"><span></span></button>
           <button v-else-if="!recording" type="button" class="camera-blind-shutter video"
             data-testid="camera-blind-shutter"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
+            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||!canCaptureType"
             aria-label="Начать запись" @click="beginRecording"><span></span></button>
           <button v-else type="button" class="camera-blind-shutter recording"
             data-testid="camera-blind-shutter" aria-label="Остановить запись" @click="endRecording"><span></span></button>
@@ -1710,14 +1710,14 @@ onUnmounted(()=>{
           </button>
           <button v-if="captureMode==='photo'" type="button" class="camera-shutter"
             aria-label="Сделать снимок"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType" @click="capture">
+            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||!canCaptureType" @click="capture">
               <span class="camera-shutter-fill" aria-hidden="true"></span>
               <span class="camera-screen-title">Сделать снимок</span>
             </button>
           <button v-else-if="!recording" type="button"
             class="camera-shutter camera-shutter-record"
             data-testid="camera-start-recording" aria-label="Начать запись"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
+            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||!canCaptureType"
             @click="beginRecording">
               <span class="camera-shutter-fill" aria-hidden="true"></span>
               <span class="camera-screen-title">Начать запись {{captureMode==='video'?'видео':'аудио'}}</span>
@@ -1856,7 +1856,7 @@ onUnmounted(()=>{
         <label class="camera-appearance-setting setting-toggle"><span>Отслеживать GPS<small>Только после разрешения пользователя. На iOS PWA
             фоновое отслеживание не гарантируется.</small></span><input type="checkbox" data-testid="camera-gps-tracking"
             :checked="gpsTracking||!!requiredFields?.requiredGps"
-            :disabled="!!requiredFields?.requiredGps||gpsLoading||busy||recording"
+            :disabled="!!requiredFields?.requiredGps||busy||recording"
             @change="toggleGPSTracking"></label>
         <p v-if="requiredFields?.requiredGps" class="muted"
           data-testid="camera-gps-required">

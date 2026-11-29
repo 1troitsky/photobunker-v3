@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
-import {createApp,h,nextTick,type App} from 'vue'
+import {createApp,nextTick,type App} from 'vue'
+import {createMemoryHistory, createRouter} from 'vue-router'
 import {activeSession,type Session} from '../features/identity/application/session'
 
 const mock=vi.hoisted(()=>({
@@ -48,15 +49,19 @@ function session(accountId=A):Session{
     online:true} as unknown as Session
 }
 async function settle():Promise<void>{
-  for(let i=0;i<14;i++){await Promise.resolve();await nextTick()}
+  await new Promise<void>(resolve=>setTimeout(resolve,0))
+  await nextTick()
 }
 function deferred<T>(){
   let resolve!:(value:T)=>void
   return {promise:new Promise<T>(r=>{resolve=r}),resolve:(v:T)=>resolve(v)}
 }
 async function mount():Promise<void>{
-  app=createApp(ContactsTeamsView)
-  app.component('RouterLink',{props:['to'],render:()=>h('a')})
+  const router=createRouter({history:createMemoryHistory(),routes:[
+    {path:'/contacts',component:ContactsTeamsView},
+  ]})
+  await router.push('/contacts?tab=contacts')
+  app=createApp(ContactsTeamsView).use(router)
   app.mount(host)
   await settle()
 }
