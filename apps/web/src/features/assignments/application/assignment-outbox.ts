@@ -842,7 +842,11 @@ export async function queueAssignmentCreation(input:{
   mixedCreation?:MixedCreationIntent
   initialSchedule?:AssignmentSchedule
   initialRetention?:AssignmentRetention
-  initialPolicy?:MixedCreationIntent&CaptureRequirements&{photoAdvanced:AdvancedRules}
+  initialPolicy?:MixedCreationIntent&CaptureRequirements&{
+    photoAdvanced:AdvancedRules
+    videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
+    videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
+  }
 }):Promise<string>{
   const s=requireSession()
   if(input.teamId)await requireAssignableTeam(input.teamId)
@@ -870,6 +874,8 @@ export async function queueAssignmentCreation(input:{
     descriptionMinLength:policy.descriptionMinLength,
     requiredGps:policy.requiredGps,
   })
+    ||(policy.videoRequirements&&!validCaptureRequirements(policy.videoRequirements))
+    ||(policy.audioRequirements&&!validCaptureRequirements(policy.audioRequirements))
     ||!validAllowedMedia(policy.allowedMedia)
     ||!progressGoal(policy.videoGoal,999)||!progressGoal(policy.audioGoal,999)
     ||(policy.videoGoal!==null&&!policy.allowedMedia.includes('video'))
@@ -909,9 +915,11 @@ export async function queueAssignmentCreation(input:{
       photoGoal:input.photoGoal,allowedMedia:policy.allowedMedia,
       requiredCategory:policy.requiredCategory,descriptionMinLength:policy.descriptionMinLength,
       requiredGps:policy.requiredGps,videoGoal:policy.videoGoal,audioGoal:policy.audioGoal,
-      videoRequirements:NO_CAPTURE_REQUIREMENTS,audioRequirements:NO_CAPTURE_REQUIREMENTS,
+      videoRequirements:policy.videoRequirements??NO_CAPTURE_REQUIREMENTS,
+      audioRequirements:policy.audioRequirements??NO_CAPTURE_REQUIREMENTS,
       photoAdvanced:normalizeAdvancedRules(policy.photoAdvanced),
-      videoAdvanced:EMPTY_ADVANCED_RULES,audioAdvanced:EMPTY_ADVANCED_RULES,
+      videoAdvanced:normalizeAdvancedRules(policy.videoAdvanced??EMPTY_ADVANCED_RULES),
+      audioAdvanced:normalizeAdvancedRules(policy.audioAdvanced??EMPTY_ADVANCED_RULES),
     })
   }
   if(schedule&&(schedule.startsAt!==startsAt||schedule.endsAt!==endsAt||!schedule.blockBeforeStart))

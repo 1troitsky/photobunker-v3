@@ -13,7 +13,7 @@ import {mayCopyPersonalMediaSource}
 import {
   readBrowserOpeningSection,saveBrowserOpeningSection,
   readBrowserFoldersFirst,saveBrowserFoldersFirst,
-  readBrowserDefaultView,saveBrowserDefaultView,
+  readBrowserDefaultView,
 } from '../features/browser/application/browser-display-preferences'
 import type {BrowserOpeningSection}
   from '../features/browser/application/browser-display-preferences'
@@ -157,8 +157,7 @@ const photoCursor=ref<string|null>(null)
 const mediaCursor=ref<string|null>(null)
 const filter=ref<CatalogFilter>('all')
 const sort=ref<CatalogSort>('newest')
-const browserDefaultView=ref(readBrowserDefaultView())
-const view=ref<CatalogView>(browserDefaultView.value)
+const view=ref<CatalogView>(readBrowserDefaultView())
 const treeExpanded=ref<string[]>([])
 const search=ref('')
 // Ephemeral search UI preference, never persisted or sent to the server.
@@ -180,6 +179,11 @@ const status=ref('')
 const syncFeedback=ref('')
 const error=ref('')
 const selectedUrl=ref('')
+const quickPreview=ref<CatalogItem|null>(null)
+const quickPreviewDialog=ref<HTMLElement|null>(null)
+const quickPreviewError=ref(false)
+let quickPreviewTrigger:HTMLElement|null=null
+let quickPreviewEpoch=0
 let generation=0
 let folderEpoch=0
 let folderSyncEpoch=0
@@ -234,7 +238,7 @@ const shareFileKey=ref<string|null>(null)
 let shareFocusReturnKey:string|null=null
 const browserSettingsOpen=ref(false)
 type BrowserSettingsDraft={
-  opening:BrowserOpeningSection;defaultView:CatalogView;sort:CatalogSort;foldersFirst:boolean;daysLeft:boolean;
+  opening:BrowserOpeningSection;sort:CatalogSort;foldersFirst:boolean;daysLeft:boolean;
   archive:ArchivePreferenceValues;archiveChanges:Partial<ArchivePreferenceValues>
 }
 const settingsDraft=ref<BrowserSettingsDraft|null>(null)
@@ -559,14 +563,6 @@ async function applyBrowserSettings():Promise<void>{
       archivePrefsNotice.value='Настройки архива ожидают подтверждения сервера.'
       archivePrefsConflict.value=false
       if(activeSession.value?.online&&navigator.onLine)void syncArchivePrefState()
-    }
-    if(draft.defaultView!==browserDefaultView.value){
-      if(!saveBrowserDefaultView(draft.defaultView)){
-        settingsError.value='Не удалось сохранить вид по умолчанию на этом устройстве.'
-        return
-      }
-      browserDefaultView.value=draft.defaultView
-      view.value=draft.defaultView
     }
     updateBrowserOpenFirst(draft.opening==='archive'&&!draft.archive.useArchive?'personal':draft.opening)
     updateBrowserFoldersFirst(draft.foldersFirst)
@@ -1068,16 +1064,18 @@ const catalogRows=computed(()=>{
 watch([activeSession,folderThumbnailCandidateKeys],
   ()=>{void warmFolderThumbnails()},{immediate:true})
 
-function catalogFolderLabel(item:CatalogItem):string{
+function catalogFolderNames(item:CatalogItem):string[]{
   const archived=archivedByKey.value.get(item.key)?.state
-  if(archived==='archived'||archived==='deleting')return 'Архив'
+  if(archived==='archived'||archived==='deleting')return ['Архив']
   const id=catalogAssignmentIds.value.get(item.key)
   const assignment=assignmentFolders.value.find(folder=>folder.id===id)
-  if(assignment)return 'Задания / '+assignment.name
+  if(assignment)return ['Задания',assignment.name]
   const placement=folderWorkspace.value.placements[item.key]??null
-  if(!placement)return 'Мои фото'
-  return folderPath(folderWorkspace.value,placement)
-    .map(folder=>folder.name).join(' / ')
+  if(!placement)return ['Мои фото']
+  return folderPath(folderWorkspace.value,placement).map(folder=>folder.name)
+}
+function catalogFolderLabel(item:CatalogItem):string{
+  return catalogFolderNames(item).join(' / ')
 }
 function schedulePrivateSearch():void{
   const epoch=++privateSearchEpoch
@@ -1739,7 +1737,35 @@ function onCatalogItemClick(item:CatalogItem,event:MouseEvent):void{
   if(selectionMode.value&&canSelectCatalogItem(item)){
     event.preventDefault()
     toggleItem(item.key,!selectedKeys.value.includes(item.key))
-  }else preserveViewerOrigin(item,event)
+    return
+  }
+  if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+  event.preventDefault()
+  void openQuickPreview(item,event.currentTarget as HTMLElement)
+}
+async function openQuickPreview(item:CatalogItem,trigger:HTMLElement):Promise<void>{
+  const session=activeSession.value
+  if(!session)return
+  revokePreview()
+  const epoch=quickPreviewEpoch
+  quickPreviewTrigger=trigger
+  quickPreview.value=item
+  void nextTick(()=>quickPreviewDialog.value?.focus())
+  if(item.type!=='photo')return
+  try{
+    const blob=item.source==='photo'
+      ?new Blob([item.local?await readLocalPhoto(item.id):await readCloudPhoto(item.id)],{type:'image/jpeg'})
+      :(item.local?await readLocalMedia(item.id):await readCloudMedia(item.id)).blob
+    if(epoch===quickPreviewEpoch&&session===activeSession.value)
+      selectedUrl.value=URL.createObjectURL(blob)
+  }catch{
+    if(epoch===quickPreviewEpoch&&session===activeSession.value)quickPreviewError.value=true
+  }
+}
+function closeQuickPreview():void{
+  const trigger=quickPreviewTrigger
+  revokePreview()
+  void nextTick(()=>trigger?.isConnected&&trigger.focus())
 }
 function requestFolderDelete(id:string):void{
   const session=activeSession.value
@@ -1749,9 +1775,17 @@ function requestFolderDelete(id:string):void{
   void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="browser-delete-folder-close"]')?.focus())
 }
 function revokePreview():void{
+  ++quickPreviewEpoch
   if(selectedUrl.value)URL.revokeObjectURL(selectedUrl.value)
   selectedUrl.value=''
+  quickPreview.value=null
+  quickPreviewError.value=false
+  quickPreviewTrigger=null
 }
+watch(retentionClock,now=>{
+  if(quickPreview.value&&quickPreview.value.expiresAt>0
+    &&quickPreview.value.expiresAt<=now)closeQuickPreview()
+})
 function clearCatalog(keepLocal=false):void{
   ++privateExpansionEpoch
   privateExpansionBusy.value=false
@@ -1888,9 +1922,7 @@ function preserveViewerOrigin(item:CatalogItem,event:MouseEvent):void{
   captureBrowserReturnContext({
     accountId:identity.accountId,deviceId:identity.deviceId,
     fileKey:item.key,folderId:selectedFolder.value,
-    folderNames:currentAssignmentFolder.value
-      ?['Задания',currentAssignmentFolder.value.name.replace(/[\u0000-\u001f\u007f]/g,' ')]
-      :breadcrumb.value.map(folder=>folder.name),
+    folderNames:catalogFolderNames(item).map(name=>name.replace(/[\u0000-\u001f\u007f]/g,' ')),
     filter:filter.value,sort:sort.value,view:view.value,treeExpanded:treeExpanded.value,
     search:search.value,searchOpen:searchOpen.value,searchFolderScope:searchFolderScope.value,
     searchSelectedFolder:searchSelectedFolder.value,
@@ -1900,8 +1932,15 @@ function preserveViewerOrigin(item:CatalogItem,event:MouseEvent):void{
   })
 }
 function showReceived(blob:Blob):void{
+  const key=shareFileKey.value
+  const trigger=key?document.querySelector<HTMLElement>(
+    '[data-testid="browser-row-'+key+'"] [data-testid="browser-file-menu-toggle"]',
+  ):null
+  closePhotoShare()
   revokePreview()
+  quickPreviewTrigger=trigger
   selectedUrl.value=URL.createObjectURL(blob)
+  void nextTick(()=>quickPreviewDialog.value?.focus())
 }
 watch(activeSession,(next,previous)=>{
   ++generation
@@ -1998,6 +2037,9 @@ watch(visible,items=>{
     void nextTick(restoreShareFocus)
   if(fileMenuKey.value&&!items.some(item=>item.key===fileMenuKey.value))
     closeFileMenu()
+  if(quickPreview.value&&!items.some(item=>item.key===quickPreview.value?.key
+      &&archivedByKey.value.get(item.key)?.state!=='deleting'))
+    closeQuickPreview()
   if(selectedKeys.value.length){
     const valid=new Set(items.filter(canSelectCatalogItem).map(item=>item.key))
     const kept=selectedKeys.value.filter(key=>valid.has(key))
@@ -2170,7 +2212,7 @@ function openBrowserSettings():void{
   uploadSheetOpen.value=false
   settingsError.value=''
   settingsDraft.value={
-    opening:browserOpenFirst.value,defaultView:browserDefaultView.value,
+    opening:browserOpenFirst.value,
     sort:sort.value,foldersFirst:foldersFirst.value,daysLeft:showRemainingDays.value,
     archive:{...archivePrefsShown.value},archiveChanges:{},
   }
@@ -2300,8 +2342,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
     <div class="browser-heading">
       <div class="browser-heading-copy">
         <h1>Browser</h1>
-
-        <small>{{ headingSummary?.total??0 }} {{ headingSummary?.hasOtherMedia?'файлов':'фото' }} · {{ headingFolderCount }} {{ headingFolderLabel }}</small>
+        <small id="browser-count">{{ headingSummary?.total??0 }} {{ headingSummary?.hasOtherMedia?'файлов':'фото' }} · {{ headingFolderCount }} {{ headingFolderLabel }}</small>
       </div>
       <div v-if="activeSession" class="view-switch"
         aria-label="Режим просмотра" data-testid="browser-view-switch">
@@ -2518,14 +2559,6 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               <option value="archive" :disabled="!settingsDraft.archive.useArchive">Архив</option>
           </select>
         </label>
-        <label for="browser-pref-default-view">Вид по умолчанию
-          <select id="browser-pref-default-view" v-model="settingsDraft.defaultView"
-            data-testid="browser-pref-default-view">
-            <option value="list">Список</option>
-            <option value="tree">Дерево</option>
-            <option value="grid">Сетка</option>
-          </select>
-        </label>
         <label>
           <span>Сортировка</span>
           <select v-model="settingsDraft.sort" data-testid="browser-sort">
@@ -2737,7 +2770,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         Подтверждено {{ archiveBatchProgress }} операций.
       </p>
       <div data-testid="browser-folders">
-      <div :class="['browser-items',view]"
+      <div id="browser-items" :class="['browser-items',view]"
         data-testid="browser-catalog" aria-live="polite">
         <div style="display:contents" :data-testid="view==='tree'&&!searchOpen?'browser-tree-navigation':undefined">
           <BrowserCatalogRows :rows="catalogRows">
@@ -2748,7 +2781,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                 <button v-if="view==='tree'&&!searchOpen" type="button" class="tree-expand" disabled aria-hidden="true" tabindex="-1"></button>
                 <input v-if="selectionMode&&folderReady&&!folderError&&canSelectCatalogItem(item)"
                   class="entry-check" type="checkbox" :checked="selectedKeys.includes(item.key)"
-                    :aria-label="'Выбрать файл '+item.id"
+                    :aria-label="'Выбрать '+(catalogMetadata[item.key]?.name||item.id.slice(0,8))"
                     @change="toggleItem(item.key,($event.target as HTMLInputElement).checked)">
                 <RouterLink class="entry-open" :to="'/browser/file/'+item.source+'/'+item.id"
                   @click.capture="onCatalogItemClick(item,$event)">
@@ -2756,7 +2789,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   <img v-if="item.type==='photo'&&folderThumbnailUrls[item.key]" class="imported-thumb"
                     :src="folderThumbnailUrls[item.key]" alt="" decoding="async"
                     data-testid="browser-file-thumb">
-                  <span v-else class="file-mark" :class="{audio:item.type==='audio'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use :href="'#browser-glyph-'+item.type"/></svg></span>
+                  <span v-else class="file-mark" :class="item.type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use :href="'#browser-glyph-'+item.type"/></svg></span>
                 </span>
                 <span class="entry-copy">
                   <strong>{{catalogMetadata[item.key]?.name||item.id.slice(0,8)}}</strong>
@@ -2778,7 +2811,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   <div class="browser-file-menu-root" :data-testid="'browser-file-menu-'+item.key">
                   <button type="button" class="entry-more browser-file-menu-toggle"
                     data-testid="browser-file-menu-toggle" title="Действия"
-                    :aria-label="'Действия с файлом '+item.id"
+                    :aria-label="'Действия: '+(catalogMetadata[item.key]?.name||item.id.slice(0,8))"
                     :aria-expanded="fileMenuKey===item.key"
                     aria-haspopup="dialog" @click.stop="toggleFileMenu(item.key)">
                     <span aria-hidden="true">•••</span>
@@ -2860,7 +2893,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                             &&folderThumbnailUrls[folderLoadedRows(folder.id)[index-1]!.key]"
                           :src="folderThumbnailUrls[folderLoadedRows(folder.id)[index-1]!.key]"
                           class="imported-thumb" alt="" decoding="async" data-testid="browser-folder-thumb">
-                        <span v-else-if="folderLoadedRows(folder.id)[index-1]" class="file-mark" :class="{audio:folderLoadedRows(folder.id)[index-1]!.type==='audio'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use :href="'#browser-glyph-'+folderLoadedRows(folder.id)[index-1]!.type"/></svg></span>
+                        <span v-else-if="folderLoadedRows(folder.id)[index-1]" class="file-mark" :class="folderLoadedRows(folder.id)[index-1]!.type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use :href="'#browser-glyph-'+folderLoadedRows(folder.id)[index-1]!.type"/></svg></span>
                       </span>
                     </template>
                     <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2882,7 +2915,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   :data-testid="'browser-folder-menu-'+folder.id">
                   <button type="button" class="browser-folder-menu-toggle entry-more"
                     data-testid="browser-folder-menu-toggle" title="Действия"
-                    :aria-label="'Действия с папкой '+folder.name"
+                    :aria-label="'Действия: '+folder.name"
                     :aria-expanded="folderMenuId===folder.id"
                     aria-haspopup="dialog" @click.stop="toggleFolderMenu(folder.id)">
                     <span aria-hidden="true">•••</span>
@@ -2925,13 +2958,34 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         Ещё записи архива</button>
       <button v-if="photoCursor||mediaCursor" type="button"
         :disabled="busy" @click="more">Загрузить ещё</button>
-      <div v-if="selectedUrl" class="foundation-card browser-preview"
-        data-testid="browser-preview">
-        <h2>Полученный снимок</h2>
-        <img :src="selectedUrl" alt="Личный снимок" class="decrypted-preview">
-        <p class="muted">Файл расшифрован на этом устройстве. Экспорт в системную галерею не выполнялся.</p>
-        <button type="button" @click="revokePreview">Закрыть просмотр</button>
-      </div>
+      <Teleport to="body">
+        <div v-if="quickPreview||selectedUrl" class="approved-browser dialog-overlay" @click.self="closeQuickPreview">
+          <section ref="quickPreviewDialog" class="dialog-sheet" role="dialog" aria-modal="true"
+            aria-labelledby="browser-preview-title" tabindex="-1" data-testid="browser-preview"
+            @keydown.esc.prevent.stop="closeQuickPreview" @keydown.tab="itemMenuTab">
+            <header class="dialog-heading">
+              <strong id="browser-preview-title">{{quickPreview
+                ?catalogMetadata[quickPreview.key]?.name||quickPreview.id.slice(0,8)
+                :'Полученный снимок'}}</strong>
+              <button type="button" aria-label="Закрыть" @click="closeQuickPreview">✕</button>
+            </header>
+            <div class="dialog-content">
+              <div v-if="selectedUrl" class="photo-large"><img :src="selectedUrl" alt=""></div>
+              <div v-if="quickPreviewError" class="info" role="alert">Не удалось открыть фото.</div>
+              <div v-else-if="quickPreview?.type==='photo'&&!selectedUrl" class="info" role="status">Открываем защищённое фото…</div>
+              <div v-else-if="quickPreview" class="info">
+                <template v-if="quickPreview.type==='photo'">
+                  <template v-if="quickPreview.createdAt">Снято: {{catalogDate(quickPreview.createdAt)}} · </template>{{retentionLabel(quickPreview.expiresAt)}}
+                </template>
+                <template v-else>{{quickPreview.type==='video'?'Видео':'Аудио'}}</template>
+              </div>
+              <RouterLink v-if="quickPreview"
+                :to="{name:'browser-viewer',params:{protocol:quickPreview.source,id:quickPreview.id}}"
+                @click="preserveViewerOrigin(quickPreview,$event)">Открыть файл</RouterLink>
+            </div>
+          </section>
+        </div>
+      </Teleport>
       <div data-testid="browser-import-panel">
         <Teleport to="body"><div v-show="uploadSheetOpen" class="approved-browser dialog-overlay" data-testid="browser-import-backdrop" @click.self="closeUploadPanel"><div class="dialog-sheet"
           data-testid="browser-import-sheet"
@@ -2960,9 +3014,9 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         aria-modal="true" aria-label="Поделиться фотографией"
         @keydown="fileShareKeydown">
         <header class="dialog-heading">
-          <strong>Поделиться фотографией</strong>
+          <strong>Поделиться</strong>
           <button type="button" data-testid="browser-photo-share-close"
-            aria-label="Закрыть обмен" @click="closePhotoShare">Закрыть</button>
+            aria-label="Закрыть обмен" @click="closePhotoShare">✕</button>
         </header>
         <p class="muted">
           Передача доступна только после подтверждения облака и сверки ключа получателя.
@@ -2978,9 +3032,9 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         aria-modal="true" aria-label="Поделиться файлом"
         @keydown="fileShareKeydown">
         <header class="dialog-heading">
-          <strong>Поделиться файлом</strong>
+          <strong>Поделиться</strong>
           <button type="button" data-testid="browser-media-share-close"
-            aria-label="Закрыть обмен" @click="closePhotoShare">Закрыть</button>
+            aria-label="Закрыть обмен" @click="closePhotoShare">✕</button>
         </header>
         <p class="muted" data-testid="browser-media-share-selected">
           Выбран файл {{ shareMediaId.slice(0,8) }}.

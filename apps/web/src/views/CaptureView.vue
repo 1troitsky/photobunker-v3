@@ -261,6 +261,29 @@ const currentMediaInstruction=computed(()=>{
   return captureMode.value==='photo'?value.photoInstructions
     :captureMode.value==='video'?value.videoInstructions:value.audioInstructions
 })
+async function readCaptureAssignmentDetails(row:AssignmentListing,session:Session):Promise<PrivateAssignment|null>{
+  await verifySignedAssignmentPolicy(row,true)
+  const data=await readCachedPrivateAssignment(row.assignmentId,assignmentPrivateCacheScope(row))
+  if(data||row.ownerAccountId!==session.accountId)return data
+  const details=await openOwnerAssignment(session.pkg,row.assignmentId,row.privateEnvelope,effectiveAssignmentEnvelope(row))
+  await assertNoVerifiedAssignmentRemoval(row.assignmentId)
+  return details
+}
+
+const assignmentTitles=shallowRef<Record<string,string>>({})
+watch([cameraSheet,policies,activeSession],([sheet,rows,session],_,onCleanup)=>{
+  assignmentTitles.value={}
+  if(sheet!=='assignment'||!session)return
+  let cancelled=false
+  onCleanup(()=>{cancelled=true})
+  for(const row of rows){
+    void readCaptureAssignmentDetails(row,session).then(details=>{
+      if(details&&!cancelled&&activeSession.value===session)
+        assignmentTitles.value={...assignmentTitles.value,[row.assignmentId]:details.title}
+    }).catch(()=>{})
+  }
+},{flush:'sync'})
+
 async function loadPrivateInstructions():Promise<void>{
   const version=++instructionGeneration
   assignmentPrivate.value=null
@@ -278,15 +301,8 @@ async function loadPrivateInstructions():Promise<void>{
     &&version===instructionGeneration&&selectedAssignment.value===id
   privateInstructionState.value='loading'
   try{
-    // Open only the independently verified current private revision.
-    // Owners can read the signed envelope before a local summary exists.
-    await verifySignedAssignmentPolicy(row,true)
-    if(!current())return
     const scope=assignmentPrivateCacheScope(row)
-    let data=await readCachedPrivateAssignment(id,scope)
-    if(!current())return
-    if(!data&&session&&row.ownerAccountId===session.accountId)
-      data=await openOwnerAssignment(session.pkg,id,row.privateEnvelope,effectiveAssignmentEnvelope(row))
+    const data=session?await readCaptureAssignmentDetails(row,session):null
     if(!current())return
     assignmentPrivate.value=data
     assignmentPrivateScope.value=data
@@ -823,7 +839,7 @@ function openCameraSheet(which:'assignment'|'settings',focusGps=false):void{
     const sheet=document.querySelector<HTMLElement>('[data-testid="camera-'+which+'-panel"]')
     const gpsButton=focusGps?sheet?.querySelector<HTMLButtonElement>('[data-testid="camera-gps-locate"]:not(:disabled)'):null
     if(gpsButton){
-      gpsButton.scrollIntoView({block:'center'})
+      gpsButton.scrollIntoView?.({block:'nearest',behavior:'smooth'})
       gpsButton.focus({preventScroll:true})
     }else sheet?.querySelector<HTMLButtonElement>('.camera-sheet-close')?.focus({preventScroll:true})
   })
@@ -1510,7 +1526,7 @@ onUnmounted(()=>{
   </button>
 </nav>
 </Teleport>
-<div class="camera-main">
+<div class="camera-main" aria-label="Камера">
   <section class="stage" aria-label="Предпросмотр камеры">
     <div v-show="captureMode!=='audio'" class="finder" id="finder" data-testid="camera-viewfinder"
       :style="{aspectRatio:photoAspect.replace(':',' / ')}">
@@ -1542,8 +1558,8 @@ onUnmounted(()=>{
     <div class="gps-line">
       <button v-show="gpsStatusVisible" type="button" class="gps-pill" id="gps-status"
         :class="{ready:!!gps}" :disabled="captureControlsBusy" data-testid="camera-gps-pill" @click="openCameraSheet('settings',true)">
-        <span class="gps-dot"></span>
-        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+' м':latestLocation?'Последний GPS ±'+Math.round(latestLocation.accuracyMeters)+' м':gpsError?'GPS недоступен':gpsLoading?'GPS: поиск…':gpsTracking?'Получить GPS':'GPS выключен'}}</span>
+        <span class="gps-dot" aria-hidden="true"></span>
+        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+' м':gpsError?'GPS недоступен':gpsLoading?'GPS: поиск…':gpsTracking?'GPS: ожидание':'GPS выключен'}}</span>
       </button>
     </div>
     <div class="capture-row">
@@ -1635,8 +1651,8 @@ onUnmounted(()=>{
           <p v-else class="sheet-note" data-testid="camera-photo-zoom-unavailable">
             Масштаб доступен только при поддержке подключённой камеры.
           </p>
-        <label class="camera-appearance-setting setting-toggle"><span>Сетка кадрирования 3х3<small>Не показывается на готовых кадрах.</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
-          <label class="camera-appearance-setting setting-toggle"><span>Фонарик<small v-if="!torchSupported">Доступен только при поддержке подключённой камеры.</small></span><input type="checkbox" data-testid="camera-photo-torch"
+        <label class="camera-appearance-setting setting-toggle"><span><strong>Сетка кадрирования 3х3</strong><small>Не показывается на готовых кадрах.</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
+          <label class="camera-appearance-setting setting-toggle"><span><strong>Фонарик</strong><small>Если поддерживается устройством</small></span><input type="checkbox" data-testid="camera-photo-torch"
               :checked="torchOn"
               :disabled="!torchSupported||torchBusy||busy||recording||starting"
               @change="setTorchFromSettings"></label>
@@ -1688,7 +1704,7 @@ onUnmounted(()=>{
         </p>
         <div class="info-stat" data-testid="camera-gps-settings-status">
           <span>{{latestLocation&&!gps?'Последняя позиция':'Текущий статус'}}</span>
-          <b role="status">{{latestLocation?formatGPS(latestLocation):gpsError?'GPS недоступен':gpsLoading?'Определяем…':'GPS не получен'}}</b>
+          <b role="status">{{latestLocation?formatGPS(latestLocation):gpsError?'GPS недоступен':gpsLoading?'Определяем…':gpsTracking?'Ожидает координаты':'Выключен'}}</b>
         </div>
         <button type="button" class="sheet-btn" :disabled="gpsLoading||captureControlsBusy" data-testid="camera-gps-locate" @click="obtainGPS">
           <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg> {{gpsLoading?'Определяем…':'Определить координаты'}}
@@ -1776,7 +1792,7 @@ onUnmounted(()=>{
                   <option value="">Личная съёмка</option>
                   <option v-for="policy in policies" :key="policy.assignmentId" :value="policy.assignmentId">
                     {{selectedAssignment===policy.assignmentId&&visiblePrivateInstructions
-                      ?visiblePrivateInstructions.title:'Задание #'+policy.assignmentId.slice(0,8)}}
+                      ?visiblePrivateInstructions.title:assignmentTitles[policy.assignmentId]??'Задание #'+policy.assignmentId.slice(0,8)}}
                   </option>
                 </select>
               </label>

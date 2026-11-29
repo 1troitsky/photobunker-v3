@@ -42,6 +42,7 @@
   color: inherit; font: inherit; cursor: pointer;
 }
 .shell-header-actions button:hover:not(:disabled) { background: var(--outline); }
+.camera-header-actions button[aria-pressed="true"] { color:var(--accent); background:#29382f; }
 .shell-header-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .shell-header-actions svg, .shell-dock svg {
   flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
@@ -49,11 +50,22 @@
 }
 .shell-header-actions svg { width: 21px; height: 21px; }
 .browser-header-actions button:first-child, .shell-header-actions button[aria-label="Новое задание"] { color: var(--accent); }
-.editor-header-actions { gap: 6px; }
-.editor-header-actions button { display: flex; align-items: center; justify-content: center; gap: 6px; width: auto; padding: 0 10px; }
-.editor-header-actions .editor-shell-save { background: var(--accent); color: #101810; font-weight: 700; }
-.editor-header-actions .editor-shell-save:hover:not(:disabled) { background: var(--accent); }
-.editor-shell-save svg { width: 15px; height: 15px; }
+/* File editor actions from docs/ux/browser/editor/style.css. */
+.editor-header-actions { gap:3px; }
+.editor-header-actions button {
+  display:flex; align-items:center; justify-content:center; width:auto; height:auto;
+}
+.editor-header-actions .editor-shell-cancel {
+  padding:8px 4px; background:none; color:#ccc; font-size:11px;
+}
+.editor-header-actions .editor-shell-save {
+  gap:5px; padding:8px 9px; border-radius:6px; background:var(--accent);
+  color:#152319; font-size:11px; font-weight:750; min-height:36px;
+  transition:background .16s;
+}
+.editor-header-actions .editor-shell-save:hover:not(:disabled) { background:var(--accent); }
+.editor-header-actions .editor-shell-save:disabled { background:#304237; color:#91aa96; opacity:1; }
+.editor-shell-save svg { width:15px; height:15px; }
 .shell-plan-pill { margin-left: auto; padding: 7px 10px; border: 1px solid #408653; border-radius: 8px; background: #24432f; color: #d8f9e1; font-size: 11px; text-decoration: none; white-space: nowrap; }
 .shell-header :focus-visible, .shell-dock :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shell-dock {
@@ -75,4 +87,11 @@
   .shell-header { padding-inline: 9px; gap: 7px; }
   .shell-header-actions button { width: 32px; }
   .editor-header-actions button { width: auto; }
+}
+
+@media (max-width:440px) {
+  .editor-header-actions .editor-shell-save { padding-inline:7px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .editor-header-actions .editor-shell-save { transition:none; }
 }

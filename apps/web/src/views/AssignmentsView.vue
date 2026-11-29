@@ -20,7 +20,7 @@ import {
   queueAssignmentSubmission, listAssignmentSubmissionsPage, flushAssignmentOutbox,
   queueAssignmentMediaSubmission, listAssignmentMediaSubmissions,
   signedAllowedAssignmentMedia,
-  queueAssignmentStateTransition,queueAssignmentPolicyChange,
+  queueAssignmentStateTransition,queueAssignmentPolicyChange,queueAssignmentCreation,
   signedPolicyRequirements,signedPolicyGoals,signedMediaRequirements,
   signedAdvancedRequirements,verifyAssignmentInvite,
   effectiveAssignmentEnvelope,assignmentPrivateCacheScope,
@@ -143,13 +143,23 @@ const notice=ref('')
 const search=ref('')
 const showSearch=ref(false),settingsOpen=ref(false),workOpen=ref(false),menuOpen=ref(false)
 const headerOwner={}
-onMounted(()=>{assignmentShellActions.value={owner:headerOwner,search:()=>{showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:()=>{settingsOpen.value=true}}})
+onMounted(()=>{assignmentShellActions.value={owner:headerOwner,search:()=>{showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:openSettings}})
 onUnmounted(()=>{if(assignmentShellActions.value?.owner===headerOwner)assignmentShellActions.value=null})
 const previewUrl=ref('')
 const previewMime=ref('image/jpeg')
 const previewPrivate=ref<{category?:string;description?:string;tags?:string[];gps?:GPSFix}|null>(null)
 const filters=ref<'all'|'active'|'finished'>('active')
-const sorting=ref<'created'|'files'|'deadline'>('created')
+type SortOrder='created'|'files'|'deadline'
+const sorting=ref<SortOrder>('created')
+const sortDraft=ref<SortOrder>('created')
+function openSettings():void{
+  sortDraft.value=sorting.value
+  settingsOpen.value=true
+}
+function applySorting():void{
+  sorting.value=sortDraft.value
+  settingsOpen.value=false
+}
 const selected=computed(()=>assignments.value.find(a=>a.id===selectedId.value)??null)
 const localAssignmentPhotos=computed(()=>{
   const byAssignment=new Map<string,number>()
@@ -198,6 +208,60 @@ function canOpenCamera(assignment:VisibleAssignment):boolean{
   if((assignment.filesAccessUntil??Infinity)<=now
     ||(assignment.assignmentAccessUntil??Infinity)<=now)return false
   return true
+}
+const dateFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'})
+function dateText(value:number|null|undefined):string{
+  return typeof value==='number'?dateFormatter.format(value):'Без срока'
+}
+function calendarDay(value:number):number{
+  const date=new Date(value)
+  return Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())
+}
+function duration(assignment:VisibleAssignment):string{
+  const finish=effectiveEnd(assignment)
+  if(finish===null)return 'Без срока'
+  const days=(calendarDay(finish)-calendarDay(assignment.startsAt))/86400000
+  if(days<0)return '—'
+  return days>=14&&days%7===0?days/7+' нед.':days+' дн.'
+}
+function canOpenBrowser(assignment:VisibleAssignment):boolean{
+  const now=Date.now()
+  return (assignment.filesAccessUntil??Infinity)>now
+    &&(assignment.assignmentAccessUntil??Infinity)>now
+    &&((verifiedFileCount(assignment)??0)>0
+      ||localAssignmentPhotos.value.has(assignment.id)
+      ||mediaFiles.value.some(file=>{
+        if(!file.capture||file.expiresAt<=now)return false
+        try{return (JSON.parse(file.capture.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
+        catch{return false}
+      }))
+}
+async function duplicateAssignment():Promise<void>{
+  const assignment=selected.value
+  if(!assignment?.isOwner||!assignment.data)return
+  const data=assignment.data
+  const suffix=' — копия'
+  const title=data.title.slice(0,80-suffix.length).trimEnd()+suffix
+  await operate(async()=>{
+    await queueAssignmentCreation({
+      title,instructions:data.instructions,photoGoal:assignment.goal,
+      photoInstructions:data.version===1?'':data.photoInstructions,
+      videoInstructions:data.version===1?'':data.videoInstructions,
+      audioInstructions:data.version===1?'':data.audioInstructions,
+      teamId:data.version===3?data.teamId??undefined:undefined,
+      initialPolicy:{
+        ...assignment.requirements,allowedMedia:assignment.allowedMedia,
+        videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,
+        photoAdvanced:assignment.photoAdvanced,
+        videoRequirements:assignment.videoRequirements,audioRequirements:assignment.audioRequirements,
+        videoAdvanced:assignment.videoAdvanced,audioAdvanced:assignment.audioAdvanced,
+      },
+    })
+    filters.value='active'
+    choose('')
+    await refresh()
+    notice.value='Копия задания сохранена на устройстве.'
+  })
 }
 type MediaProgressRow={kind:'photo'|'video'|'audio';label:string;count:number|null;goal:number|null}
 function visibleMedia(assignment:VisibleAssignment):MediaProgressRow[]{
@@ -961,28 +1025,64 @@ onUnmounted(cleanPreview)
 <article v-for="assignment in visible" :key="assignment.id" class="task-card" :data-testid="'assignment-card-'+assignment.id">
 <div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||'Зашифрованное задание'}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?'Не принято':assignment.localState==='retry'?'Повтор отправки':assignment.localState==='queued'?'В очереди':assignment.state==='finished'?'Завершено':assignment.startsAt>Date.now()?'Запланировано':'В работе'}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?'Владелец':'Исполнитель'}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="'Действия: '+(assignment.data?.title||assignment.id)" @click="choose(assignment.id);menuOpen=true">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
-<div class="task-dates"><div><small>Начало</small><strong>{{new Date(assignment.startsAt).toLocaleDateString('ru-RU')}}</strong></div><div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?'По автоудалению':'Окончание'}}</small><strong>{{effectiveEnd(assignment)?new Date(effectiveEnd(assignment)!).toLocaleDateString('ru-RU'):'Без срока'}}</strong></div><div><small>Длительность</small><strong>{{effectiveEnd(assignment)?Math.max(1,Math.ceil((effectiveEnd(assignment)!-assignment.startsAt)/86400000))+' дн.':'Без срока'}}</strong></div></div>
-<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Файлы: {{new Date(assignment.filesAccessUntil).toLocaleDateString('ru-RU')}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>Задание: {{new Date(assignment.assignmentAccessUntil).toLocaleDateString('ru-RU')}}</span></div>
+<div class="task-dates">
+  <div><small>Начало</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
+  <div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?'По автоудалению':'Окончание'}}</small><strong>{{dateText(effectiveEnd(assignment))}}</strong></div>
+  <div><small>Длительность</small><strong>{{duration(assignment)}}</strong></div>
+</div>
+<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Файлы: {{dateText(assignment.filesAccessUntil)}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>Задание: {{dateText(assignment.assignmentAccessUntil)}}</span></div>
 <div class="media-summary"><strong>Материалы</strong><b v-if="progressPercentage(assignment)!==null">{{progressPercentage(assignment)}}%</b></div>
-<p v-if="localAssignmentPhotos.has(assignment.id)" class="task-description">Фото на этом устройстве: {{localAssignmentPhotos.get(assignment.id)}}</p>
-<div class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></template></svg><span class="media-name">{{media.label}}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="media.label" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
+<div class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/><rect x="9" y="2" width="6" height="13" rx="3"/></template></svg><span class="media-name">{{media.label}}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="media.label" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
 <template v-if="progressPercentage(assignment)!==null"><div class="task-total"><span>Выполнено по целям</span><strong>{{visibleMedia(assignment).filter(m=>m.goal!==null).reduce((n,m)=>n+Math.min(m.count??0,m.goal!),0)}} <span>/ {{visibleMedia(assignment).reduce((n,m)=>n+(m.goal??0),0)}}</span></strong></div><div class="task-track"><i :style="{width:progressPercentage(assignment)+'%'}"></i></div></template>
-<div class="task-actions"><RouterLink v-if="canOpenCamera(assignment)" class="primary" :to="{path:'/camera',query:{assignmentId:assignment.id}}" :data-testid="'assignment-capture-'+assignment.id"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg>{{assignment.allowedMedia.length===1&&assignment.allowedMedia[0]==='audio'?'Записать':'Снимать'}}</RouterLink><RouterLink v-if="(verifiedFileCount(assignment)??0)>0||photos.some(p=>p.capture?.assignmentId===assignment.id)||mediaFiles.some(p=>p.capture&&p.capture.contract.includes(assignment.id))" :to="{path:'/browser',query:{assignmentId:assignment.id}}" :data-testid="'assignment-browser-'+assignment.id"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h8v13H3z"/></svg>Browser</RouterLink></div>
+<div v-if="canOpenCamera(assignment)||canOpenBrowser(assignment)" class="task-actions">
+  <RouterLink v-if="canOpenCamera(assignment)" class="primary" :to="{path:'/camera',query:{assignmentId:assignment.id}}" :data-testid="'assignment-capture-'+assignment.id">
+    <template v-if="assignment.allowedMedia.length===1&&assignment.allowedMedia[0]==='audio'">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>Записать
+    </template>
+    <template v-else>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg>Снимать
+    </template>
+  </RouterLink>
+  <RouterLink v-if="canOpenBrowser(assignment)" :to="{path:'/browser',query:{assignmentId:assignment.id}}" :data-testid="'assignment-browser-'+assignment.id">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h8v13H3z"/></svg>Browser
+  </RouterLink>
+</div>
 </article>
 <div v-if="!visible.length" class="empty-state">Задания не найдены</div>
 </div>
-<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Настройки заданий"><div class="dialog-heading"><strong>Настройки заданий</strong><button type="button" aria-label="Закрыть" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">Сортировка<select v-model="sorting" id="sort-select"><option value="created">Дата создания</option><option disabled>Дата изменения</option><option value="files">Количество материалов</option><option value="deadline">Дата завершения</option></select></label><button type="button" @click="settingsOpen=false">Применить</button><button type="button" :disabled="busy||syncing" @click="synchronize">Синхронизировать</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
+<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Настройки заданий"><div class="dialog-heading"><strong>Настройки заданий</strong><button type="button" aria-label="Закрыть" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">Сортировка<select v-model="sortDraft" id="sort-select"><option value="created">Дата создания</option><option disabled>Дата изменения</option><option value="files">Количество материалов</option><option value="deadline">Дата завершения</option></select></label><button type="button" @click="applySorting">Применить</button><button type="button" :disabled="busy||syncing" @click="synchronize">Синхронизировать</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
 <div v-if="selected&&menuOpen" class="dialog-overlay" @click.self="choose('')" @keydown.esc.stop="choose('')">
   <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Действия с заданием'">
     <div class="dialog-heading"><strong>{{selected.data?.title||'Задание'}}</strong><button type="button" aria-label="Закрыть" @click="choose('')">✕</button></div>
     <div class="dialog-content">
       <button type="button" @click="menuOpen=false">Открыть задание</button>
-      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">Редактировать задание</RouterLink>
+      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">Редактировать</RouterLink>
+      <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">Дублировать</button>
       <button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected.state==='finished'?'resume':'finish')">{{selected.state==='finished'?'Возобновить':'Завершить'}}</button>
     </div>
   </section>
 </div>
-<div v-if="selected&&!workOpen&&!menuOpen" class="dialog-overlay" @keydown.esc.stop="choose('')" @click.self="choose('')"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'"><div class="dialog-heading"><strong>{{selected.data?.title||'Задание'}}</strong><button type="button" aria-label="Закрыть" @click="choose('')">✕</button></div><div class="dialog-content"><div class="dialog-note"><strong>{{selected.data?.title}}</strong><p>{{selected.data?.instructions}}</p><div class="dialog-rule">Начало: {{new Date(selected.startsAt).toLocaleDateString('ru-RU')}}</div><div class="dialog-rule" v-for="media in visibleMedia(selected)" :key="media.kind">{{media.label}}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div></div><RouterLink v-if="selected.isOwner" class="submit" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">Редактировать задание</RouterLink><RouterLink v-if="canOpenCamera(selected)" class="submit" :to="{path:'/camera',query:{assignmentId:selected.id}}">Снимать</RouterLink><RouterLink v-if="localAssignmentPhotos.has(selected.id)" :to="{path:'/browser',query:{assignmentId:selected.id}}">Browser</RouterLink><button type="button" @click="workOpen=true">Участники и материалы</button><button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected!.state==='finished'?'resume':'finish')">{{selected.state==='finished'?'Возобновить':'Завершить'}}</button></div></section></div>
+<div v-if="selected&&!workOpen&&!menuOpen" class="dialog-overlay" @keydown.esc.stop="choose('')" @click.self="choose('')">
+  <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'">
+    <div class="dialog-heading">
+      <strong>{{selected.data?.title||'Задание'}}</strong>
+      <button type="button" aria-label="Закрыть" @click="choose('')">✕</button>
+    </div>
+    <div class="dialog-content">
+      <div class="dialog-note">
+        <strong>{{selected.data?.title}}</strong>
+        <p>{{selected.data?.instructions}}</p>
+        <div class="dialog-rule">Начало: {{dateText(selected.startsAt)}} · Завершение: {{dateText(effectiveEnd(selected))}}</div>
+        <div v-if="selected.filesAccessUntil" class="dialog-rule">Закрытие доступа к файлам: {{dateText(selected.filesAccessUntil)}}</div>
+        <div v-if="selected.assignmentAccessUntil" class="dialog-rule">Закрытие доступа к заданию: {{dateText(selected.assignmentAccessUntil)}}</div>
+        <div v-for="media in visibleMedia(selected)" :key="media.kind" class="dialog-rule">{{media.label}}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div>
+      </div>
+      <RouterLink v-if="canOpenBrowser(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}">Открыть Browser</RouterLink>
+      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">Редактировать задание</RouterLink>
+      <button type="button" @click="workOpen=true">Участники и материалы</button>
+    </div>
+  </section>
+</div>
 <template v-if="activeSession">
       <div v-if="selected&&workOpen" class="dialog-overlay"><section class="dialog-sheet"><div class="dialog-content assignment-detail">
         <div class="assignment-detail-title">

@@ -196,13 +196,13 @@ const dock = computed(() => displayedDock.value
       <div class="shell-header-actions editor-header-actions"
         v-else-if="route.name==='browser-editor'" data-testid="editor-shell-actions"
         aria-label="Редактор файла">
-        <button type="button" data-testid="editor-shell-cancel"
+        <button type="button" class="editor-shell-cancel" data-testid="editor-shell-cancel"
           @click="viewerShellActions?.editor?.cancel()">Отмена</button>
         <button class="editor-shell-save" type="button"
           data-testid="editor-shell-save"
           :disabled="!viewerShellActions?.editor?.canSave"
           @click="viewerShellActions?.editor?.save()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h13l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg>
           Сохранить
         </button>
       </div>
@@ -305,10 +305,18 @@ const dock = computed(() => displayedDock.value
     </header>
 
     <div v-if="route.path==='/camera'" id="camera-mode-slot"></div>
-    <dialog v-if="route.path.startsWith('/assignments/')" ref="assignmentHelp" class="assignment-help">
-      <strong>Редактор задания</strong>
-      <p>Настройте сроки, разрешённые типы файлов, участников и правила.</p>
-      <form method="dialog"><button type="submit">Закрыть</button></form>
+    <dialog v-if="route.path.startsWith('/assignments/')" ref="assignmentHelp" class="assignment-help"
+      aria-labelledby="assignment-help-title" @click.self="assignmentHelp?.close()">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <strong id="assignment-help-title">Редактор задания</strong>
+          <button type="submit" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="dialog-content">
+          <div class="dialog-note">Настройте сроки, разрешённые типы файлов, участников и правила.</div>
+          <button type="submit" class="submit">Готово</button>
+        </div>
+      </form>
     </dialog>
     <main class="shell-main" :class="{
       'shell-main-viewer':route.name==='browser-viewer'||route.name==='browser-editor',
@@ -318,7 +326,7 @@ const dock = computed(() => displayedDock.value
       <RouterView />
     </main>
 
-    <nav class="shell-dock app-dock" aria-label="Главная навигация"
+    <nav v-show="!route.path.startsWith('/assignments/')" class="shell-dock app-dock" aria-label="Главная навигация"
       :style="{gridTemplateColumns:'repeat('+dock.length+',minmax(0,1fr))'}">
       <RouterLink v-for="item in dock" :key="item.to"
         :to="item.to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
@@ -348,8 +356,18 @@ const dock = computed(() => displayedDock.value
 <style scoped src="./ui/fieldwork/shell.css"></style>
 
 <style scoped>
-.assignment-help{max-width:min(480px,calc(100% - 24px));background:#292929;color:#f3f3f3;border:0;border-radius:12px;padding:18px}
+/* Assignment Editor 2.2 bottom sheet, using the native modal for focus and Escape. */
+.assignment-help{inset:auto 0 0;width:100%;max-width:none;max-height:86dvh;margin:0 auto;
+  overflow-y:auto;padding:18px 17px calc(24px + env(safe-area-inset-bottom,0px));
+  background:#292929;color:#f3f3f3;border:0;border-radius:12px 12px 0 0}
 .assignment-help::backdrop{background:#000b}
+.assignment-help .dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:15px}
+.assignment-help .dialog-heading strong{font-size:16px}
+.assignment-help .dialog-heading button{padding:6px;border:0;background:transparent;color:#ddd}
+.assignment-help .dialog-content{display:grid;gap:9px}
+.assignment-help .dialog-note{padding:13px;border-radius:7px;background:#383838;color:#ddd;line-height:1.6;font-size:12px}
+.assignment-help .submit{padding:12px;border:0;border-radius:6px;background:var(--accent);color:#111;text-align:center;font-weight:750}
+@media(min-width:700px){.assignment-help{max-width:480px}}
 .pin-bootstrap{min-height:100dvh;display:grid;place-items:center;
   background:#121212;color:#aeb7af;font-size:14px;font-weight:650}
 </style>

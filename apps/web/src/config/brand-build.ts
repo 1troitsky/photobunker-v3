@@ -53,6 +53,11 @@ export function resolveBrand(source: BrandSource): Brand {
     iconUrl: iconPath(value(source.VITE_APP_ICON_URL, '/favicon/favicon.svg')),
   }
 }
+export function publicCardMarkUrl(brand: Brand): string {
+  return brand.slug === 'photobunker' && brand.iconUrl === '/favicon/favicon.svg'
+    ? '/icons/public-card.svg'
+    : brand.iconUrl
+}
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => {
     switch (char) {

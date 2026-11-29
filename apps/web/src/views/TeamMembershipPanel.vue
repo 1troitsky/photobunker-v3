@@ -515,7 +515,7 @@ onUnmounted(()=>{
           :data-testid="'team-member-'+person.recipientAccountId"><span class="person-avatar avatar-gray">{{(contacts.find(contact=>contact.peerAccountId===person.recipientAccountId)?.alias||'#').charAt(0).toUpperCase()}}</span>
           <div class="person-text">
             <strong>{{contacts.find(contact=>contact.peerAccountId===person.recipientAccountId)?.alias||'#'+person.recipientAccountId}}</strong>
-            <small>{{ roleText(person.role) }} · {{ person.state==='accepted'?'Принято':person.state==='revoked'?'Исключён':'Ожидает согласия' }}</small>
+            <small>{{person.state==='accepted'?'':person.state==='revoked'?'Исключён · ':'Приглашён · '}}{{roleText(person.role)}}</small>
           </div>
           <button type="button" class="icon-more"
             data-testid="team-member-actions"
@@ -529,13 +529,14 @@ onUnmounted(()=>{
         </button>
         <button v-if="error||roster.some(member=>member.state==='pending')" type="button"
           class="sheet-button ghost" :disabled="loading||busy" @click="reloadRoster">Обновить участников</button>
-        <PeopleSheet v-if="showInvite" :title="inviteContact?'Участник':'Добавить участника команды'" @close="showInvite=false">
+        <PeopleSheet v-if="showInvite" :title="inviteContact?'Участник':'Добавить участника'" @close="showInvite=false">
               <form class="sheet-body" data-testid="team-invite-form" @submit.prevent="sendInvite">
                 <template v-if="!inviteContact">
                 <p class="sheet-help">В команду можно добавлять пользователей из контактов.</p>
                 <div class="search-box" style="margin:0">
                   <input ref="inviteSearchInput" v-model="inviteSearch" type="search"
                     placeholder="Поиск контактов" autocomplete="off" aria-label="Поиск контактов">
+                  <PeopleIcon name="search"/>
                 </div>
                 <div class="mini-list" data-testid="team-invite-contact">
                   <button v-for="contact in inviteContacts" :key="contact.peerAccountId"
@@ -543,7 +544,7 @@ onUnmounted(()=>{
                     :data-testid="'team-invite-contact-'+contact.peerAccountId" @click="selectedContact=contact.peerAccountId">
                     <span class="person-avatar avatar-moss" aria-hidden="true">{{(contact.alias||'#').charAt(0).toUpperCase()}}</span>
                     <span class="person-text"><strong>{{contact.alias||'#'+contact.peerAccountId}}</strong><small>#{{contact.peerAccountId}}</small></span>
-                    <span v-if="contact.peerAccountId===selectedContact" class="row-end" aria-hidden="true">✓</span>
+                    <span class="row-end"><PeopleIcon name="plus"/></span>
                   </button>
                   <p v-if="!inviteContacts.length" class="sheet-help">Нет доступных контактов.</p>
                 </div>
@@ -559,6 +560,9 @@ onUnmounted(()=>{
                     <option value="contributor">Исполнитель</option>
                     <option value="viewer">Наблюдатель</option>
                   </select>
+                </label>
+                <label v-if="inviteContact" class="sheet-label">Доступ к файлам
+                  <select disabled><option>По правилам задания</option></select>
                 </label>
                 <p v-if="error" role="alert" class="dialog-error">{{error}}</p>
                 <button v-if="inviteContact" type="submit" class="sheet-button primary" :disabled="busy" data-testid="team-invite-submit">Пригласить</button>
@@ -611,7 +615,7 @@ onUnmounted(()=>{
         aria-label="Действия участника"
         data-testid="team-member-sheet" @keydown="memberSheetKeydown">
         <header class="sheet-header">
-          <strong>Участник команды</strong>
+          <strong>Участник</strong>
           <button ref="memberSheetClose" type="button"
             data-testid="team-member-sheet-close" aria-label="Закрыть действия участника"
             @click="closeMemberActions"><PeopleIcon name="close"/></button>
@@ -646,13 +650,13 @@ onUnmounted(()=>{
           :disabled="busy||rotationRequired||selectedMember.state!=='accepted'
             ||roleDraft===selectedMember.role"
           @click="memberAction(selectedMember,'change_role',roleDraft)">
-          Сохранить роль
+          Применить
         </button>
         <button v-if="selectedMember" type="button"
           class="sheet-button danger" data-testid="team-member-sheet-remove"
           :disabled="busy||rotationRequired||selectedMember.state==='revoked'"
           @click="memberAction(selectedMember,'remove',null)">
-          Исключить из команды
+          <PeopleIcon name="trash"/> Удалить из команды
         </button>
       </div>      </section>
     </div></Teleport>

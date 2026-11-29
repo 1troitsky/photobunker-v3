@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
@@ -26,7 +26,7 @@ const route=useRoute()
 const router=useRouter()
 const activeTab = computed(() => route.query.tab === 'contacts' && !route.query.teamId ? 'contacts' : 'teams')
 function selectTab(tab: 'contacts' | 'teams'): void {
-  void router.replace({ query: { ...route.query, tab: tab === 'contacts' ? tab : undefined } })
+  void router.replace({ query: { ...route.query, teamId:undefined, tab: tab === 'contacts' ? tab : undefined } })
   if (tab === 'teams') void reloadTeams()
 }
 const contactSheet=ref(false)
@@ -39,9 +39,20 @@ const shellOwner={}
 function updateShellBlacklist():void{
   if(contactsShellActions.value?.owner===shellOwner)
     contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
-      toggle:()=>{showBlacklist.value=!showBlacklist.value}}
+      toggle:toggleBlacklist}
 }
 watch(showBlacklist,updateShellBlacklist)
+function toggleBlacklist():void{
+  if(showBlacklist.value){returnToContacts();return}
+  closeTeamCard()
+  showBlacklist.value=true
+}
+function returnToContacts(focus=false):void{
+  showBlacklist.value=false
+  closeTeamCard()
+  selectTab('contacts')
+  if(focus)void nextTick(()=>document.getElementById('contact-query')?.focus())
+}
 const teams=ref<TeamView[]>([])
 const joinedTeams=ref<JoinedTeam[]>([])
 const teamAvatars=ref<Record<string,string[]>>({})
@@ -69,8 +80,8 @@ function rememberRoster(id:string,members:string[]):void{
 watch([selectedTeamId,activeSession],async ([id,session],_,onCleanup)=>{
   teamAssignments.value=[]
   teamAssignmentsError.value=false
-  teamAssignmentsLoading.value=!!id&&!!session&&!!selectedTeam.value
-  if(!id||!session||!selectedTeam.value)return
+  teamAssignmentsLoading.value=!!id&&!!session
+  if(!id||!session||(!selectedTeam.value&&!selectedJoinedTeam.value))return
   let current=true
   onCleanup(()=>{current=false})
   try{
@@ -92,7 +103,7 @@ watch(()=>teams.value.find(team=>team.teamId===route.query.teamId),team=>{
 })
 function openTeamCard(team:TeamView,settings=false):void{
   selectedTeamId.value=team.teamId
-  showTeamSettings.value=settings&&team.delivery==='synced'
+  showTeamSettings.value=settings
   teamMenuId.value=null
   teamForm.value=false
 }
@@ -100,11 +111,13 @@ function closeTeamCard():void{
   selectedTeamId.value=null
   showTeamSettings.value=false
   teamMenuId.value=null
+  viewedJoinedMember.value=null
 }
 function returnToTeams():void{
   closeTeamCard()
   if(route.query.teamId)void router.replace({path:'/contacts'})
 }
+const viewedJoinedMember=ref<'owner'|'self'|null>(null)
 const teamForm=ref(false)
 const teamName=ref('')
 const teamDescription=ref('')
@@ -199,6 +212,7 @@ async function createTeam():Promise<void>{
       .sort((a,b)=>a.name.localeCompare(b.name))
     teamName.value='';teamDescription.value='';teamMembers.value=[];teamForm.value=false
     teamNotice.value='Команда зашифрована и сохранена. Синхронизация проверяется отдельно.'
+    openTeamCard(created)
     if(!members.length){void reloadTeams();return}
     if(!activeSession.value?.online)await reauthenticate()
     const updated=await refreshTeams()
@@ -428,7 +442,7 @@ watch(activeSession,(now,previous)=>{
 })
 onMounted(()=>{
   contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
-    toggle:()=>{showBlacklist.value=!showBlacklist.value}}
+    toggle:toggleBlacklist}
   void reload();void reloadTeams()
   window.addEventListener('online',handleTeamOnline)
 })
@@ -448,7 +462,7 @@ onUnmounted(()=>{
     <template v-if="showBlacklist">
       <div class="page-heading"><div><h1>Контакты и Команды</h1></div></div>
       <div class="team-detail-title">
-        <button type="button" class="back-link" aria-label="К контактам и командам" @click="showBlacklist=false"><PeopleIcon name="back"/></button>
+        <button type="button" class="back-link" aria-label="Назад к контактам" @click="returnToContacts()"><PeopleIcon name="back"/></button>
         <strong>Blacklist ({{blocked.length}})</strong>
       </div>
       <div class="item-list" data-testid="contacts-local-blacklist">
@@ -467,8 +481,7 @@ onUnmounted(()=>{
         <button type="button" class="back-link" data-testid="team-profile-back" aria-label="К списку команд" @click="returnToTeams"><PeopleIcon name="back"/></button>
         <strong>Контакты и Команды</strong>
         <button type="button" class="icon-more" style="margin-left:auto" aria-label="Настройки команды"
-          title="Настройки команды" data-testid="team-profile-settings"
-          :disabled="selectedTeam.delivery!=='synced'" @click="showTeamSettings=true"><PeopleIcon name="gear"/></button>
+          title="Настройки команды" data-testid="team-profile-settings" @click="showTeamSettings=true"><PeopleIcon name="gear"/></button>
       </div>
       <section class="profile-hero">
         <div class="team-hero-copy">
@@ -505,20 +518,34 @@ onUnmounted(()=>{
       <section class="profile-hero">
         <div class="team-hero-copy">
           <h2>{{selectedJoinedTeam.name}}</h2>
-          <p>{{teamRoleOptions.find(role=>role.value===selectedJoinedTeam?.role)?.label}}</p>
+          <p>Участник</p>
           <p v-if="selectedJoinedTeam.description" class="team-hero-description">{{selectedJoinedTeam.description}}</p>
         </div>
       </section>
       <div class="section-head"><strong>Участники</strong></div>
-      <div class="team-member">
-        <span class="person-avatar avatar-gray">{{participantName(selectedJoinedTeam.ownerAccountId).charAt(0)}}</span>
-        <span class="person-text"><strong>{{participantName(selectedJoinedTeam.ownerAccountId)}}</strong><small>Владелец</small></span>
+      <section class="form-section">
+        <div class="team-member">
+          <span class="person-avatar avatar-gray">{{participantName(selectedJoinedTeam.ownerAccountId).charAt(0)}}</span>
+          <span class="person-text"><strong>{{participantName(selectedJoinedTeam.ownerAccountId)}}</strong><small>Владелец</small></span>
+          <button type="button" class="icon-more" aria-label="Действия участника: владелец" @click="viewedJoinedMember='owner'"><PeopleIcon name="more"/></button>
+        </div>
+        <div class="team-member">
+          <span class="person-avatar avatar-moss">Вы</span>
+          <span class="person-text"><strong>Вы</strong><small>{{teamRoleOptions.find(role=>role.value===selectedJoinedTeam?.role)?.label}}</small></span>
+          <button type="button" class="icon-more" aria-label="Действия участника: вы" @click="viewedJoinedMember='self'"><PeopleIcon name="more"/></button>
+        </div>
+      </section>
+      <div class="section-head"><strong>Задания команды</strong><small>{{teamAssignments.length}}</small></div>
+      <div class="item-list">
+        <RouterLink v-for="item in teamAssignments" :key="item.id" class="assignment-row"
+          :to="{path:'/assignments',query:{assignmentId:item.id}}">
+          <span class="assignment-icon"><PeopleIcon name="folder"/></span>
+          <div style="min-width:0;flex:1"><strong>{{item.title}}</strong><small>{{item.status}}</small></div>
+          <PeopleIcon name="chevron"/>
+        </RouterLink>
+        <p v-if="teamAssignmentsError" class="sheet-help" role="status">Не удалось обновить задания команды.</p>
+        <div v-else-if="!teamAssignments.length" class="empty-state">{{teamAssignmentsLoading?'Загрузка…':'Нет связанных заданий'}}</div>
       </div>
-      <div class="team-member">
-        <span class="person-avatar avatar-moss">Вы</span>
-        <span class="person-text"><strong>Вы</strong><small>{{teamRoleOptions.find(role=>role.value===selectedJoinedTeam?.role)?.label}}</small></span>
-      </div>
-      <RouterLink class="sheet-button ghost" to="/assignments"><PeopleIcon name="folder"/> Открыть задания</RouterLink>
     </div>
 
     <template v-else>
@@ -565,7 +592,7 @@ onUnmounted(()=>{
       <template v-else>
         <form class="search-box" id="search-form" @submit.prevent="lookup">
           <input name="contactSearch" id="contact-query" v-model="query" @input="resetSearch" type="search" autocomplete="off"
-            autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Поиск по имени или #ID"
+            autocapitalize="none" spellcheck="false" maxlength="64" placeholder="Поиск по @username или #ID"
             aria-label="Поиск по контактам или ID" data-testid="contacts-lookup-id">
           <button type="submit" class="search-submit" aria-label="Найти контакт" :disabled="busy||!query.trim()"><PeopleIcon name="search"/></button>
         </form>
@@ -602,8 +629,28 @@ onUnmounted(()=>{
       <div class="sheet-body">
         <label class="sheet-label">Название команды<input :value="selectedTeam.name" readonly></label>
         <label class="sheet-label">Описание<textarea :value="selectedTeam.description" rows="3" readonly></textarea></label>
-        <p class="sheet-help">Название и описание пока доступны для просмотра. Роли и приглашения можно менять в списке участников.</p>
-        <button type="button" class="sheet-button ghost" @click="showTeamSettings=false"><PeopleIcon name="users"/> К участникам</button>
+        <div class="section-head"><strong>Участники</strong><small>{{selectedTeam.memberCount}}</small></div>
+        <div class="mini-list">
+          <div v-for="id in teamAvatars[selectedTeam.teamId]" :key="id" class="person-row">
+            <span class="person-avatar avatar-gray">{{participantName(id).charAt(0)}}</span>
+            <span class="person-text"><strong>{{participantName(id)}}</strong></span>
+          </div>
+        </div>
+        <p class="sheet-help">Изменение названия и описания недоступно. Роли и приглашения можно менять в списке участников.</p>
+        <button type="button" class="sheet-button primary" disabled>Сохранить изменения</button>
+      </div>
+    </PeopleSheet>
+
+    <PeopleSheet v-if="viewedJoinedMember&&selectedJoinedTeam" title="Участник" @close="viewedJoinedMember=null">
+      <div class="sheet-body">
+        <div class="profile-in-sheet">
+          <span class="person-avatar avatar-gray">{{viewedJoinedMember==='owner'?participantName(selectedJoinedTeam.ownerAccountId).charAt(0):'Вы'}}</span>
+          <span class="person-text"><strong>{{viewedJoinedMember==='owner'?participantName(selectedJoinedTeam.ownerAccountId):'Вы'}}</strong></span>
+        </div>
+        <label class="sheet-label">Роль
+          <select disabled><option>{{viewedJoinedMember==='owner'?'Владелец':teamRoleOptions.find(role=>role.value===selectedJoinedTeam?.role)?.label}}</option></select>
+        </label>
+        <label class="sheet-label">Доступ к файлам<select disabled><option>По правилам задания</option></select></label>
       </div>
     </PeopleSheet>
 
@@ -616,12 +663,13 @@ onUnmounted(()=>{
         <label class="sheet-label">Роль
           <select v-model="draftRole" aria-label="Роль участника"><option v-for="role in teamRoleOptions" :key="role.value" :value="role.value">{{role.label}}</option></select>
         </label>
-        <button type="button" class="sheet-button primary" @click="draftMember.role=draftRole;draftMemberId=null">Готово</button>
+        <label class="sheet-label">Доступ к файлам<select disabled><option>По правилам задания</option></select></label>
+        <button type="button" class="sheet-button primary" @click="draftMember.role=draftRole;draftMemberId=null">Применить</button>
         <button type="button" class="sheet-button danger" @click="teamMembers=teamMembers.filter(person=>person.id!==draftMemberId);draftMemberId=null"><PeopleIcon name="trash"/> Убрать из приглашения</button>
       </div>
       <div v-else-if="teamContactPicker" class="sheet-body">
         <p class="sheet-help">В команду можно добавлять пользователей из контактов.</p>
-        <div class="search-box" style="margin:0"><input v-model="teamContactSearch" type="search" placeholder="Поиск контактов" aria-label="Поиск контактов"><PeopleIcon name="search"/></div>
+        <div class="search-box" style="margin:0"><input v-model="teamContactSearch" type="search" placeholder="Поиск контактов" autocomplete="off" aria-label="Поиск контактов"><PeopleIcon name="search"/></div>
         <div class="mini-list">
           <button v-for="person in availableTeamContacts" :key="person.peerAccountId" type="button" class="person-row"
             :data-testid="'team-draft-contact-'+person.peerAccountId" @click="addDraftMember(person.peerAccountId)">
@@ -629,9 +677,9 @@ onUnmounted(()=>{
             <span class="person-text"><strong>{{person.alias||'#'+person.peerAccountId}}</strong><small>#{{person.peerAccountId}}</small></span>
             <span class="row-end"><PeopleIcon name="plus"/></span>
           </button>
-          <p v-if="!availableTeamContacts.length" class="sheet-help">Нет доступных контактов.</p>
+          <p v-if="!availableTeamContacts.length" class="sheet-help">Нет подходящих контактов</p>
         </div>
-        <button type="button" class="sheet-button ghost" @click="teamForm=false;teamContactPicker=false;selectTab('contacts')">Перейти к контактам</button>
+        <button type="button" class="sheet-button ghost" @click="teamForm=false;teamContactPicker=false;returnToContacts(true)">Перейти к контактам</button>
         <button type="button" class="sheet-button ghost" @click="teamContactPicker=false">Назад</button>
       </div>
       <form v-else class="sheet-body" data-testid="team-create-form" @submit.prevent="createTeam">
@@ -639,7 +687,6 @@ onUnmounted(()=>{
         <label class="sheet-label">Описание <span class="optional-label">(необязательно)</span><textarea v-model="teamDescription" maxlength="1024" rows="3" placeholder="Для чего нужна команда"></textarea></label>
         <div class="section-head"><strong>Участники</strong><small>{{1+teamMembers.length}}</small></div>
         <div class="mini-list">
-          <div class="person-row"><span class="person-avatar avatar-moss">Вы</span><span class="person-text"><strong>Вы</strong><small>Владелец</small></span></div>
           <button v-for="member in teamMembers" :key="member.id" type="button" class="person-row" @click="openDraftMember(member)">
             <span class="person-avatar avatar-gray">{{participantName(member.id).charAt(0)}}</span>
             <span class="person-text"><strong>{{participantName(member.id)}}</strong><small>{{teamRoleOptions.find(role=>role.value===member.role)?.label}}</small></span>
@@ -656,8 +703,8 @@ onUnmounted(()=>{
       <div class="sheet-body" data-testid="team-actions-menu">
         <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openTeamCard(menuTeam)"><PeopleIcon name="users"/> Открыть команду</button>
         <button v-else-if="menuJoinedTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openJoinedTeam(menuJoinedTeam.teamId)"><PeopleIcon name="users"/> Открыть команду</button>
-        <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-settings" :disabled="menuTeam.delivery!=='synced'"
-          @click="openTeamCard(menuTeam,true)"><PeopleIcon name="gear"/> Настройки команды</button>
+        <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-settings"
+          @click="openTeamCard(menuTeam,true)"><PeopleIcon name="edit"/> Изменить команду</button>
       </div>
     </PeopleSheet>
 
@@ -700,13 +747,13 @@ onUnmounted(()=>{
             <div class="person-text"><strong>{{selectedContact.alias||'#'+selectedContact.peerAccountId}}</strong><small v-if="selectedContact.alias">#{{selectedContact.peerAccountId}}</small></div>
           </div>
           <RouterLink class="sheet-button" :to="{path:'/messages',query:{peer:selectedContact.peerAccountId}}"
-            data-testid="contacts-message-draft-link"><PeopleIcon name="message"/> Написать (черновик)</RouterLink>
+            data-testid="contacts-message-draft-link"><PeopleIcon name="message"/> Написать</RouterLink>
           <form class="sheet-body" @submit.prevent="saveAlias">
             <label class="sheet-label" for="contacts-edit-alias">Локальное имя<input id="contacts-edit-alias" v-model="editAlias" maxlength="64"></label>
             <button type="submit" class="sheet-button ghost" :disabled="busy||editAlias.trim()===selectedContact.alias"><PeopleIcon name="edit"/> Сохранить имя</button>
           </form>
-          <button type="button" class="sheet-button" data-testid="contacts-local-block" :disabled="busy" @click="contactAction='block'"><PeopleIcon name="lock"/> Заблокировать</button>
-          <button type="button" class="sheet-button danger" :disabled="busy" @click="contactAction='remove'"><PeopleIcon name="trash"/> Удалить контакт</button>
+          <button type="button" class="sheet-button danger" :disabled="busy" @click="contactAction='remove'"><PeopleIcon name="user"/> Удалить из контактов</button>
+          <button type="button" class="sheet-button danger" data-testid="contacts-local-block" :disabled="busy" @click="contactAction='block'"><PeopleIcon name="lock"/> Заблокировать</button>
         </template>
         <p v-if="error" role="alert" class="dialog-error">{{error}}</p>
       </div>
