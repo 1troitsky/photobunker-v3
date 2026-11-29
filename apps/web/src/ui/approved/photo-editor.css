@@ -2,7 +2,7 @@
 .file-viewer-editor-route .approved-editor { background:#121212; color:#f3f3f3; font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
 .approved-editor button { color:inherit; min-height:0 }
 .approved-editor .path svg, .approved-editor .photo-actions svg, .approved-editor .icon-tools svg, .approved-editor .text-row svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; width:20px; height:20px }
-.file-viewer-editor-route .approved-editor .scroll { padding:0; scrollbar-gutter:auto }
+.file-viewer-editor-route .approved-editor .scroll { min-width:0; padding:0; overflow:hidden auto; scrollbar-gutter:auto }
 .file-viewer-editor-route .approved-editor .page { width:100%; max-width:800px }
 .approved-editor .file-editor-private-copy { display:block; padding:0; border:0; margin:0; background:none }
 .approved-editor .file-viewer-photo-text-editor { border:0; background:none; padding:17px 4px 7px }
@@ -19,11 +19,11 @@
 .approved-editor .tabs button.active { border-bottom-color:#1ed760;color:#fff }
 .approved-editor .scroll { flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#555 transparent }
 .approved-editor .page { max-width:800px;margin:auto;padding:15px 11px 26px }
-.approved-editor .panel { display:grid;gap:15px;background:#202020;border-radius:8px;padding:16px 13px;margin-bottom:12px }
+.approved-editor .panel { display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:15px;background:#202020;border-radius:8px;padding:16px 13px;margin-bottom:12px }
 .approved-editor .panel-title { font-size:14px;color:#f3f3f3;font-weight:780 }
 .approved-editor .field { display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:650;color:#e5e5e5;min-width:0 }
 .approved-editor .field>small { font-size:11px;color:#aaa;line-height:1.55;font-weight:400;margin:0 }
-.approved-editor .field input:not([type=checkbox]), .approved-editor .field textarea, .approved-editor .field select { width:100%;min-width:0;padding:10px 11px;background:#2c2c2c;border:1px solid #505050;border-radius:6px;color:#f5f5f5;font-size:13px;font-weight:400 }
+.approved-editor .field input:not([type=checkbox]), .approved-editor .field textarea, .approved-editor .field select { width:100%;min-width:0;max-width:100%;padding:10px 11px;background:#2c2c2c;border:1px solid #505050;border-radius:6px;color:#f5f5f5;font-size:13px;font-weight:400 }
 .approved-editor .field textarea { min-height:84px;line-height:1.5;resize:vertical }
 .approved-editor .field select { height:42px }
 .approved-editor .field input[type=date] { color-scheme:dark }
@@ -107,14 +107,14 @@
 .approved-editor .dot.red { background:#df8181 }
 .approved-editor .picker svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 
-.approved-editor .gpsrow { display:flex;gap:6px }
-.approved-editor .gpsrow button { display:grid;place-items:center;flex:0 0 42px;background:#414141;border:1px solid #565656;border-radius:6px }
+.approved-editor .gpsrow { display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:6px }
+.approved-editor .gpsrow button { display:grid;place-items:center;background:#414141;border:1px solid #565656;border-radius:6px }
 .approved-editor .renew { display:flex;gap:11px;align-items:flex-start;padding:12px 0;border-top:1px solid #383838;border-bottom:1px solid #383838;cursor:pointer }
 .approved-editor .renew input { margin:2px 0 0;accent-color:#1ed760;width:17px;height:17px;flex:0 0 17px }
-.approved-editor .renew span { display:flex;flex-direction:column;gap:5px }
+.approved-editor .renew span { display:flex;min-width:0;overflow-wrap:anywhere;flex-direction:column;gap:5px }
 .approved-editor .renew strong { font-size:12px;color:#f0f0f0;line-height:1.45 }
 .approved-editor .renew small { font-size:11px;color:#aaa }
-.approved-editor .toggle { display:flex;align-items:center;justify-content:space-between;gap:9px;padding:10px 0;border-top:1px solid #393939;min-height:44px;color:#e5e5e5;cursor:pointer }
+.approved-editor .toggle { min-width:0; display:flex;align-items:center;justify-content:space-between;gap:9px;padding:10px 0;border-top:1px solid #393939;min-height:44px;color:#e5e5e5;cursor:pointer }
 .approved-editor .toggle span { display:flex;flex-direction:column;gap:3px }
 .approved-editor .toggle small { font-size:10px;color:#aaa }
 .approved-editor .toggle input { appearance:none;-webkit-appearance:none;width:39px;height:23px;flex:0 0 39px;background:#606060;border:0;border-radius:15px;position:relative }

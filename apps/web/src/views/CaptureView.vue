@@ -5,7 +5,7 @@ import {cameraShellActions,clearCameraShellActions}
   from '../features/media/application/camera-shell-actions'
 import { GPS_CAPTURE_MAX_AGE_MS, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
   from '../features/media/application/camera-location'
-import { formatGPS } from '../ui/fieldwork/format-gps'
+import { formatCoordinatePair, formatGPS } from '../ui/fieldwork/format-gps'
 import {
   changeCameraPreset,defaultCameraPresetCatalog,loadCameraPresetCatalog,
 } from '../features/media/application/camera-presets'
@@ -1559,7 +1559,7 @@ onUnmounted(()=>{
       <button v-show="gpsStatusVisible" type="button" class="gps-pill" id="gps-status"
         :class="{ready:!!gps}" :disabled="captureControlsBusy" data-testid="camera-gps-pill" @click="openCameraSheet('settings',true)">
         <span class="gps-dot" aria-hidden="true"></span>
-        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+' м':gpsError?'GPS недоступен':gpsLoading?'GPS: поиск…':gpsTracking?'GPS: ожидание':'GPS выключен'}}</span>
+        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+' м · '+formatCoordinatePair(gps):gpsError?'GPS недоступен':gpsLoading?'GPS: поиск…':gpsTracking?'GPS: ожидание':'GPS выключен'}}</span>
       </button>
     </div>
     <div class="capture-row">

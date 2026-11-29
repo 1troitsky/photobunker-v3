@@ -14,8 +14,18 @@
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; width: 100%; height: 100%; min-width: 0; }
 html, body { overflow: hidden; overscroll-behavior-x: none; }
-body { font-size: 13px; }
-button, a[href] { touch-action: manipulation; }
+body {
+  font-size: 13px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+:where(input, textarea, [contenteditable="true"], [data-selectable], pre, code) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+#app, button, a[href], dialog, [role="dialog"] { touch-action: manipulation; }
 
 /* Avoid iOS magnification on focus while keeping document pinch zoom available. */
 @media (pointer: coarse) {
@@ -24,7 +34,19 @@ button, a[href] { touch-action: manipulation; }
     [type="number"], [type="tel"], [type="url"], [type="date"], [type="datetime-local"], [type="time"]),
     textarea, select
   ) {
-    font-size: max(16px, 1rem) !important;
+    font-size: max(1rem, calc(16px / var(--field-scale, 1))) !important;
+  }
+
+  /* Native date controls can have a wider intrinsic size in iOS. */
+  input:is([type="date"], [type="datetime-local"], [type="time"]) {
+    -webkit-appearance: none;
+    appearance: none;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  input::-webkit-date-and-time-value {
+    min-inline-size: 0;
+    text-align: start;
   }
 }
 a { color: inherit; }
@@ -1020,7 +1042,7 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 
 /* Approved device-local Appearance controls: root tokens, no media pixel inversion. */
 :root{--ui-text-scale:1}
-.shell-main{zoom:var(--ui-text-scale)}
+.shell-main{--field-scale:var(--ui-text-scale);zoom:var(--field-scale)}
 /* Assignment Fieldwork 5.0: media-only-confirmed progress and card geometry.
    Owner-approved docs/ux/assignments/v5, reused in the actual E2EE list.
    No fake local queue receipts, fabricated archive or inferred team ownership. */

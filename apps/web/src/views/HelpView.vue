@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import HelpCenter from '../features/help/ui/HelpCenter.vue'
 import type { HelpLocale } from '../features/help/domain/help-content'
 import {brand} from '../config/brand'
 
 const router = useRouter()
+const route = useRoute()
+const helpPage = computed(() => route.query.section === 'terms' ? 'terms' : 'home')
 const locale = ref<HelpLocale>('ru')
 function leaveHelp(): void { void router.push('/settings') }
 </script>
@@ -21,7 +23,7 @@ function leaveHelp(): void { void router.push('/settings') }
       <button type="button" :aria-pressed="locale==='en'"
         data-testid="help-language-en" @click="locale='en'">English</button>
     </nav>
-    <HelpCenter :key="locale" :locale="locale" @back="leaveHelp"/>
+    <HelpCenter :key="locale+helpPage" :locale="locale" :initial-page="helpPage" @back="leaveHelp"/>
   </section>
 </template>
 

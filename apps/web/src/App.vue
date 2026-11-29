@@ -60,6 +60,8 @@ onUnmounted(()=>{
   stopLocation()
 })
 const verifiedPlan=ref('')
+const planDaysPlural=new Intl.PluralRules('ru')
+const planDayLabels:Readonly<Record<string,string>>={one:'день',few:'дня',many:'дней'}
 let planRequest=0
 const planLabels:Readonly<Record<string,string>>={
   free:'Free',go:'Go',pro:'Pro',unlimited:'Unlimited',unlimited_plus:'Unlimited+',
@@ -70,8 +72,14 @@ watch(activeSession,async session=>{
   if(!session?.online)return
   try{
     const response=await readVerifiedGraceStatus(session)
-    if(generation===planRequest&&activeSession.value===session)
-      verifiedPlan.value=planLabels[response.planId]??''
+    if(generation!==planRequest||activeSession.value!==session)return
+    const name=planLabels[response.effectivePlanId]??''
+    if(response.status!=='active'||!response.planEndsAt||!name){
+      verifiedPlan.value=name
+      return
+    }
+    const days=Math.ceil((Date.parse(response.planEndsAt)-Date.parse(response.asOfAt))/86_400_000)
+    verifiedPlan.value=`${name} (${days} ${planDayLabels[planDaysPlural.select(days)]??'дней'})`
   }catch{ /* No stale paid rights or guessed plan displayed when unverified. */ }
 },{immediate:true})
 function isActive(to:string):boolean {
@@ -128,10 +136,6 @@ const dock = computed(() => displayedDock.value
         <strong>{{ brand.name }}</strong>
         <small><span class="state-led status-dot" :class="{'session-online':sessionDisplayedOnline}"
           aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?'В работе':'Нет сети'):'Без аккаунта'}}</small>
-      </RouterLink>
-      <RouterLink v-if="verifiedPlan&&route.path.startsWith('/settings')"
-        to="/settings/payments" class="shell-plan-pill" data-testid="verified-plan-link">
-        Тариф: {{verifiedPlan}}
       </RouterLink>
       <div v-if="route.path==='/assignments'" class="shell-header-actions">
         <button type="button" aria-label="Поиск" @click="assignmentShellActions?.search()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg></button>
@@ -271,23 +275,17 @@ const dock = computed(() => displayedDock.value
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
         </button>
       </div>
-      <div class="shell-header-actions" v-else-if="route.path.startsWith('/settings')"
+      <div class="shell-header-actions settings-header-actions" v-else-if="route.path.startsWith('/settings')"
         data-testid="settings-shell-header-actions">
-        <button v-if="route.path==='/settings/search'" type="button"
-          aria-label="Закрыть поиск" title="Вернуться в настройки"
-          @click="router.push('/settings')">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"
-            stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M18 6 6 18M6 6l12 12"/>
-          </svg>
-        </button>
-        <button v-else type="button"
-          aria-label="Поиск по настройкам" title="Поиск по настройкам"
-          @click="router.push('/settings/search')">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"
-            stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <circle cx="10.8" cy="10.8" r="7.2"/>
-            <path d="m16 16 5 5"/>
+        <RouterLink v-if="verifiedPlan" to="/settings/payments" class="shell-plan-pill"
+          data-testid="verified-plan-link" :title="'Тариф: '+verifiedPlan">
+          Тариф: {{verifiedPlan}}
+        </RouterLink>
+        <button type="button" aria-label="Поиск по настройкам" title="Поиск по настройкам"
+          :aria-expanded="route.path==='/settings/search'"
+          @click="router.push(route.path==='/settings/search'?'/settings':'/settings/search')">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.8" cy="10.8" r="7.2"/><path d="m16 16 5 5"/>
           </svg>
         </button>
       </div>
@@ -305,6 +303,7 @@ const dock = computed(() => displayedDock.value
     </header>
 
     <div v-if="route.path==='/camera'" id="camera-mode-slot"></div>
+    <div v-if="route.path==='/settings/search'" id="settings-search-slot"></div>
     <dialog v-if="route.path.startsWith('/assignments/')" ref="assignmentHelp" class="assignment-help"
       aria-labelledby="assignment-help-title" @click.self="assignmentHelp?.close()">
       <form method="dialog">

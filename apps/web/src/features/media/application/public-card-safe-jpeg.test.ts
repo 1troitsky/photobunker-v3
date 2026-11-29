@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {
-  inspectFlattenedSafeJpeg,stripCanvasIccProfile,prepareSafePublicJpeg,
+  inspectFlattenedSafeJpeg,stripCanvasJpegMetadata,prepareSafePublicJpeg,
   PUBLIC_JPEG_MAX_SOURCE_BYTES,PUBLIC_JPEG_MAX_EDGE,
 } from './public-card-safe-jpeg'
 
@@ -30,6 +30,12 @@ const icc=seg(0xe2,[
   0x49,0x43,0x43,0x5f,0x50,0x52,0x4f,0x46,
   0x49,0x4c,0x45,0,1,1,0x12,0x34,0x56,
 ])
+const exif=seg(0xe1,[
+  0x45,0x78,0x69,0x66,0,0,0x4d,0x4d,0,42,0,0,0,8,0,0,0,0,0,0,
+])
+const photoshop=seg(0xed,[
+  ...new TextEncoder().encode('Photoshop 3.0\0'),0x38,0x42,0x49,0x4d,0,0,
+])
 const jpegBlob=(bytes:Uint8Array,type='image/jpeg'):Blob=>{
   const copy=new Uint8Array(bytes.byteLength)
   copy.set(bytes)
@@ -50,17 +56,26 @@ describe('P2 #211 client-only safe JPEG prepublication gate',()=>{
     const withIcc=jpeg({app:icc})
     expect(()=>inspectFlattenedSafeJpeg(withIcc))
       .toThrow('public_card.unsafe_jpeg')
-    const cleaned=stripCanvasIccProfile(withIcc)
+    const cleaned=stripCanvasJpegMetadata(withIcc)
     expect(cleaned).toEqual(jpeg())
     expect(inspectFlattenedSafeJpeg(cleaned)).toMatchObject({
       width:3,height:2,hasMetadata:false,
     })
-    expect(()=>stripCanvasIccProfile(jpeg({app:seg(0xe2,[1,2,3,4])})))
+    expect(()=>stripCanvasJpegMetadata(jpeg({app:seg(0xe2,[1,2,3,4])})))
       .toThrow('public_card.unsafe_jpeg')
     const multipart=[...icc]
     multipart[17]=2
-    expect(()=>stripCanvasIccProfile(jpeg({app:multipart})))
+    expect(()=>stripCanvasJpegMetadata(jpeg({app:multipart})))
       .toThrow('public_card.unsafe_jpeg')
+  })
+  it('removes the complete WebKit EXIF and Photoshop headers from fresh Canvas output',()=>{
+    const canvasOutput=jpeg({app:[...exif,...photoshop]})
+    expect(()=>inspectFlattenedSafeJpeg(canvasOutput)).toThrow('public_card.unsafe_jpeg')
+    expect(stripCanvasJpegMetadata(canvasOutput)).toEqual(jpeg())
+    expect(()=>stripCanvasJpegMetadata(jpeg({app:seg(0xe1,[0x58,0x4d,0x50,0])})))
+      .toThrow('public_card.unsafe_jpeg')
+    const truncated=jpeg({app:[...exif,...photoshop]}).slice(0,55)
+    expect(()=>stripCanvasJpegMetadata(truncated)).toThrow('public_card.unsafe_jpeg')
   })
   it('rejects EXIF, XMP, ICC, Photoshop, COM and hidden data appended to EOI',()=>{
     const forbidden=[
@@ -149,9 +164,9 @@ describe('P2 #211 client-only safe JPEG prepublication gate',()=>{
     expect(canvas.width).toBe(0)
     expect(canvas.height).toBe(0)
   })
-  it('removes an exact ICC chunk from real-style Canvas bytes before hashing',async()=>{
+  it('removes WebKit encoder metadata before decoding and hashing the exact derivative',async()=>{
     const source=jpegBlob(jpeg())
-    const canvasOutput=jpegBlob(jpeg({app:icc}))
+    const canvasOutput=jpegBlob(jpeg({app:[...exif,...photoshop]}))
     const close=vi.fn()
     vi.stubGlobal('createImageBitmap',async()=>({width:3,height:2,close}))
     vi.stubGlobal('document',{createElement:()=>({
@@ -167,7 +182,7 @@ describe('P2 #211 client-only safe JPEG prepublication gate',()=>{
     expect(close).toHaveBeenCalledTimes(2)
     expect(prepared.published).toBe(false)
   })
-  it('never returns a JPEG if Canvas inserts metadata or changes dimensions',async()=>{
+  it('still rejects unexpected metadata after the JPEG frame',async()=>{
     const src=jpegBlob(jpeg())
     const exif=jpegBlob(jpeg({before:seg(0xe1,[1,2,3,4])}))
     const close=vi.fn()

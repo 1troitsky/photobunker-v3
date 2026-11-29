@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
 import {saveRecoveryKeyWithSystemDialog} from '../ui/fieldwork/recovery-key-save'
 import {getPending} from '../features/identity/infrastructure/storage'
@@ -13,6 +13,8 @@ import {
 } from '../features/identity/application/session'
 
 const router=useRouter()
+const route=useRoute()
+const showAccess=computed(()=>route.query.section==='access'||route.hash==='#identity-access')
 const generatedKey=ref('')
 const inputKey=ref('')
 const acknowledged=ref(false)
@@ -155,11 +157,12 @@ async function saveGeneratedKey():Promise<void>{
 </script>
 
 <template>
-  <section class="foundation-content">
-    <SettingsHub v-if="activeSession" :online="activeSession.online" />
+  <SettingsHub v-if="activeSession&&!showAccess" />
+  <section v-else class="foundation-content">
+    <RouterLink v-if="activeSession" class="account-welcome-link" to="/settings">‹ Настройки</RouterLink>
     <h1 v-if="!activeSession">Настройки / Доступ</h1>
     <RouterLink v-if="!activeSession" to="/welcome" class="account-welcome-link">← Welcome {{brand.name}}</RouterLink>
-    <h2 v-else id="identity-access" class="identity-access-title">Доступ и устройство</h2>
+    <h1 v-else id="identity-access">Устройство и диагностика</h1>
     <p class="subtitle">Доступ к устройству через ключ восстановления</p>
     <div v-if="activeSession" class="foundation-card">
       <p><strong>Аккаунт:</strong> <code>{{ activeSession.accountId }}</code></p>
@@ -216,11 +219,5 @@ async function saveGeneratedKey():Promise<void>{
 
 <style scoped>
 .account-welcome-link{display:inline-block;margin:12px 0;color:#b6e8c4;font-size:12px;text-decoration:none}
-.identity-access-title {
-  margin: 28px 0 0;
-  font-size: 18px;
-  font-weight: 750;
-  letter-spacing: -.02em;
-  scroll-margin-top: 15px;
-}
+
 </style>

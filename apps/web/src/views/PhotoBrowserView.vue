@@ -317,8 +317,8 @@ async function confirmMove():Promise<void>{
     :{kind:'move-file',key:target.fileKey,folderId:destination})
   if(ok&&moveTarget.value===target){
     closeMove()
+    choosePrimarySection(!destination&&'fileKey' in target?'personal':'all')
     selectedFolder.value=destination
-    resetFolderNavigation()
   }
 }
 const pendingFolderDelete=ref<string|null>(null)
@@ -699,6 +699,7 @@ const folderCards=computed<FolderCard[]>(()=>{
     ...folder,depth,parentId:depth===0?null:'section:assignments',children:folderLoadedCount(folder.id),
   }))
   if(primarySection.value==='assignments')return assignmentCards(0)
+  if(primarySection.value==='personal'&&selectedFolder.value===null)return []
   const rows=view.value==='tree'
     ?treeNodes.value.map(node=>({...folderWorkspace.value.folders[node.id]!,depth:node.depth,children:node.children}))
     :folders.value.map(folder=>({...folder,depth:0,children:0}))
@@ -810,7 +811,7 @@ const folderCoverIndex=computed(()=>{
     if(id&&namedAssignmentIds.value.has(id)){
       add('section:assignments',item)
       add('assignment:'+id,item)
-    }else if(!id)add('section:personal',item)
+    }else if(isPersonalRootFile(item))add('section:personal',item)
     let parent:string|null=workspace.placements[item.key]??null
     let hops=0
     while(parent!==null&&hops++<300){
@@ -920,6 +921,13 @@ const catalogAssignmentIds=computed(()=>{
   }
   return scoped
 })
+// The encrypted workspace stores a real folder ID or no placement. Existing
+// top-level user folders belong to «Все», while unassigned and unplaced
+// media have a single implicit parent «Мои фото».
+function isPersonalRootFile(item:CatalogItem):boolean{
+  return !catalogAssignmentIds.value.has(item.key)
+    &&!Object.hasOwn(folderWorkspace.value.placements,item.key)
+}
 const searchScope=computed(()=>{
   const authenticatedRows=filterCatalog(items.value,{
     type:filter.value,query:'',sort:sort.value,
@@ -940,7 +948,7 @@ const searchScope=computed(()=>{
       if(isArchived(item))return archivePrefsShown.value.useArchive&&(target===null||target==='section:archive')
       if(target===null)return true
       if(target==='section:archive')return false
-      if(target==='section:personal')return !assignmentId(item)
+      if(target==='section:personal')return isPersonalRootFile(item)
       if(target==='section:assignments')return namedAssignmentIds.value.has(assignmentId(item)??'')
       if(target.startsWith('assignment:'))return target==='assignment:'+assignmentId(item)
       const parent=folderWorkspace.value.placements[item.key]
@@ -962,9 +970,11 @@ const searchScope=computed(()=>{
         })
         :rows.filter(item=>{
           if(isArchived(item))return archiveExpanded
-          const id=assignmentId(item)
-          if(!id)return true
+          if(isPersonalRootFile(item))
+            return primarySection.value==='personal'||sectionTreeOpen('personal')
           if(primarySection.value!=='all')return false
+          const id=assignmentId(item)
+          if(!id)return true // A file placed in a user folder has an explicit parent.
           // The account may still own files after the assignment record expires.
           return assignmentTreeRootOpen.value&&treeExpanded.value.includes('assignment:'+id)
             ||!assignmentFoldersLoading.value&&!namedAssignmentIds.value.has(id)
@@ -1020,7 +1030,7 @@ function treeFilePlacement(item:CatalogItem):{groupId:string;depth:number}|null{
     const depth=treeFolderDepths.value.get(parent)
     if(depth!==undefined)return {groupId:'browser-child-files-'+parent,depth:depth+1}
   }
-  if(!id&&!parent&&sectionTreeOpen('personal'))return {groupId:'browser-section-personal',depth:1}
+  if(isPersonalRootFile(item)&&sectionTreeOpen('personal'))return {groupId:'browser-section-personal',depth:1}
   return null
 }
 function catalogGroupId(folder:FolderCard):string{
@@ -1071,11 +1081,11 @@ function catalogFolderNames(item:CatalogItem):string[]{
   const assignment=assignmentFolders.value.find(folder=>folder.id===id)
   if(assignment)return ['Задания',assignment.name]
   const placement=folderWorkspace.value.placements[item.key]??null
-  if(!placement)return ['Мои фото']
+  if(!placement)return isPersonalRootFile(item)?['Мои фото']:[]
   return folderPath(folderWorkspace.value,placement).map(folder=>folder.name)
 }
 function catalogFolderLabel(item:CatalogItem):string{
-  return catalogFolderNames(item).join(' / ')
+  return catalogFolderNames(item).join(' / ')||'Все'
 }
 function schedulePrivateSearch():void{
   const epoch=++privateSearchEpoch
@@ -1641,8 +1651,8 @@ async function createFolder():Promise<void>{
     parentId:parent,name:newFolderName.value,at:Date.now()})
   if(ok){
     closeCreateFolder()
+    choosePrimarySection('all')
     selectedFolder.value=parent
-    resetFolderNavigation()
   }
 }
 function openRename(id:string,name:string):void{
@@ -1698,10 +1708,10 @@ async function placeImportedMedia(data:{
     if(identity!==activeSession.value)return
     if(!moved){
       // Never roll back or destroy already AES-GCM-encrypted outbox files.
-      // Unplaced files remain at the root and can be moved manually.
+      // Unplaced files remain in «Мои фото» and can be moved manually.
       const error=folderNotice.value
       folderNotice.value='Файлы зашифрованы и сохранены, но папка назначения '
-        +'не подтверждена. Файлы доступны в корне. '+error
+        +'не подтверждена. Файлы доступны в разделе «Мои фото». '+error
       void refresh()
       return
     }
@@ -1709,7 +1719,7 @@ async function placeImportedMedia(data:{
   if(identity!==activeSession.value)return
   if(uploadSheetOpen.value&&data.complete){
     closeUploadPanel()
-    choosePrimarySection(primarySection.value==='personal'?'personal':'all')
+    choosePrimarySection(data.folderId===null?'personal':'all')
     selectedFolder.value=data.folderId
     folderNotice.value=data.mediaIds.length===1
       ?'Файл зашифрован и сохранён на устройстве.'
@@ -2503,7 +2513,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               <div class="dialog-content">
                 <label>Папка назначения
                   <select id="browser-move-destination" v-model="moveDestination" :disabled="folderBusy">
-                    <option value="">Все</option>
+                    <option value="">{{moveTarget && 'folderId' in moveTarget?'Все (корень)':'Мои фото'}}</option>
                     <option v-for="folder in moveOptions" :key="folder.id" :value="folder.id">{{folder.label}}</option>
                   </select>
                 </label>
@@ -2736,7 +2746,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           Папка назначения
           <select v-model="bulkDestination" :disabled="folderBusy"
             data-testid="browser-bulk-destination">
-            <option value="">Все (корень)</option>
+            <option value="">Мои фото</option>
             <option v-for="folder in importFolderOptions" :key="folder.id"
               :value="folder.id">{{ folder.label }}</option>
           </select>
@@ -3000,7 +3010,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           </div>
           <MediaImportPanel v-if="importMounted"
             :open="uploadSheetOpen"
-            :root-label="primarySection==='personal'?'Мои фото':'Все (корень)'"
+            root-label="Мои фото"
             :destination-folders="importFolderOptions"
             :default-folder-id="selectedFolder"
             :share-embedded="shareMediaId===null"

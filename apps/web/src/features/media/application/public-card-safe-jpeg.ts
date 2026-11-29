@@ -113,44 +113,49 @@ export function inspectFlattenedSafeJpeg(bytes:Uint8Array):SafeJpegInspection{
 }
 
 /**
- * Chromium's sRGB Canvas encoder inserts an APP2 ICC_PROFILE payload.
- * A fresh profile is color-management metadata, not EXIF, but keeping it
- * breaks a *metadata-free* JPEG contract. Remove ONLY this exact single ICC
- * header from the fresh Canvas output; still reject every other APPn, COM,
- * malformed JFIF and every byte after EOI in the strict marker verifier.
- *
- * All returned bytes are re-validated and independently JPEG-decoded.
+ * Strip encoder metadata from fresh Canvas output. WebKit (ImageIO) writes
+ * EXIF and Photoshop resources even for a blank canvas. Chromium can add an
+ * sRGB ICC profile. Keep the normal thumbnail-free JFIF header and discard
+ * the complete recognized metadata segments before inspecting the exact
+ * derivative. Any unexpected marker or trailing bytes still fail closed.
  */
-export function stripCanvasIccProfile(bytes:Uint8Array):Uint8Array{
-  if(bytes[0]!==0xff||bytes[1]!==0xd8)
-    throw Error('public_card.unsafe_jpeg')
-  let offset=2
-  // Preserve optional APP0 for later strict JFIF verification.
-  if(bytes[offset]===0xff&&bytes[offset+1]===0xe0){
-    if(offset+4>bytes.length)throw Error('public_card.unsafe_jpeg')
+export function stripCanvasJpegMetadata(bytes:Uint8Array):Uint8Array{
+  if(bytes[0]!==0xff||bytes[1]!==0xd8)invalid()
+
+  const segmentEnd=(offset:number):number=>{
+    if(offset+4>bytes.length)invalid()
     const length=(bytes[offset+2]!<<8)|bytes[offset+3]!
-    if(length<2||offset+2+length>bytes.length)
-      throw Error('public_card.unsafe_jpeg')
-    offset+=2+length
+    const end=offset+2+length
+    if(length<2||end>bytes.length)invalid()
+    return end
   }
-  if(bytes[offset]!==0xff||bytes[offset+1]!==0xe2)return bytes
-  if(offset+18>bytes.length)throw Error('public_card.unsafe_jpeg')
-  const length=(bytes[offset+2]!<<8)|bytes[offset+3]!
-  const end=offset+2+length
-  if(length<16||end>bytes.length)
-    throw Error('public_card.unsafe_jpeg')
-  const header=[0x49,0x43,0x43,0x5f,0x50,0x52,
-    0x4f,0x46,0x49,0x4c,0x45,0x00]
-  for(let i=0;i<header.length;i++){
-    if(bytes[offset+4+i]!==header[i])
-      throw Error('public_card.unsafe_jpeg')
+  const start=bytes[2]===0xff&&bytes[3]===0xe0?segmentEnd(2):2
+  let end=start
+  const seen=new Set<number>()
+  while(bytes[end]===0xff){
+    const marker=bytes[end+1]
+    const header=marker===0xe1?'Exif\0\0'
+      :marker===0xe2?'ICC_PROFILE\0'
+      :marker===0xed?'Photoshop 3.0\0':null
+    if(!header||marker===undefined)break
+
+    const payload=end+4
+    const next=segmentEnd(end)
+    if(seen.has(marker)||payload+header.length>=next)invalid()
+    for(let i=0;i<header.length;i++){
+      if(bytes[payload+i]!==header.charCodeAt(i))invalid()
+    }
+    if(marker===0xe2){
+      const sequence=payload+header.length
+      if(sequence+2>=next||bytes[sequence]!==1||bytes[sequence+1]!==1)invalid()
+    }
+    seen.add(marker)
+    end=next
   }
-  // Single sRGB ICC block only. Multipart/other profiles fail closed.
-  if(bytes[offset+16]!==1||bytes[offset+17]!==1)
-    throw Error('public_card.unsafe_jpeg')
-  const stripped=new Uint8Array(bytes.byteLength-(end-offset))
-  stripped.set(bytes.subarray(0,offset))
-  stripped.set(bytes.subarray(end),offset)
+  if(end===start)return bytes
+  const stripped=new Uint8Array(bytes.length-(end-start))
+  stripped.set(bytes.subarray(0,start))
+  stripped.set(bytes.subarray(end),start)
   return stripped
 }
 
@@ -209,7 +214,7 @@ export async function prepareSafePublicJpeg(source:Blob):Promise<PreparedSafePub
     })
     if(blob.size>PUBLIC_JPEG_MAX_OUTPUT_BYTES)
       throw Error('public_card.unsafe_dimensions')
-    const bytes=stripCanvasIccProfile(
+    const bytes=stripCanvasJpegMetadata(
       new Uint8Array(await blob.arrayBuffer())
     )
     const inspected=inspectFlattenedSafeJpeg(bytes)
