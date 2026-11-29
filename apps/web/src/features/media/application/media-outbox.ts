@@ -83,6 +83,7 @@ export async function enqueueEncryptedMedia(
   assertCurrent:()=>void=()=>{},
 ):Promise<string>{
   assertCurrent()
+  if(capture&&privateFields.coordinates)throw Error('media.capture_coordinates_invalid')
   const session=requireSession()
   const createdAt=Date.now()
   // Authenticated, short-lived paid policy is an optional synchronous hint.

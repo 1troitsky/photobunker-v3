@@ -10,10 +10,10 @@ let opener:HTMLElement|null=null
 
 onMounted(()=>{
   opener=document.activeElement instanceof HTMLElement?document.activeElement:null
-  close.value?.focus()
+  close.value?.focus({preventScroll:true})
 })
-onUnmounted(()=>{if(opener?.isConnected)opener.focus()})
-watch(()=>props.title,()=>{void nextTick(()=>close.value?.focus())})
+onUnmounted(()=>{if(opener?.isConnected)opener.focus({preventScroll:true})})
+watch(()=>props.title,()=>{void nextTick(()=>close.value?.focus({preventScroll:true}))})
 
 function handleKey(event:KeyboardEvent):void{
   if(event.key==='Escape'){event.preventDefault();emit('close');return}

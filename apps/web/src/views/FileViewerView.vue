@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatGPS } from '../ui/fieldwork/format-gps'
+import { formatCoordinatePair,formatGPS } from '../ui/fieldwork/format-gps'
 import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
@@ -47,10 +47,11 @@ import {
   listLocalMedia,listCloudMedia,readLocalMedia,readCloudMedia,
 } from '../features/media/application/media-outbox'
 import type {StoredMedia,CloudMedia} from '../features/media/application/media-outbox'
+import type {ManualCoordinates} from '../features/media/domain/media-crypto'
 import {enqueueEncryptedMedia} from '../features/media/application/media-outbox'
 import {registerSafeDerivativeCandidate} from '../features/media/application/safe-derivatives'
 import {
-  isPersonalMediaCopyChanged,mayCopyPersonalMediaSource,
+  isPersonalMediaCopyChanged,mayCopyPersonalMediaSource,parsePersonalCoordinates,
   validatePersonalMediaCopy,
 } from '../features/browser/application/personal-media-copy'
 import type {PersonalMediaCopyDraft} from '../features/browser/application/personal-media-copy'
@@ -101,6 +102,7 @@ type PrivateGPS={latitude:number;longitude:number;accuracyMeters:number}
 type Preview={
   type:CatalogType;mime:string;name:string;description:string
   category:string;tags:string[];gps:PrivateGPS|null
+  coordinates?:ManualCoordinates;assignmentCapture?:boolean
   capturedAt:number|null;origin:'local'|'cloud'
 }
 const route=useRoute()
@@ -326,7 +328,7 @@ const fileUrl=ref('')
 const fileBlob=ref<Blob|null>(null)
 const preview=ref<Preview|null>(null)
 const privateCopyDraft=ref<PersonalMediaCopyDraft>({
-  name:'',description:'',category:'',tags:[],
+  name:'',description:'',category:'',tags:[],coordinates:'',
 })
 const privateCopyBusy=ref(false)
 const privateCopyError=ref('')
@@ -367,13 +369,15 @@ const existingEditorTags=computed(()=>[...new Set([
 ])])
 const editorPublicFields=['Дата добавления','Дата изменения','GPS координаты','Описание','Теги','Метаданные']
 function personalDraftFromPreview(source:Preview):PersonalMediaCopyDraft{
+  const position=source.coordinates??source.gps
   return {name:source.name,description:source.description,
-    category:source.category,tags:[...source.tags]}
+    category:source.category,tags:[...source.tags],
+    coordinates:position?formatCoordinatePair(position):''}
 }
 function resetPrivateCopyDraft():void{
   privateCopyDraft.value=preview.value
     ?personalDraftFromPreview(preview.value)
-    :{name:'',description:'',category:'',tags:[]}
+    :{name:'',description:'',category:'',tags:[],coordinates:''}
   privateCopyBusy.value=false
   privateCopyError.value=''
   privateCopySavedId.value=null
@@ -382,14 +386,18 @@ function resetPrivateCopyDraft():void{
 }
 const personalCopyEligible=computed(()=>{
   const target=current.value,source=preview.value
-  if(!target||!source||source.origin!=='local'
-    ||!activeSession.value||!fileBlob.value||!fileUrl.value)return false
-  if(target.protocol==='photo')return photoLocal.value.some(row=>row.photoId===target.id
-    &&mayCopyPersonalMediaSource(row))
-  return mediaLocal.value.some(row=>row.mediaId===target.id
+  if(!target||!source||!activeSession.value||!fileBlob.value||!fileUrl.value)return false
+  if(target.protocol==='photo'){
+    if(source.assignmentCapture)return false
+    if(source.origin==='local')return photoLocal.value.some(row=>row.photoId===target.id
+      &&mayCopyPersonalMediaSource(row))
+    return !!activeSession.value.online&&photoCloud.value.some(row=>row.photoId===target.id
+      &&row.assignmentId===undefined&&row.expiresAt>Date.now())
+  }
+  return source.origin==='local'&&mediaLocal.value.some(row=>row.mediaId===target.id
     &&mayCopyPersonalMediaSource(row))
 })
-const canCopyPhoto=computed(()=>personalCopyEligible.value&&preview.value?.type==='photo'
+const canCopyPhoto=computed(()=>personalCopyEligible.value&&preview.value?.type==='photo'&&preview.value.origin==='local'
   &&!!photoDimensions.value&&typeof ClipboardItem!=='undefined'&&!!navigator.clipboard?.write)
 async function copyViewerPhoto():Promise<void>{
   const image=photoElement.value
@@ -419,11 +427,25 @@ const privateCopyChanged=computed(()=>!!preview.value
   &&!privateCopySavedId.value
   &&isPersonalMediaCopyChanged(
     personalDraftFromPreview(preview.value),privateCopyDraft.value))
+const coordinateError=computed(()=>{
+  try{parsePersonalCoordinates(privateCopyDraft.value.coordinates??'');return ''}
+  catch{return 'Введите широту от −90 до 90 и долготу от −180 до 180 через запятую.'}
+})
 const privateCopyValidation=computed(()=>{
-  if(!personalCopyEligible.value||!privateCopyChanged.value)return null
+  const source=preview.value
+  if(!source||!personalCopyEligible.value||!privateCopyChanged.value)return null
+  const draft=privateCopyDraft.value
+  const original=personalDraftFromPreview(source).coordinates
+  // Copy a measured point only when the user explicitly changes it. A
+  // previously entered manual point remains editable as private metadata.
+  const coordinateChanged=(draft.coordinates??'').trim()!==original
   try{
-    return validatePersonalMediaCopy(
-      preview.value!.name,privateCopyDraft.value)
+    const checked=validatePersonalMediaCopy(source.name,{
+      ...draft,coordinates:coordinateChanged?draft.coordinates:'',
+    })
+    return !coordinateChanged&&source.coordinates
+      ?{...checked,fields:{...checked.fields,coordinates:source.coordinates}}
+      :checked
   }catch{return null}
 })
 function openPrivateTagEditor(index:number|null):void{
@@ -1568,6 +1590,7 @@ async function openFile():Promise<void>{
         type:'photo',mime:'image/jpeg',name:target.id.slice(0,8)+'.jpg',
         description:metadata.description??'',category:metadata.category??'',
         tags:metadata.tags??[],gps:metadata.gps??null,
+        assignmentCapture:metadata.assignmentCapture!==undefined,
         capturedAt:metadata.capturedAt,
         origin,
       }
@@ -1589,7 +1612,7 @@ async function openFile():Promise<void>{
       data={
         type,mime:m.mime,name:m.fileName,
         description:m.description??'',category:m.category??'',
-        tags:m.tags??[],gps:m.gps??null,
+        tags:m.tags??[],gps:m.gps??null,coordinates:m.coordinates,
         capturedAt:m.createdAt,
         origin,
       }
@@ -1615,7 +1638,7 @@ async function navigate(item:CatalogItem|{source:'photo'|'media';id:string}|null
   })
 }
 function onKeyDown(event:KeyboardEvent):void{
-  if(event.defaultPrevented||event.altKey)return
+  if(event.defaultPrevented||event.altKey||publicationOpen.value)return
   if(photoFullscreen.value){
     if(event.key==='Escape'){event.preventDefault();closePhotoFullscreen()}
     else if(!event.ctrlKey&&!event.metaKey&&!busy.value){
@@ -1762,7 +1785,8 @@ async function saveCroppedPhoto():Promise<void>{
     const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
       undefined,details?.fields,()=>{
         if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision
-          ||(details&&!personalCopyEligible.value))throw Error('copy.source_changed')
+          ||(details&&(!personalCopyEligible.value||(fileExpiresAt.value??0)<=Date.now())))
+          throw Error('copy.source_changed')
       })
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch
       &&version===textRevision){
@@ -1956,8 +1980,8 @@ function confirmDownload():void{
   anchor.remove()
 }
 // This is not an in-place metadata revision. Copying private metadata is
-// an explicit new AES-GCM MediaFile, reauthenticated against a LOCAL personal
-// source at commit time. No assignment capture, GPS, ACL or TTL inheritance.
+// an explicit new AES-GCM MediaFile, rechecked against its personal source
+// at commit. Assignment capture, measured GPS, ACL and TTL do not carry over.
 async function savePersonalMetadataCopy():Promise<void>{
   const session=activeSession.value,target=current.value,source=preview.value
   const epoch=fileEpoch,checked=privateCopyValidation.value
@@ -1970,11 +1994,20 @@ async function savePersonalMetadataCopy():Promise<void>{
   try{
     let original:Blob
     if(target.protocol==='photo'){
-      const row=(await listLocalPhotos()).find(row=>row.photoId===target.id)
-      if(!mayCopyPersonalMediaSource(row))throw Error('copy.source_not_personal')
-      const metadata=await readLocalPhotoMetadata(target.id)
-      if(metadata.assignmentCapture)throw Error('copy.source_not_personal')
-      original=await readLocalPhoto(target.id)
+      if(source.origin==='local'){
+        const row=(await listLocalPhotos()).find(row=>row.photoId===target.id)
+        if(!mayCopyPersonalMediaSource(row))throw Error('copy.source_not_personal')
+        const metadata=await readLocalPhotoMetadata(target.id)
+        if(metadata.assignmentCapture)throw Error('copy.source_not_personal')
+        original=await readLocalPhoto(target.id)
+      }else{
+        if(!personalCopyEligible.value)throw Error('copy.source_not_personal')
+        const [blob,metadata]=await Promise.all([
+          readCloudPhoto(target.id),readCloudPhotoMetadata(target.id),
+        ])
+        if(metadata.assignmentCapture)throw Error('copy.source_not_personal')
+        original=blob
+      }
     }else{
       const eligible=(await listLocalMedia()).find(row=>row.mediaId===target.id
         &&mayCopyPersonalMediaSource(row))
@@ -1984,11 +2017,15 @@ async function savePersonalMetadataCopy():Promise<void>{
         ||result.blob.size!==eligible.plainBytes)throw Error('copy.source_changed')
       original=result.blob
     }
-    if(!sameSession(session,epoch)||!editorMode.value||!current.value
-      ||current.value.id!==target.id)return
+    const stillEditingSource=()=>sameSession(session,epoch)&&editorMode.value
+      &&current.value?.id===target.id&&personalCopyEligible.value
+      &&(fileExpiresAt.value??0)>Date.now()
+    if(!stillEditingSource())return
     const id=await enqueueEncryptedMedia(
       new File([original],checked.name,{type:source.mime}),
-      undefined,checked.fields,
+      undefined,checked.fields,()=>{
+        if(!stillEditingSource())throw Error('copy.source_changed')
+      },
     )
     if(!sameSession(session,epoch)||!editorMode.value||!current.value
       ||current.value.id!==target.id)return
@@ -2340,12 +2377,14 @@ onUnmounted(()=>{
           </span></div>
         </div>
       </section>
-      <PublicCardPublication v-if="publicationOpen&&current&&fileBlob&&preview?.type==='photo'&&fileExpiresAt" :key="current.id" :source-kind="current.protocol" :source-id="current.id" :source="fileBlob" :name="preview.name" :expires-at="fileExpiresAt" @close="publicationOpen=false"/>
+      <PublicCardPublication v-if="publicationOpen&&current&&fileBlob&&preview?.type==='photo'"
+        :key="viewerKey(current)" :source-kind="current.protocol" :source-id="current.id"
+        :source="fileBlob" @close="publicationOpen=false"/>
       <nav class="file-viewer-actions action-tiles" aria-label="Действия с файлом"
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>Информация</span></button>
-        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl||!fileExpiresAt" :title="fileExpiresAt ? undefined : 'Ожидаем срок хранения файла в каталоге'" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
+        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button v-else type="button" data-action="public" disabled title="Публичная публикация доступна только для безопасной JPEG-копии фото"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button type="button" data-action="edit" :disabled="!fileUrl" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>Редактировать</span></button>
@@ -2975,12 +3014,17 @@ onUnmounted(()=>{
           <div v-if="preview.type==='photo'" class="field">
             <label for="personal-copy-gps">GPS координаты</label>
             <div class="gpsrow">
-              <input id="personal-copy-gps" :value="preview.gps?formatGPS(preview.gps):''" readonly>
+              <input id="personal-copy-gps" v-model="privateCopyDraft.coordinates"
+                type="text" inputmode="text" autocapitalize="off" autocomplete="off" :spellcheck="false"
+                maxlength="80" placeholder="41.64781, 41.63692"
+                :aria-invalid="coordinateError?'true':undefined" aria-describedby="photo-coordinates-hint"
+                :readonly="!personalCopyEligible||privateCopyBusy" data-testid="private-copy-gps">
               <button type="button" disabled aria-label="Указать на карте">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>
               </button>
             </div>
-            <small>Широта, долгота — через запятую</small>
+            <small id="photo-coordinates-hint" v-if="coordinateError" class="error-text" role="alert">{{coordinateError}}</small>
+            <small id="photo-coordinates-hint" v-else>Широта, долгота — через запятую</small>
           </div>
         </div>
         <div class="panel">
@@ -3058,7 +3102,7 @@ onUnmounted(()=>{
           </p>
         </template>
         <p v-else class="muted" data-testid="private-copy-unavailable">
-          Редактирование информации доступно для личных файлов на этом устройстве.
+          Для редактирования нужна личная фотография или личный файл на этом устройстве.
         </p>
         <p v-if="privateCopyBusy" role="status">Шифруем отдельную копию…</p>
         <p v-if="privateCopyError" class="error-text" role="alert"
@@ -3076,7 +3120,8 @@ onUnmounted(()=>{
           <div v-if="fileExpiresAt"><dt>Удаление</dt><dd>{{new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
           <div v-if="preview.category"><dt>Категория</dt><dd>{{preview.category}}</dd></div>
           <div v-if="preview.tags.length"><dt>Теги</dt><dd>{{preview.tags.join(', ')}}</dd></div>
-          <div v-if="preview.gps"><dt>GPS</dt><dd>{{formatGPS(preview.gps)}}</dd></div>
+          <div v-if="preview.coordinates"><dt>GPS</dt><dd>{{formatCoordinatePair(preview.coordinates)}} · вручную</dd></div>
+          <div v-else-if="preview.gps"><dt>GPS</dt><dd>{{formatGPS(preview.gps)}}</dd></div>
           <div><dt>Источник</dt><dd>{{preview.origin==='local'?'Расшифровано локально':'Получено из облака и расшифровано локально'}}</dd></div>
         </dl>
       </div>
@@ -3136,7 +3181,7 @@ onUnmounted(()=>{
           </form>
           <div v-else class="sheetbody">
             <div class="note">{{editorDialogKind==='save'
-              ?'Будет создана отдельная личная зашифрованная копия с собственным сроком хранения. GPS, права и срок оригинала не наследуются.'
+              ?'Будет создана отдельная личная зашифрованная копия с собственным сроком хранения. Ручные координаты сохранятся в копии. Данные измерения GPS, права и срок оригинала не наследуются.'
               :'Несохранённые изменения будут отброшены.'}}</div>
             <button type="button" class="sheetbutton primary" @click="closeEditorDialog(true)">{{editorDialogKind==='save'
               ?'Сохранить':'Отменить изменения'}}</button>
@@ -3170,7 +3215,11 @@ onUnmounted(()=>{
         data-testid="file-viewer-load-more"
         :disabled="indexBusy" @click="loadMore">Загрузить ещё файлы для навигации</button>
       <p v-if="indexBusy" class="muted">Обновляется список доступных файлов…</p>
-      <p v-if="notice" role="status" class="muted">{{ notice }}</p>
+      <p v-if="notice" role="status" class="muted">
+        {{ notice }}
+        <RouterLink v-if="!editorMode&&privateCopySavedId"
+          :to="{name:'browser-viewer',params:{protocol:'media',id:privateCopySavedId}}">Открыть копию</RouterLink>
+      </p>
       <p v-if="error" role="alert" class="error-text">{{ error }}</p>
       </div>
     </template>
