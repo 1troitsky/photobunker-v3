@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {brand} from '../../../config/brand'
+import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import PublicCard from './PublicCard.vue'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
   listPublications,preparePublication,prepareSafePublicJpeg,readPublicationLink,
@@ -33,6 +33,24 @@ const checkingSource=ref(false)
 const sourceAllowed=ref(false)
 const sourceError=ref('')
 const listConfirmed=ref(false)
+const previewCard=computed(()=>{
+  const safe=prepared.value
+  if(!safe||!image.value||imageError.value)return undefined
+  return {
+    image:image.value,
+    name:publicName.value.trim()||'Фотография',
+    fileId:props.sourceId,
+    description:description.value,
+    width:safe.width,
+    height:safe.height,
+  }
+})
+function imageFailed():void{
+  loaded.value=false
+  reviewed.value=false
+  imageError.value='Не удалось открыть безопасную JPEG-копию.'
+}
+
 type PublicationEntry=Awaited<ReturnType<typeof listPublications>>['entries'][number]
 const rows=ref<PublicationEntry[]>([])
 const states:Record<PublicationEntry['state'],string>={
@@ -205,27 +223,15 @@ onUnmounted(()=>{
           <strong id="public-card-preview-title">PUBLIC CARD</strong>
           <button type="button" aria-label="Закрыть публикацию" @click="emit('close')">✕</button>
         </div>
-        <div class="web-page">
-          <template v-if="section==='preview'">
-            <div class="web-site-head"><strong>{{brand.name}}</strong><span>FILE CARD</span></div>
-            <div class="web-image">
-              <img v-if="image" :src="image" alt="Безопасная JPEG-копия для предпросмотра"
-                @load="loaded=true" @error="loaded=false;reviewed=false">
-              <p v-else-if="preparing" role="status">Готовим предпросмотр…</p>
-              <p v-else role="alert">{{imageError}}</p>
-            </div>
-            <div class="web-article">
-              <h2>{{publicName||'Фотография'}}</h2>
-              <small>#{{sourceId.slice(0,8)}}</small>
-              <p v-if="description">{{description}}</p>
-              <p>Предпросмотр карточки</p>
-            </div>
-          </template>
-          <div v-else class="publication-content">
+        <PublicCard v-if="section==='preview'" class="web-preview" embedded
+          :card="previewCard" :state="preparing?'loading':imageError?'unavailable':'preview'"
+          :error-text="imageError" @image-loaded="loaded=true" @image-error="imageFailed"/>
+        <div v-else class="web-page">
+          <div class="publication-content">
             <h2 ref="publishingHeading" tabindex="-1">Публикация карточки</h2>
             <p>Ссылка откроется без регистрации. Проверьте JPEG: видимые лица, текст и координаты внутри изображения не удаляются автоматически.</p>
             <img v-if="image" :src="image" alt="Безопасная JPEG-копия для публикации"
-              @load="loaded=true" @error="loaded=false;reviewed=false">
+              @load="loaded=true" @error="imageFailed">
             <p v-if="imageError" role="alert">{{imageError}}</p>
             <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
             <label>Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
@@ -283,19 +289,11 @@ onUnmounted(()=>{
 /* In-App Browser chrome from docs/ux/browser/viewer/style.css. */
 .web-layer{position:fixed;inset:auto 0 0;margin:0 auto;padding:0;border:0;width:100%;max-width:100%;height:calc(100dvh - 85px);max-height:100%;overflow:hidden;border-radius:14px 14px 0 0}
 .web-layer::backdrop{background:#000b}
-.in-app-browser{display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:#fff;color:#171717;font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.in-app-browser{display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:#121212;color:#f3f3f3;font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .web-toolbar{height:59px;flex:0 0 59px;display:flex;align-items:center;justify-content:space-between;padding:0 13px;background:#202020;color:#f4f4f4}
 .web-toolbar button{border:0;background:none;color:#eee;font-size:12px;font-weight:700}
-.web-page{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:#fff;color:#151515}
-.web-site-head{height:53px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 17px;border-bottom:1px solid #ddd}
-.web-site-head strong{font-weight:850;letter-spacing:-.05em}
-.web-site-head span{font-size:10px;color:#666}
-.web-image{height:230px;background:#ddd;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;overflow:hidden}
-.web-image img{width:100%;height:100%;min-height:0;object-fit:contain}
-.web-image p{padding:0 15px;text-align:center}
-.web-article{padding:20px;color:#222;overflow-wrap:anywhere}
-.web-article h2{font-size:23px;line-height:1.15;margin:0}
-.web-article p{font-size:13px;line-height:1.6}
+.web-preview,.web-page{flex:1;min-height:0;min-width:0}
+.web-page{overflow:hidden auto;overscroll-behavior:contain;background:#121212;color:#f3f3f3}
 .web-bottom{min-height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 15px env(safe-area-inset-bottom,0px);background:#202020;color:#aaa}
 .web-bottom button{border:0;background:none;color:#eee;font-size:23px}
 .web-bottom button:disabled{opacity:.35}
@@ -303,13 +301,13 @@ onUnmounted(()=>{
 .publication-content{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 16px}
 .publication-content h2,.publication-content p{margin:0;line-height:1.5}
 .publication-content h2{font-size:16px}
-.publication-content img{max-height:35dvh;object-fit:contain;width:100%;background:#ddd;border-radius:7px}
+.publication-content img{max-height:35dvh;object-fit:contain;width:100%;background:#0a0c0b;border-radius:7px}
 .publication-content label{display:grid;gap:6px;font-size:12px}
-.publication-content input:not([type=checkbox]),.publication-content textarea,.publication-content select{width:100%;min-width:0;padding:11px;background:#fff;border:1px solid #bbb;border-radius:6px;color:#171717;font:inherit;font-size:16px}
+.publication-content input:not([type=checkbox]),.publication-content textarea,.publication-content select{width:100%;min-width:0;padding:11px;background:#2a2a2a;border:1px solid #464646;border-radius:6px;color:#f3f3f3;font:inherit;font-size:16px}
 .publication-content textarea{min-height:85px;resize:vertical}
 .publication-content label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:12px}
 .publication-content input[type=checkbox]{width:18px;height:18px;flex:0 0 18px;accent-color:#1ed760}
-.publication-content button,.link-actions a{padding:10px;border:0;border-radius:6px;background:#ececec;color:#1d1d1d;font-size:13px}
+.publication-content button,.link-actions a{padding:10px;border:0;border-radius:6px;background:#383838;color:#f3f3f3;font-size:13px}
 .publication-content button:disabled{opacity:.45}
 .publication-content .primary-action{background:#1ed760;color:#122115;text-align:center;font-weight:750}
 .publication-links:empty{display:none}
