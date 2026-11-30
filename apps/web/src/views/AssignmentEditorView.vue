@@ -9,7 +9,7 @@ import {
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
   queueAssignmentScheduleChange,signedAssignmentSchedule,
   queueAssignmentRetentionChange,signedAssignmentRetention,
-  verifySignedAssignmentPolicy,listAssignmentParticipants,
+  verifySignedAssignmentPolicy,listAssignmentParticipants,readPublicPolicyDraft,queuePublicPolicy,
 } from '../features/assignments/application/assignment-outbox'
 import type { AssignmentListing,AssignmentParticipant } from '../features/assignments/application/assignment-outbox'
 import { scheduleDraftFromListing,buildEditorSchedule } from '../features/assignments/application/schedule-editor'
@@ -27,15 +27,9 @@ import {excludeLocallyBlockedContacts,listLocallyBlockedPeers} from '../features
 import {listOwnerTeamRoster} from '../features/people/application/team-invitations'
 import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
 import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSummary.vue'
-import {
-  loadAssignmentPreviewCeiling,queueAssignmentPreviewCeiling,
-  flushAssignmentPreviewCeilings,assignmentPreviewCeilingState,
-} from '../features/assignments/application/assignment-preview-ceiling'
-import type {CeilingDraftState} from '../features/assignments/application/assignment-preview-ceiling'
-import {
-  emptyPreviewFields,
-} from '../features/media/application/media-file-preview-policy'
-import type {PreviewFields,PreviewField} from '../features/media/application/media-file-preview-policy'
+import {defaultAssignmentPublicPolicy,ZERO_POLICY_HASH} from '../features/media/application/public-card-policy'
+import type {PublicPolicyDraft} from '../features/media/application/public-card-policy'
+import AssignmentPublicCardRules from '../features/assignments/ui/AssignmentPublicCardRules.vue'
 
 type Tab='main'|'files'|'people'|'rules'
 const tabs:ReadonlyArray<{id:Tab;label:string}>=[
@@ -55,10 +49,11 @@ const scheduleDraft=reactive<ScheduleEditorDraft>({
 const retentionDraft=reactive<RetentionDraft>({
   filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
 })
-const previewFields=ref<PreviewFields>(emptyPreviewFields())
+const publicPolicy=ref(defaultAssignmentPublicPolicy())
 const previewBaseline=ref('')
 const previewRevision=ref(0)
-const previewState=ref<CeilingDraftState>('none')
+const previewHash=ref(ZERO_POLICY_HASH)
+const previewPending=ref(false)
 const previewLoading=ref(false)
 const previewError=ref('')
 const previewNotice=ref('')
@@ -122,24 +117,9 @@ function clearPrivate():void{
   teamId.value=null
 }
 const dirtyPreview=computed(()=>!!previewBaseline.value
-  &&JSON.stringify(previewFields.value)!==previewBaseline.value)
-const previewEditable=computed(()=>editable.value&&!!previewBaseline.value&&!previewLoading.value
-  &&['none','sent'].includes(previewState.value))
-const previewEnabled=computed({
-  get:()=>Object.values(previewFields.value).some(Boolean),
-  set:(enabled:boolean)=>{
-    previewFields.value={...emptyPreviewFields(),description:enabled}
-  },
-})
-const previewOptions:ReadonlyArray<{field:PreviewField;label:string;name:string}>=[
-  {field:'authorTeam',label:'Автор / команда',name:'publicContributor'},
-  {field:'capturedAt',label:'Дата добавления',name:'publicCapturedAt'},
-  {field:'updatedAt',label:'Дата изменения',name:'publicEditedAt'},
-  {field:'gps',label:'GPS координаты',name:'publicLocation'},
-  {field:'description',label:'Описание',name:'publicDescription'},
-  {field:'tags',label:'Теги',name:'publicTags'},
-  {field:'metadata',label:'Метаданные',name:'publicMetadata'},
-]
+  &&JSON.stringify(publicPolicy.value)!==previewBaseline.value)
+const previewEditable=computed(()=>editable.value&&!!previewBaseline.value
+  &&!previewLoading.value&&!previewPending.value)
 const dirtyPolicy=computed(()=>!!baseline.value&&JSON.stringify(draft)!==baseline.value)
 const dirtyText=computed(()=>!!baselineText.value&&JSON.stringify(privateForm())!==baselineText.value)
 const dirtySchedule=computed(()=>!!baselineSchedule.value
@@ -166,10 +146,11 @@ function sameIdentity(a:typeof activeSession.value,b:typeof activeSession.value)
 }
 function fail(e:unknown):string{return e instanceof Error?e.message:'assignment.editor_error'}
 function resetPreview():void{
-  previewFields.value=emptyPreviewFields()
+  publicPolicy.value=defaultAssignmentPublicPolicy()
   previewBaseline.value=''
   previewRevision.value=0
-  previewState.value='none'
+  previewHash.value=ZERO_POLICY_HASH
+  previewPending.value=false
   previewError.value='';previewNotice.value=''
 }
 async function loadPreview():Promise<void>{
@@ -179,48 +160,41 @@ async function loadPreview():Promise<void>{
   previewLoading.value=true
   previewError.value=''
   try{
-    if(session.online&&navigator.onLine)
-      await flushAssignmentPreviewCeilings()
-    const next=await loadAssignmentPreviewCeiling(item)
-    if(!sameIdentity(activeSession.value,session)
-      ||listing.value?.assignmentId!==item.assignmentId)return
-    previewFields.value=next.contract
-      ?{...next.contract.fields}:emptyPreviewFields()
-    previewBaseline.value=JSON.stringify(previewFields.value)
-    previewRevision.value=next.contract?.toRevision??0
-    previewState.value=next.state
+    const next=await readPublicPolicyDraft('assignment',item.assignmentId)
+    if(!sameIdentity(activeSession.value,session)||listing.value?.assignmentId!==item.assignmentId)return
+    publicPolicy.value=next.contract
+      ?{enabled:next.contract.enabled,fields:{...next.contract.fields}}:defaultAssignmentPublicPolicy()
+    previewBaseline.value=JSON.stringify(publicPolicy.value)
+    previewRevision.value=next.contract?.revision??0
+    previewHash.value=next.hash
+    previewPending.value=next.pending
   }catch(e){
     if(sameIdentity(activeSession.value,session))
-      previewError.value=fail(e)
+      previewError.value='Не удалось загрузить правила Public Card.'
   }finally{previewLoading.value=false}
 }
 async function savePreview():Promise<void>{
   const item=listing.value,session=activeSession.value
-  if(!item||!session||previewLoading.value||!editable.value
-    ||previewState.value==='queued'||previewState.value==='retry'
-    ||previewState.value==='conflict')return
-  previewLoading.value=true;previewError.value='';previewNotice.value=''
+  if(!item||!session||!previewEditable.value)return
+  previewLoading.value=true
+  previewError.value='';previewNotice.value=''
   try{
-    const rev=await queueAssignmentPreviewCeiling(item,previewFields.value)
-    await flushAssignmentPreviewCeilings()
-    if(!sameIdentity(activeSession.value,session)
-      ||listing.value?.assignmentId!==item.assignmentId)return
-    previewRevision.value=rev
-    previewState.value=await assignmentPreviewCeilingState(item.assignmentId)
-    previewBaseline.value=JSON.stringify(previewFields.value)
-    if(previewState.value==='conflict')previewError.value='Сервер отклонил настройки полей.'
-    else previewNotice.value=previewState.value==='sent'
-      ?'Настройки полей сохранены.'
-      :'Настройки полей ожидают синхронизации.'
-  }catch(e){if(sameIdentity(activeSession.value,session))
-    previewError.value=fail(e)}
+    const id=await queuePublicPolicy('assignment',item.assignmentId,publicPolicy.value,
+      previewRevision.value,previewHash.value)
+    await flushAssignmentOutbox()
+    if(!sameIdentity(activeSession.value,session)||listing.value?.assignmentId!==item.assignmentId)return
+    const result=(await listAssignmentOperations()).find(op=>op.id===id)
+    if(result?.state==='conflict'){
+      previewError.value='Правила изменились или недоступны. Обновите задание перед сохранением.'
+      return
+    }
+    previewBaseline.value=JSON.stringify(publicPolicy.value)
+    previewPending.value=result?.state!=='sent'
+    previewNotice.value=previewPending.value?'Правила ожидают синхронизации.':'Правила Public Card сохранены.'
+  }catch{if(sameIdentity(activeSession.value,session))
+    previewError.value='Не удалось сохранить правила Public Card.'}
   finally{previewLoading.value=false}
-}
-function updatePreviewField(field:PreviewField,event:Event):void{
-  previewFields.value={
-    ...previewFields.value,
-    [field]:(event.target as HTMLInputElement).checked,
-  }
+  await loadPreview()
 }
 function apply(row:AssignmentListing):void{
   const values=editorDraftFromListing(row)
@@ -346,6 +320,7 @@ async function refresh():Promise<void>{
   if(!session.online||!navigator.onLine){
     // Restored warm-offline accounts cannot authenticate live roster states.
     rosterStatus.value='offline'
+    if(cached&&activeTab.value==='rules')void loadPreview()
     if(!cached)loadState.value='missing'
     return
   }
@@ -383,7 +358,7 @@ async function undo():Promise<void>{
     applySchedule(row)
     applyRetention(row)
     applyPrivate(data)
-    if(previewBaseline.value)previewFields.value=JSON.parse(previewBaseline.value) as PreviewFields
+    if(previewBaseline.value)publicPolicy.value=JSON.parse(previewBaseline.value) as PublicPolicyDraft
     baselinePrivateRevision.value=row.privateRevision??1
     error.value='';notice.value=''
   }catch(e){error.value=fail(e)}
@@ -656,10 +631,9 @@ async function syncEditor():Promise<void>{
   }catch(e){error.value=fail(e)}
 }
 const retryPendingOnReconnect=()=>{
-  void flushAssignmentPreviewCeilings()
   if(!navigator.onLine||document.visibilityState==='hidden')return
   if(pending.value)void syncEditor()
-  if(activeTab.value==='rules'&&['queued','retry'].includes(previewState.value))void loadPreview()
+  if(activeTab.value==='rules'&&previewPending.value)void flushAssignmentOutbox().then(loadPreview)
 }
 onMounted(()=>{
   window.addEventListener('online',retryPendingOnReconnect)
@@ -732,7 +706,7 @@ watch(descriptionEnabled,v=>{
   else if(draft.photoDescriptionMin===0)draft.photoDescriptionMin=1
 })
 const resetForm=undo
-async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.value&&dirtyPreview.value)await savePreview()}
+async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.value&&(dirtyPreview.value||(activeTab.value==='rules'&&previewRevision.value===0)))await savePreview()}
 
 </script>
 <template>
@@ -779,22 +753,16 @@ async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.
 <section class="tab-pane" data-pane="rules" v-show="activeTab==='rules'">
 <p class="rules-intro">Правила применяются к разрешённым типам файлов и участникам задания.</p>
 <div class="rule-group"><h2>Нумерация и импорт</h2><label class="rule-row"><span><strong>ID задания — часть имени файла</strong><small>Например NAME0001; общая нумерация материалов</small></span><input class="switch" type="checkbox" role="switch" name="useAssignmentPhotoId" disabled></label><label class="rule-row"><span><strong>Разрешить загрузку файлов из других источников</strong><small>С устройства, из других приложений и по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" disabled></label></div>
-<div class="rule-group">
-  <h2>Public Card</h2>
-  <label class="rule-row"><span><strong>Разрешить поля карточки</strong><small>При включении разрешается описание. Остальные поля можно выбрать отдельно.</small></span><input class="switch" type="checkbox" role="switch" name="publicEnabled" v-model="previewEnabled" :disabled="!previewEditable"></label>
-  <div v-show="previewEnabled">
-    <label v-for="{field,label,name} in previewOptions" :key="field" class="rule-row"><span><strong>{{label}}</strong></span><input class="switch" type="checkbox" role="switch" :name="name" :checked="previewFields[field]" @change="updatePreviewField(field,$event)" :disabled="!previewEditable"></label>
-  </div>
-  <p class="hint public-hint">Устанавливает допустимые поля. Публикация заданий пока недоступна.</p>
-  <p v-if="previewError" class="validation-error" role="alert">{{previewError}}</p>
-  <p v-if="previewNotice" role="status">{{previewNotice}}</p>
-</div>
 <div class="rule-group"><h2>Категории</h2><label class="rule-row"><span><strong>Категория обязательна</strong><small>Без категории файл считается незаполненным</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>Ограничить список категорий</strong><small>Разрешить только категории из списка</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">Разрешённые категории<textarea name="categories" rows="3" placeholder="По одной категории в строке" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>
 <div class="rule-group"><h2>Теги</h2><label class="rule-row"><span><strong>Теги обязательны</strong><small>Фотография должна содержать каждый тег из списка</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="tagsEnabled">Обязательные теги<textarea name="requiredTags" rows="3" placeholder="По одному тегу в строке" v-model="draft.photoTags" :disabled="!editable||busy"></textarea></label></div>
 <div class="rule-group"><h2>Описание и координаты</h2><label class="rule-row"><span><strong>Описание обязательно</strong><small>Требуется при добавлении файла</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="descriptionEnabled">Минимальная длина описания<input name="minLength" type="number" min="1" max="2000" v-model="draft.photoDescriptionMin" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>GPS координаты обязательны</strong><small>Если доступ к GPS или политика задания это позволяет</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="draft.photoGps" :disabled="!editable||busy"></label></div>
 <div class="rule-group"><h2>Редактирование и удаление</h2><label class="rule-row"><span><strong>Разрешить изменение файлов</strong><small>Для фото, видео и аудио</small></span><input class="switch" type="checkbox" role="switch" name="changesAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Сохранять оригинал</strong><small>Если формат и тариф позволяют</small></span><input class="switch" type="checkbox" role="switch" name="keepOriginal" disabled></label></div><label class="rule-row"><span><strong>Разрешить удаление оригинального файла</strong><small>Не ограничивает удаление своей личной копии</small></span><input class="switch" type="checkbox" role="switch" name="deletionAllowed" disabled></label></div>
 <div class="rule-group"><h2>Просмотр</h2><label class="rule-row"><span><strong>Разрешить просмотр файлов</strong><small>В рамках предоставленных прав</small></span><input class="switch" type="checkbox" role="switch" name="galleryAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только предпросмотр (80×80)</strong><small>Фото и видео — миниатюры; аудио — имя и метаданные без прослушивания</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" disabled></label></div></div>
 <div class="rule-group"><h2>Передача файлов</h2><label class="rule-row"><span><strong>Разрешить делиться файлами</strong><small>В пределах разрешённых прав</small></span><input class="switch" type="checkbox" role="switch" name="sharingAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только между участниками</strong><small>Кому можно передавать материалы</small></span><input class="switch" type="checkbox" role="switch" name="participantsOnly" disabled></label><label class="rule-row"><span><strong>Только кураторы могут делиться</strong><small>Кто имеет право инициировать передачу</small></span><input class="switch" type="checkbox" role="switch" name="curatorsOnly" disabled></label></div></div>
+<AssignmentPublicCardRules v-model="publicPolicy" :disabled="!previewEditable">
+  <p v-if="previewError" class="validation-error" role="alert">{{previewError}}</p>
+  <p v-if="previewNotice" role="status">{{previewNotice}}</p>
+</AssignmentPublicCardRules>
 </section>
 </template>
 <p v-if="error" class="validation-error" id="form-error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>

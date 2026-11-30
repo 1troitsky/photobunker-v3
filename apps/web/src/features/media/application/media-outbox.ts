@@ -176,13 +176,14 @@ export async function listCloudMedia(after?:string):Promise<{
   return result
 }
 export async function readLocalMedia(mediaId:string):Promise<{
-  blob:Blob;metadata:MediaMetadata
+  blob:Blob;metadata:MediaMetadata;capture?:SignedMediaCapture
 }>{
   const session=requireSession()
   const item=await db.files.get(session.accountId+'/'+mediaId)
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
-  return decryptMediaChunks(session.pkg,item.contract,
+  const result=await decryptMediaChunks(session.pkg,item.contract,
     item.chunks.map(c=>c.blob),()=>same(session))
+  return {...result,capture:item.capture}
 }
 /**
  * Private metadata lookup avoids decrypting data chunks in the Browser.

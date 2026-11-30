@@ -9,6 +9,11 @@ import {
 import {activeSession} from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
 import PublicCardPublication from '../features/media/ui/PublicCardPublication.vue'
+import {readPublicationSource} from '../features/media/application/public-card-publisher'
+import {cachedPublicSource,flushAssignmentOutbox,listAssignmentOperations,queuePublicPolicy,readPublicPolicyDraft}
+  from '../features/assignments/application/assignment-outbox'
+import type {PublicationSource,PublicPolicyDraft,PublicPolicyField}
+  from '../features/media/application/public-card-policy'
 const publicationOpen=ref(false)
 const downloadOpen=ref(false)
 let downloadIntent:{url:string;session:NonNullable<typeof activeSession.value>}|null=null
@@ -102,7 +107,7 @@ type PrivateGPS={latitude:number;longitude:number;accuracyMeters:number}
 type Preview={
   type:CatalogType;mime:string;name:string;description:string
   category:string;tags:string[];gps:PrivateGPS|null
-  coordinates?:ManualCoordinates;assignmentCapture?:boolean
+  coordinates?:ManualCoordinates;assignmentCapture?:boolean;localAssignmentMedia?:boolean
   capturedAt:number|null;origin:'local'|'cloud'
 }
 const route=useRoute()
@@ -367,7 +372,81 @@ const editorCategories=computed(()=>[...new Set([
 const existingEditorTags=computed(()=>[...new Set([
   ...(preview.value?.tags??[]),...privateCopyDraft.value.tags,
 ])])
-const editorPublicFields=['Дата добавления','Дата изменения','GPS координаты','Описание','Теги','Метаданные']
+const editorPublicFields:ReadonlyArray<{field:PublicPolicyField;label:string;name:string}>=[
+  {field:'addedAt',label:'Дата добавления',name:'added'},
+  {field:'modifiedAt',label:'Дата изменения',name:'edited'},
+  {field:'gps',label:'GPS координаты',name:'gps'},
+  {field:'description',label:'Описание',name:'description'},
+  {field:'tags',label:'Теги',name:'tags'},
+  {field:'metadata',label:'Метаданные',name:'metadata'},
+]
+const editorPublicSource=ref<PublicationSource|null>(null)
+const editorPublicDraft=ref<PublicPolicyDraft|null>(null)
+const editorPublicBaseline=ref('')
+const editorPublicVersion=ref({revision:0,hash:'0'.repeat(64)})
+const editorPublicPending=ref(false)
+const editorPublicBusy=ref(false)
+const editorPublicError=ref('')
+const editorPublicChanged=computed(()=>!!editorPublicDraft.value
+  &&JSON.stringify(editorPublicDraft.value)!==editorPublicBaseline.value)
+const editorPublicEditable=computed(()=>editorPublicSource.value?.ceilingEnabled===true
+  &&!!editorPublicDraft.value&&!editorPublicPending.value&&!editorPublicBusy.value)
+watch([current,preview,editorMode],async([target,source,editing],_previous,cleanup)=>{
+  let stale=false
+  cleanup(()=>{stale=true})
+  editorPublicSource.value=null
+  editorPublicDraft.value=null
+  editorPublicBaseline.value=''
+  editorPublicPending.value=false
+  editorPublicError.value=''
+  if(!editing||!target||source?.type!=='photo'||!activeSession.value||source.localAssignmentMedia)return
+  try{
+    const live=activeSession.value.online&&navigator.onLine
+    const scope=await cachedPublicSource(target.protocol,target.id,
+      live?await readPublicationSource(target.protocol,target.id):undefined)
+    const local=await readPublicPolicyDraft(target.protocol,target.id)
+    if(stale||!scope)return
+    editorPublicSource.value=scope
+    editorPublicDraft.value={
+      enabled:local.contract?.enabled??true,
+      fields:{...(local.contract?.fields??scope.fileDefaults)},
+    }
+    editorPublicBaseline.value=JSON.stringify(editorPublicDraft.value)
+    editorPublicPending.value=local.pending
+    editorPublicVersion.value={revision:local.contract?.revision??0,hash:local.hash}
+  }catch{
+    if(!stale)editorPublicError.value='Настройки Public Card доступны для синхронизированных фото с разрешённым доступом.'
+  }
+})
+function updatePhotoPublicField(field:PublicPolicyField,event:Event):void{
+  if(!editorPublicEditable.value||!editorPublicDraft.value||!editorPublicSource.value?.ceilingFields[field])return
+  editorPublicDraft.value.fields[field]=(event.target as HTMLInputElement).checked
+}
+async function savePhotoPublicPolicy():Promise<boolean>{
+  const target=current.value,source=editorPublicSource.value,draft=editorPublicDraft.value
+  const session=activeSession.value,epoch=fileEpoch
+  if(!target||!source||!draft||!session||!editorPublicEditable.value)return false
+  const sameFile=()=>sameSession(session,epoch)&&editorMode.value
+  editorPublicBusy.value=true
+  editorPublicError.value=''
+  try{
+    const {revision,hash}=editorPublicVersion.value
+    const id=await queuePublicPolicy(target.protocol,target.id,draft,revision,hash)
+    await flushAssignmentOutbox()
+    const result=(await listAssignmentOperations()).find(op=>op.id===id)
+    if(!sameFile())return false
+    if(result?.state==='conflict')throw Error('public_card.policy_changed')
+    editorPublicBaseline.value=JSON.stringify(draft)
+    editorPublicPending.value=result?.state!=='sent'
+    notice.value=editorPublicPending.value
+      ?'Настройки Public Card ожидают синхронизации.'
+      :'Настройки Public Card сохранены.'
+    return true
+  }catch{
+    if(sameFile())editorPublicError.value='Не удалось сохранить настройки Public Card. Откройте фото снова и проверьте правила.'
+    return false
+  }finally{editorPublicBusy.value=false}
+}
 function personalDraftFromPreview(source:Preview):PersonalMediaCopyDraft{
   const position=source.coordinates??source.gps
   return {name:source.name,description:source.description,
@@ -1605,6 +1684,7 @@ async function openFile():Promise<void>{
       }
       blob=result.blob
       const m=result.metadata
+      const localAssignmentMedia=!!result.capture
       const type:CatalogType=m.mime.startsWith('image/')?'photo'
         :m.mime.startsWith('video/')?'video'
           :m.mime.startsWith('audio/')?'audio'
@@ -1613,7 +1693,7 @@ async function openFile():Promise<void>{
         type,mime:m.mime,name:m.fileName,
         description:m.description??'',category:m.category??'',
         tags:m.tags??[],gps:m.gps??null,coordinates:m.coordinates,
-        capturedAt:m.createdAt,
+        capturedAt:m.createdAt,localAssignmentMedia,
         origin,
       }
     }
@@ -2066,12 +2146,12 @@ const editorMediaUnsaved=computed(()=>{
 })
 const editorReady=computed(()=>{
   if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value
-    ||busy.value||privateCopyBusy.value||editorDialogKind.value
+    ||busy.value||privateCopyBusy.value||editorPublicBusy.value||editorDialogKind.value
     ||!!inlinePhotoText.value)return false
   if(privateCopyChanged.value&&!privateCopyValidation.value)return false
   if(preview.value.type==='photo')
     return !cropBusy.value&&!cropSavedId.value&&!draftShape.value&&!draftStroke.value
-      &&(editorMediaUnsaved.value||!!privateCopyValidation.value)
+      &&(editorMediaUnsaved.value||!!privateCopyValidation.value||editorPublicChanged.value)
   if(editorTab.value==='review')return false
   if(editorTab.value==='info')
     return !!privateCopyValidation.value&&!editorMediaUnsaved.value
@@ -2081,7 +2161,7 @@ const editorReady=computed(()=>{
   return !!still.value&&!stillBusy.value&&!stillSavedId.value
 })
 const editorUnsaved=computed(()=>editorMode.value
-  &&(privateCopyChanged.value||editorMediaUnsaved.value
+  &&(privateCopyChanged.value||editorMediaUnsaved.value||editorPublicChanged.value
     ||!!inlinePhotoText.value?.text.trim()
     ||(editorDialogKind.value==='tags'&&privateTagText.value.trim().length>0)))
 function resetEditorDraft():void{
@@ -2105,6 +2185,7 @@ function resetEditorDraft():void{
   clearStill()
   clearVideoTrim()
   resetPrivateCopyDraft()
+  if(editorPublicBaseline.value)editorPublicDraft.value=JSON.parse(editorPublicBaseline.value) as PublicPolicyDraft
 }
 function editorViewerPath():string|null{
   const target=current.value
@@ -2124,6 +2205,13 @@ async function cancelEditor():Promise<void>{
 }
 async function saveEditor():Promise<void>{
   if(!editorReady.value||!editorMode.value||!preview.value||!current.value)return
+  if(editorPublicChanged.value){
+    if(!await savePhotoPublicPolicy())return
+    if(!editorMediaUnsaved.value&&!privateCopyChanged.value){
+      await returnFromEditor()
+      return
+    }
+  }
   if(preview.value.type==='photo'&&!editorMediaUnsaved.value
     ||preview.value.type!=='photo'&&editorTab.value==='info'){
     await savePersonalMetadataCopy()
@@ -2252,7 +2340,7 @@ watch([()=>route.params.protocol,()=>route.params.id],()=>{
 // converge here. Never put a private search term or folder path into a URL.
 async function confirmEditorExit():Promise<boolean>{
   if(!editorMode.value)return true
-  if(privateCopyBusy.value&&!privateCopySavedId.value)return false
+  if(editorPublicBusy.value||(privateCopyBusy.value&&!privateCopySavedId.value))return false
   if(editorDialogKind.value)return false
   if(!editorUnsaved.value)return true
   if(!await confirmEditorAction('cancel'))return false
@@ -2386,8 +2474,8 @@ onUnmounted(()=>{
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>Информация</span></button>
-        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
-        <button v-else type="button" data-action="public" disabled title="Публичная публикация доступна только для безопасной JPEG-копии фото"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
+        <button v-if="preview?.type==='photo'&&!preview.localAssignmentMedia" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
+        <button v-else type="button" data-action="public" disabled title="Публикация недоступна для этого файла"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button type="button" data-action="edit" :disabled="!fileUrl" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>Редактировать</span></button>
       </nav>
@@ -3075,14 +3163,24 @@ onUnmounted(()=>{
             <strong class="panel-title">Публичная карточка</strong>
             <label class="toggle">
               <span><strong>Разрешить просмотр</strong><small>Public Card</small></span>
-              <input type="checkbox" disabled>
+              <input v-if="editorPublicDraft" id="public-enabled" type="checkbox"
+                :checked="editorPublicDraft.enabled&&editorPublicSource?.ceilingEnabled"
+                :disabled="!editorPublicEditable"
+                @change="editorPublicDraft.enabled=($event.target as HTMLInputElement).checked">
+              <input v-else id="public-enabled" type="checkbox" disabled>
             </label>
-            <div class="public-fields off">
-              <label v-for="field in editorPublicFields" :key="field" class="toggle">
-                <span>{{field}}</span><input type="checkbox" disabled>
+            <div class="public-fields" :class="{off:!editorPublicDraft?.enabled||!editorPublicSource?.ceilingEnabled}">
+              <label v-for="{field,label,name} in editorPublicFields" :key="field" class="toggle">
+                <span>{{label}}</span><input type="checkbox" :data-public="name"
+                  :checked="!!(editorPublicSource?.ceilingFields[field]&&editorPublicDraft?.fields[field])"
+                  :disabled="!editorPublicEditable||!editorPublicDraft?.enabled||!editorPublicSource?.ceilingFields[field]"
+                  @change="updatePhotoPublicField(field,$event)">
               </label>
             </div>
             <p class="hint">Настройки не могут раскрыть данные, запрещённые правилами задания.</p>
+            <p v-if="editorPublicSource&&!editorPublicSource.assignmentReady" class="hint">Сохраните Public Card во вкладке «Правила» задания.</p>
+            <p v-if="editorPublicPending" class="hint" role="status">Настройки Public Card ожидают синхронизации.</p>
+            <p v-if="editorPublicError" class="error-text" role="alert">{{editorPublicError}}</p>
           </div>
         </template>
         <template v-if="personalCopyEligible">

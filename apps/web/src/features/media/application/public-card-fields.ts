@@ -1,3 +1,6 @@
+export const PUBLIC_POLICY_FIELDS=['authorTeam','addedAt','modifiedAt','gps','description','tags','metadata'] as const
+export type PublicPolicyField=typeof PUBLIC_POLICY_FIELDS[number]
+
 export type PublicCardCoordinates=Readonly<{latitude:number;longitude:number}>
 
 export type PublicCardFields=Readonly<{

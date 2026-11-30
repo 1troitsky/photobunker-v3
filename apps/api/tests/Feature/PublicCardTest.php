@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\PublicCardController;
 use App\Identity\Protocol as P;
+use App\PublicCard\PublicationPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -119,6 +120,80 @@ final class PublicCardTest extends TestCase
         $this->reserve()->assertUnauthorized();
         $this->getJson('/public-cards/v1/'.P::encode(random_bytes(32)))->assertNotFound();
     }
+    private function assignmentCapture():string
+    {
+        $id=(string)Str::uuid();
+        DB::table('assignment_records_v1')->insert([
+            'id'=>$id,'owner_account_id'=>$this->account,'operation_id'=>(string)Str::uuid(),
+            'contract_hash'=>str_repeat('a',64),'contract_json'=>'{}','owner_signature'=>'fixture',
+            'private_envelope_json'=>'{}','starts_at'=>now()->subHour()->getTimestampMs(),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $capture=json_encode(['version'=>2,'capture'=>['assignmentId'=>$id,'ownerAccountId'=>$this->account]]);
+        $this->contract['sourceContractHash']=hash('sha256',$capture);
+        DB::table('photo_records')->where('id',$this->source)->update([
+            'contract_json'=>$capture,'contract_hash'=>$this->contract['sourceContractHash'],
+        ]);
+        return $id;
+    }
+
+    private function policy(string $kind,string $id,array $allowed,bool $enabled=true,
+        int $rev=1,?string $previousHash=null)
+    {
+        $fields=array_fill_keys(PublicationPolicy::FIELDS,false);
+        foreach($allowed as $field)$fields[$field]=true;
+        $json=json_encode(['version'=>1,'kind'=>$kind,'subjectId'=>$id,'accountId'=>$this->account,
+            'revision'=>$rev,'previousHash'=>$previousHash??str_repeat('0',64),
+            'enabled'=>$enabled,'fields'=>$fields]);
+        return $this->postJson('/public-cards/v1/policy/'.$kind.'/'.$id,[
+            'contract'=>$json,'signature'=>$this->signature(PublicationPolicy::DOMAIN.$json),
+        ]);
+    }
+
+    public function test_assignment_and_file_policies_both_limit_a_public_grant():void
+    {
+        $id=$this->assignmentCapture();
+        $source='/public-cards/v1/source/photo/'.$this->source;
+        $this->getJson($source)->assertOk()->assertJsonPath('enabled',false);
+        $this->reserve()->assertForbidden();
+        $this->policy('assignment',$id,['gps','description'])->assertOk();
+        $hash=$this->getJson($source)->assertOk()->assertJsonPath('fields.gps',false)
+            ->assertJsonPath('fields.description',true)->json('hash');
+        $this->contract=array_replace($this->contract,['version'=>2,'policyHash'=>$hash,'fields'=>['gps']]);
+        $this->reserve()->assertForbidden();
+        $this->policy('photo',$this->source,['gps','description','tags'])->assertOk();
+        $hash=$this->getJson($source)->assertOk()->assertJsonPath('fields.gps',true)
+            ->assertJsonPath('fields.tags',false)->json('hash');
+        $this->reserve()->assertForbidden(); // review predates the current file policy
+        $this->contract['policyHash']=$hash;
+        $this->reserve([...$this->contract,'fields'=>['tags']])->assertForbidden();
+        $this->reserve()->assertCreated();
+        $this->upload()->assertOk();
+        $this->getJson('/public-cards/v1/'.$this->token)->assertOk();
+        $previous=$this->getJson('/public-cards/v1/policy/assignment/'.$id)->json('policy.hash');
+        $this->policy('assignment',$id,['description'],true,2,str_repeat('b',64))->assertConflict();
+        $this->policy('assignment',$id,['description'],true,2,$previous)->assertOk();
+        $this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
+        $this->getJson('/public-cards/v1/owned/photo/'.$this->source)->assertOk()
+            ->assertJsonPath('items.0.state','blocked');
+    }
+
+    public function test_file_policy_changes_also_close_existing_links():void
+    {
+        $id=$this->assignmentCapture();
+        $this->policy('assignment',$id,['description'])->assertOk();
+        $hash=$this->getJson('/public-cards/v1/source/photo/'.$this->source)->json('hash');
+        $this->contract=array_replace($this->contract,[
+            'version'=>2,'policyHash'=>$hash,'fields'=>['description'],
+        ]);
+        $this->reserve()->assertCreated();
+        $this->upload()->assertOk();
+        $this->getJson('/public-cards/v1/'.$this->token)->assertOk();
+        $this->policy('photo',$this->source,[],false)->assertOk();
+        $this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
+        $this->reserve()->assertForbidden();
+    }
+
     private function duringStorageRead(callable $change):void
     {
         $this->app->instance(\App\Storage\StorageAdapter::class,new class(

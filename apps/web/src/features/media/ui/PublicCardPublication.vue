@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import {flushAssignmentOutbox,readPublicPolicyDraft} from '../../assignments/application/assignment-outbox'
 import PublicCard from './PublicCard.vue'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
@@ -7,6 +8,7 @@ import {
   readPublicationSource,revokePublication,sendPublication,
 } from '../application/public-card-publisher'
 import type {PreparedSafePublicJpeg} from '../application/public-card-publisher'
+import type {PublicationSource} from '../application/public-card-policy'
 import type {PublicCardCoordinates,PublicCardFields} from '../application/public-card-fields'
 import {formatCoordinatePair} from '../../../ui/fieldwork/format-gps'
 
@@ -36,6 +38,7 @@ const hours=ref(1)
 const publicName=ref(props.sourceName.trim().slice(0,160)||'Фотография')
 const includeCoordinates=ref(false)
 const includeDate=ref(false)
+const includeModifiedAt=ref(false)
 const includeTags=ref(false)
 const includeDimensions=ref(false)
 const authorTeam=ref('')
@@ -47,24 +50,35 @@ const error=ref('')
 const link=ref('')
 let shownPublicationId:string|undefined
 const notice=ref('')
-const sourceAllowed=ref(false)
+const policy=ref<PublicationSource|null>(null)
+const sourceAllowed=computed(()=>policy.value?.enabled===true)
+const fieldsAllowed=computed(()=>policy.value?.fields)
 const checkingPublication=ref(true)
 const showActiveLink=computed(()=>!!link.value&&!newPublication.value)
 const publicFields=computed<PublicCardFields>(()=>{
   const point=props.sourceCoordinates
   return {
-    ...(includeCoordinates.value&&point
+    ...(fieldsAllowed.value?.gps&&includeCoordinates.value&&point
       ?{coordinates:{latitude:point.latitude,longitude:point.longitude}}:{}),
-    ...(includeDate.value&&props.sourceDate
-      ?props.sourceKind==='photo'?{capturedAt:props.sourceDate}:{addedAt:props.sourceDate}:{}),
-    ...(includeTags.value&&props.sourceTags.length?{tags:props.sourceTags}:{}),
-    ...(authorTeam.value.trim()?{authorTeam:authorTeam.value.trim()}:{}),
-    ...(includeDimensions.value?{showDimensions:true as const}:{}),
+    ...(fieldsAllowed.value?.addedAt&&includeDate.value&&props.sourceDate?{addedAt:props.sourceDate}:{}),
+    ...(fieldsAllowed.value?.modifiedAt&&includeModifiedAt.value&&policy.value?.modifiedAt
+      ?{modifiedAt:policy.value.modifiedAt}:{}),
+    ...(fieldsAllowed.value?.tags&&includeTags.value&&props.sourceTags.length?{tags:props.sourceTags}:{}),
+    ...(fieldsAllowed.value?.authorTeam&&authorTeam.value.trim()?{authorTeam:authorTeam.value.trim()}:{}),
+    ...(fieldsAllowed.value?.metadata&&includeDimensions.value?{showDimensions:true as const}:{}),
   }
 })
 watch([publicName,description,publicFields,allowDownload,hours],()=>{reviewed.value=false},{flush:'sync'})
+const allowedDescription=computed(()=>fieldsAllowed.value?.description?description.value:'')
 const sourceError=ref('')
 const listConfirmed=ref(false)
+const hasOptionalFields=computed(()=>{
+  const f=fieldsAllowed.value
+  return !!f&&(f.authorTeam||f.metadata||!!(f.gps&&props.sourceCoordinates)
+    ||!!(f.addedAt&&props.sourceDate)||!!(f.modifiedAt&&policy.value?.modifiedAt)
+    ||(f.tags&&props.sourceTags.length>0))
+})
+let appliedPolicyHash:string|undefined
 const canPublish=computed(()=>!checkingPublication.value&&!showActiveLink.value&&!!prepared.value
   &&loaded.value&&reviewed.value&&!busy.value&&sourceAllowed.value&&!!publicName.value.trim())
 const previewCard=computed(()=>{
@@ -74,7 +88,7 @@ const previewCard=computed(()=>{
     image:image.value,
     name:publicName.value.trim()||'Фотография',
     fileId:props.sourceId,
-    description:description.value,
+    description:allowedDescription.value,
     fields:publicFields.value,
     width:safe.width,
     height:safe.height,
@@ -89,7 +103,7 @@ function imageFailed():void{
 type PublicationEntry=Awaited<ReturnType<typeof listPublications>>['entries'][number]
 const rows=ref<PublicationEntry[]>([])
 const states:Record<PublicationEntry['state'],string>={
-  queued:'В очереди',pending:'Ожидает отправки',active:'Активна',revoked:'Отозвана',expired:'Истекла',
+  queued:'В очереди',pending:'Ожидает отправки',active:'Активна',revoked:'Отозвана',expired:'Истекла',blocked:'Закрыта правилами',
 }
 let active=true
 
@@ -112,6 +126,7 @@ function sourceFailure(failure:unknown):string{
   const code=failure instanceof Error?failure.message:''
   if(code==='api.http_401'||code==='identity.account_locked'||code==='identity.changed')
     return 'Для публикации требуется подтверждённая сессия. Откройте приложение снова.'
+  if(code==='public_card.policy_changed')return 'Правила Public Card изменились. Повторите проверку и подтвердите поля.'
   if(code==='api.http_403')return 'Правила этого файла запрещают публикацию.'
   if(code==='api.http_404'||code==='public_card.assignment_or_ttl')
     return 'Этот снимок пока недоступен для публикации. Если это ваше личное фото, проверьте синхронизацию через меню файла в Browser.'
@@ -141,7 +156,8 @@ async function refresh(restoreLink=false):Promise<void>{
 
 async function checkPublication():Promise<void>{
   checkingPublication.value=true
-  sourceAllowed.value=false
+  policy.value=null
+  reviewed.value=false
   sourceError.value=''
   error.value=''
   try{
@@ -150,10 +166,35 @@ async function checkPublication():Promise<void>{
       return false
     })
     if(!active)return
+    if(sessionConfirmed)await flushAssignmentOutbox()
     await refresh(sessionConfirmed&&!newPublication.value)
     if(!active||!sessionConfirmed||showActiveLink.value)return
-    await readPublicationSource(props.sourceKind,props.sourceId)
-    if(active)sourceAllowed.value=true
+    const source=await readPublicationSource(props.sourceKind,props.sourceId)
+    if(!active)return
+    const file=await readPublicPolicyDraft(props.sourceKind,props.sourceId)
+    if(!active)return
+    const assignment=source.assignmentId?await readPublicPolicyDraft('assignment',source.assignmentId):null
+    if(!active)return
+    if(file.pending||assignment?.pending){
+      sourceError.value='Дождитесь синхронизации правил Public Card.'
+      return
+    }
+    policy.value=source
+    if(source.enabled&&source.assignmentId&&appliedPolicyHash!==source.hash){
+      appliedPolicyHash=source.hash
+      description.value=source.fields.description?props.sourceDescription.slice(0,2000):''
+      includeCoordinates.value=source.fields.gps
+      includeDate.value=source.fields.addedAt
+      includeModifiedAt.value=source.fields.modifiedAt
+      includeTags.value=source.fields.tags
+      includeDimensions.value=source.fields.metadata
+      if(!source.fields.authorTeam)authorTeam.value=''
+    }
+    if(!source.enabled)
+      sourceError.value=!source.assignmentReady
+        ?'Сохраните настройки Public Card во вкладке «Правила» задания.'
+        :source.ceilingEnabled?'Просмотр Public Card выключен в настройках фотографии.'
+          :'Задание запрещает Public Card.'
   }catch(failure){
     if(active)sourceError.value=sourceFailure(failure)
   }finally{
@@ -181,16 +222,16 @@ function showLink(id:string,url:string):void{
 
 async function publish():Promise<void>{
   const safe=prepared.value
-  if(!safe||!canPublish.value)return
+  if(!safe||!canPublish.value||!policy.value)return
   busy.value=true
   error.value=''
   let draftId:string|undefined
   try{
     draftId=await preparePublication({
       sourceKind:props.sourceKind,sourceId:props.sourceId,prepared:safe,
-      name:publicName.value.trim(),description:description.value,fields:publicFields.value,
+      name:publicName.value.trim(),description:allowedDescription.value,fields:publicFields.value,
       expiresAt:Date.now()+hours.value*3600000,allowDownload:allowDownload.value,
-      reviewedSha256:safe.sha256,
+      reviewedSha256:safe.sha256,reviewedPolicyHash:policy.value.hash,
     })
     if(!active)return
     const url=await sendPublication(draftId)
@@ -312,24 +353,26 @@ onUnmounted(()=>{
               <p v-if="imageError" role="alert">{{imageError}}</p>
               <template v-if="sourceAllowed">
                 <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
-                <label>Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
-                <button v-if="sourceDescription&&description!==sourceDescription.slice(0,2000)" type="button"
+                <label v-if="fieldsAllowed?.description">Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
+                <button v-if="fieldsAllowed?.description&&sourceDescription&&description!==sourceDescription.slice(0,2000)" type="button"
                   :disabled="busy" @click="description=sourceDescription.slice(0,2000)">Взять описание фото</button>
-                <fieldset class="publication-fields">
+                <fieldset v-if="fieldsAllowed&&hasOptionalFields" class="publication-fields">
                   <legend>Поля публичной карточки</legend>
-                  <label v-if="sourceCoordinates"><input v-model="includeCoordinates" type="checkbox"
+                  <label v-if="fieldsAllowed.gps&&sourceCoordinates"><input v-model="includeCoordinates" type="checkbox"
                     :disabled="busy"><span>Координаты GPS и карта
                       <small v-if="includeCoordinates">{{formatCoordinatePair(sourceCoordinates)}}</small>
                     </span></label>
-                  <label v-if="sourceDate"><input v-model="includeDate" type="checkbox"
-                    :disabled="busy">{{sourceKind==='photo'?'Дата съёмки':'Дата добавления'}}</label>
-                  <label v-if="sourceTags.length"><input v-model="includeTags" type="checkbox"
+                  <label v-if="fieldsAllowed.addedAt&&sourceDate"><input v-model="includeDate" type="checkbox"
+                    :disabled="busy">Дата добавления</label>
+                  <label v-if="fieldsAllowed.modifiedAt&&policy?.modifiedAt"><input v-model="includeModifiedAt"
+                    type="checkbox" :disabled="busy">Дата изменения</label>
+                  <label v-if="fieldsAllowed.tags&&sourceTags.length"><input v-model="includeTags" type="checkbox"
                     :disabled="busy"><span>Теги
                       <small v-if="includeTags">{{sourceTags.join(', ')}}</small>
                     </span></label>
-                  <label><input v-model="includeDimensions" type="checkbox"
+                  <label v-if="fieldsAllowed.metadata"><input v-model="includeDimensions" type="checkbox"
                     :disabled="busy">Формат и разрешение JPEG</label>
-                  <label>Автор / команда<input v-model="authorTeam" maxlength="120" :disabled="busy"></label>
+                  <label v-if="fieldsAllowed.authorTeam">Автор / команда<input v-model="authorTeam" maxlength="120" :disabled="busy"></label>
                 </fieldset>
                 <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
                   <option :value="1">1 час</option><option :value="24">24 часа</option>
@@ -350,7 +393,7 @@ onUnmounted(()=>{
                 <span>{{row.id.slice(0,8)}} · {{row.state==='active'&&!listConfirmed?'Ожидает проверки':states[row.state]}}</span>
                 <button v-if="row.canRetry" type="button" :disabled="busy" @click="showExisting(row.id,true)">Повторить отправку</button>
                 <button v-if="row.state==='active'" type="button" :disabled="busy" @click="showExisting(row.id,false)">Показать ссылку</button>
-                <button v-if="row.state==='active'||row.state==='pending'" type="button" :disabled="busy"
+                <button v-if="row.state==='active'||row.state==='pending'||row.state==='blocked'" type="button" :disabled="busy"
                   :data-testid="'public-card-revoke-'+row.id" @click="revoke(row.id)">Отозвать ссылку</button>
               </li>
             </ul>

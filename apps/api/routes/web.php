@@ -33,10 +33,12 @@ Route::prefix('notifications/v1')->middleware('throttle:pb3-notifications')->gro
     Route::get('/events/{eventId}/target',[\App\Http\Controllers\NotificationEventsController::class,'target'])->whereUuid('eventId');
     Route::post('/ack',[\App\Http\Controllers\NotificationEventsController::class,'acknowledge']);
 });
-// Distinct safe, encrypted personal-photo publication, not original media grants.
+// Safe encrypted photo publication with signed field policies and explicit grants.
 Route::prefix('public-cards/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::post('/reserve',[\App\Http\Controllers\PublicCardController::class,'reserve']);
     Route::get('/source/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'sourceInfo'])->whereUuid('id');
+    Route::get('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'showPolicy'])->whereUuid('id');
+    Route::post('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'savePolicy'])->whereUuid('id');
     Route::get('/owned/{id}',[\App\Http\Controllers\PublicCardController::class,'showOwned'])->whereUuid('id');
     Route::put('/owned/{id}/payload',[\App\Http\Controllers\PublicCardController::class,'upload'])->whereUuid('id');
     Route::post('/owned/{id}/revoke',[\App\Http\Controllers\PublicCardController::class,'revoke'])->whereUuid('id');

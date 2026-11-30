@@ -4,8 +4,9 @@ import {b64,importSigner,importSpki,random,sign,verify} from '../../identity/inf
 import {jsonApi,putCiphertext} from '../../identity/infrastructure/api'
 import {prepareSafePublicJpeg} from './public-card-safe-jpeg'
 import type {PreparedSafePublicJpeg} from './public-card-safe-jpeg'
-import {decodePublicBytes,encodePublicBytes,publicHash,publicCardAAD,PUBLIC_CARD_DOMAIN} from './public-card-crypto'
+import {decodePublicBytes,encodePublicBytes,publicHash,publicCardAAD,publishedFieldNames,PUBLIC_CARD_DOMAIN} from './public-card-crypto'
 import type {PublicCardContract,PublicCardPayload} from './public-card-crypto'
+import {validPublicPolicyFields,type PublicationSource} from './public-card-policy'
 import {parsePublicCardFields,type PublicCardFields} from './public-card-fields'
 
 type Draft={id:string;accountId:string;sourceId:string;sourceKind:'photo'|'media';contract:string;signature:string;cipher:Blob;secretIv:Uint8Array<ArrayBuffer>;secret:Uint8Array<ArrayBuffer>;state:'queued'|'active'|'revoked'}
@@ -26,16 +27,19 @@ async function wrapKey(s:ReturnType<typeof requireSession>):Promise<CryptoKey>{
   const {unb64}=await import('../../identity/infrastructure/crypto')
   return crypto.subtle.importKey('raw',unb64(s.pkg.akek,32),'AES-GCM',false,['encrypt','decrypt'])
 }
-export async function readPublicationSource(kind:'photo'|'media',sourceId:string):Promise<{sourceContractHash:string;expiresAt:number}>{
+export async function readPublicationSource(kind:'photo'|'media',sourceId:string):Promise<PublicationSource>{
   const session=requireSession()
-  const source=await jsonApi<{sourceContractHash:string;expiresAt:number}>('/public-cards/v1/source/'+kind+'/'+sourceId)
+  const source=await jsonApi<PublicationSource>('/public-cards/v1/source/'+kind+'/'+sourceId)
   same(session)
   if(!/^[a-f0-9]{64}$/.test(source.sourceContractHash)
-    ||!Number.isSafeInteger(source.expiresAt)||source.expiresAt<=Date.now())
+    ||!/^[a-f0-9]{64}$/.test(source.hash)||typeof source.enabled!=='boolean'
+    ||typeof source.ceilingEnabled!=='boolean'||typeof source.assignmentReady!=='boolean'
+    ||!validPublicPolicyFields(source.fields)||!validPublicPolicyFields(source.ceilingFields)
+    ||!validPublicPolicyFields(source.fileDefaults)||!Number.isSafeInteger(source.expiresAt)||source.expiresAt<=Date.now())
     throw Error('public_card.assignment_or_ttl')
   return source
 }
-export async function preparePublication(input:{sourceKind:'photo'|'media';sourceId:string;prepared:PreparedSafePublicJpeg;name:string;description:string;fields?:PublicCardFields;expiresAt:number;allowDownload:boolean;reviewedSha256:string}):Promise<string>{
+export async function preparePublication(input:{sourceKind:'photo'|'media';sourceId:string;prepared:PreparedSafePublicJpeg;name:string;description:string;fields?:PublicCardFields;expiresAt:number;allowDownload:boolean;reviewedSha256:string;reviewedPolicyHash:string}):Promise<string>{
   const s=requireSession()
   if(input.reviewedSha256!==input.prepared.sha256||await publicHash(new Uint8Array(await input.prepared.blob.arrayBuffer()))!==input.reviewedSha256)throw Error('public_card.review_changed')
   if(!Number.isSafeInteger(input.expiresAt)||input.expiresAt<=Date.now()||input.expiresAt>Date.now()+86400000)throw Error('public_card.invalid_expiry')
@@ -43,13 +47,17 @@ export async function preparePublication(input:{sourceKind:'photo'|'media';sourc
   // publication authority from a Viewer URL, cached thumbnail or recipient grant.
   const source=await readPublicationSource(input.sourceKind,input.sourceId)
   same(s)
+  const fields=parsePublicCardFields(input.fields??{})
+  const description=input.description.slice(0,2000)
+  const selected=publishedFieldNames(description,fields)
+  if(!source.enabled||source.hash!==input.reviewedPolicyHash||selected.some(field=>!source.fields[field]))
+    throw Error('public_card.policy_changed')
   const expiresAt=Math.min(input.expiresAt,source.expiresAt)
   const id=crypto.randomUUID(),token=b64(random(32)),rawKey=random(32),iv=random(12)
   const context={cardId:id,sourceContractHash:source.sourceContractHash,expiresAt,allowDownload:input.allowDownload}
   const key=await crypto.subtle.importKey('raw',rawKey,'AES-GCM',false,['encrypt'])
   const jpeg=encodePublicBytes(new Uint8Array(await input.prepared.blob.arrayBuffer()))
-  const content={name:input.name.slice(0,160),description:input.description.slice(0,2000),jpeg}
-  const fields=parsePublicCardFields(input.fields??{})
+  const content={name:input.name.slice(0,160),description,jpeg}
   const payload:PublicCardPayload=Object.keys(fields).length
     ?{version:2,...content,fields}
     :{version:1,...content}
@@ -60,7 +68,7 @@ export async function preparePublication(input:{sourceKind:'photo'|'media';sourc
   const secret=enc.encode(JSON.stringify({token,key:b64(rawKey)}));rawKey.fill(0)
   let sealed:Uint8Array<ArrayBuffer>
   try{sealed=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:secretIv,additionalData:ownerCapabilityAAD(id)},localKey,secret))}finally{secret.fill(0)}
-  const c:PublicCardContract={version:1,cardId:id,accountId:s.accountId,sourceKind:input.sourceKind,sourceId:input.sourceId,sourceContractHash:context.sourceContractHash,tokenHash:await publicHash(enc.encode(token)),expiresAt,bytes:cipher.byteLength,sha256:await publicHash(new Uint8Array(cipher)),iv:b64(iv),width:input.prepared.width,height:input.prepared.height,allowDownload:input.allowDownload,ownerEnvelope:{iv:b64(secretIv),ciphertext:b64(sealed)}}
+  const c:PublicCardContract={version:2,cardId:id,accountId:s.accountId,sourceKind:input.sourceKind,sourceId:input.sourceId,sourceContractHash:context.sourceContractHash,tokenHash:await publicHash(enc.encode(token)),expiresAt,bytes:cipher.byteLength,sha256:await publicHash(new Uint8Array(cipher)),iv:b64(iv),width:input.prepared.width,height:input.prepared.height,allowDownload:input.allowDownload,ownerEnvelope:{iv:b64(secretIv),ciphertext:b64(sealed)},policyHash:source.hash,fields:selected}
   const contract=JSON.stringify(c),signature=await sign(await importSigner(s.pkg.accountPkcs8),PUBLIC_CARD_DOMAIN+contract)
   same(s)
   await db.cards.add({id,accountId:s.accountId,sourceId:input.sourceId,sourceKind:input.sourceKind,contract,signature,cipher:new Blob([cipher],{type:'application/octet-stream'}),secretIv,secret:sealed,state:'queued'})
@@ -100,7 +108,7 @@ export async function readPublicationLink(id:string):Promise<string>{
     return location.origin+'/p/'+secret.token+'#key='+secret.key
   }finally{plain.fill(0)}
 }
-type PublicationEntry={id:string;state:Draft['state']|'pending'|'expired';canRetry:boolean}
+type PublicationEntry={id:string;state:Draft['state']|'pending'|'expired'|'blocked';canRetry:boolean}
 export async function listPublications(kind:'photo'|'media',sourceId:string):Promise<{entries:PublicationEntry[];confirmed:boolean}>{
   const session=requireSession()
   const rows=await db.cards.where('[accountId+sourceId]').equals([session.accountId,sourceId]).toArray()
@@ -114,7 +122,7 @@ export async function listPublications(kind:'photo'|'media',sourceId:string):Pro
   }
   let remote
   try{
-    remote=await jsonApi<{items:Array<{id:string;state:'pending'|'active'|'revoked';expiresAt:number}>}>(
+    remote=await jsonApi<{items:Array<{id:string;state:'pending'|'active'|'revoked'|'blocked';expiresAt:number}>}>(
       '/public-cards/v1/owned/'+kind+'/'+sourceId)
   }catch{
     same(session)
