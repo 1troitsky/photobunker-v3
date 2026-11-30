@@ -152,7 +152,7 @@
 .approved-editor .tag-options button.selected { border-color:#4c8c5d;color:#aff1bf }
 .approved-editor .sheet-label { color:#e1e1e1;font-size:12px }
 .approved-editor .gpsrow svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
-.approved-editor.editor-modal { position:fixed; inset:auto 0 var(--keyboard-inset, 0px); width:100%; max-width:520px; max-height:calc(87dvh - var(--keyboard-inset, 0px)); margin:0 auto; padding:0; color:#fff; background:#292929; border:0; border-radius:13px 13px 0 0; font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+.approved-editor.editor-modal { position:fixed; inset:auto 0 var(--keyboard-inset, 0px); width:100%; max-width:520px; max-height:min(87dvh, calc(100dvh - var(--keyboard-viewport-top, 0px) - var(--keyboard-inset, 0px))); margin:0 auto; padding:0; color:#fff; background:#292929; border:0; border-radius:13px 13px 0 0; font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
 .approved-editor.editor-modal::backdrop { background:#000b }
 .approved-editor.editor-modal[open] { animation:photo-editor-sheet .28s cubic-bezier(.2,.75,.2,1) }
 .approved-editor.editor-modal .sheet { padding:10px 17px 27px }

@@ -1,4 +1,4 @@
-import {expect,test} from '@playwright/test'
+import {devices,expect,test} from '@playwright/test'
 test.use({trace:'off',screenshot:'off',video:'off',actionTimeout:8000})
 
 test('MVP: assignment photo capture, encrypted sync and Browser folder rename',async({page})=>{
@@ -287,4 +287,39 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await expect(removeFolder).toBeHidden()
   await expect(personalFolder).toHaveCount(0)
   await expect(page.getByTestId(directPhotoTestId!)).toHaveCount(0)
+})
+
+test('Browser folder submit stays tappable while the overlay keyboard closes',async({browser,baseURL})=>{
+  const context=await browser.newContext({...devices['Pixel 7'],baseURL,viewport:{width:320,height:650}})
+  try{
+    const page=await context.newPage()
+    await page.goto('/welcome')
+    await page.getByRole('link',{name:'Создать аккаунт',exact:true}).click()
+    await page.getByRole('button',{name:'Создать Recovery Key',exact:true}).click()
+    await page.getByText('Я сохранил Recovery Key отдельно от устройства.').click()
+    await page.getByTestId('welcome-finish').click()
+    await expect(page).toHaveURL(/assignments$/)
+    await page.getByRole('link',{name:'Browser',exact:true}).click()
+    await page.getByTestId('browser-header-folder').click()
+    const folderName=page.getByTestId('browser-folder-name')
+    await folderName.fill('Папка с открытой клавиатурой')
+    await folderName.evaluate(field=>{
+      const viewport=window.visualViewport!
+      const visibleHeight=300
+      const visibleTop=70
+      Object.defineProperty(viewport,'height',{configurable:true,value:visibleHeight})
+      Object.defineProperty(viewport,'offsetTop',{configurable:true,value:visibleTop})
+      viewport.dispatchEvent(new Event('resize'))
+      const keyboard=document.createElement('div')
+      keyboard.style.cssText=`position:fixed;inset:${visibleTop+visibleHeight}px 0 0;z-index:2147483647`
+      document.body.append(keyboard)
+      // Focus can leave before the viewport expands or the tap is delivered.
+      field.blur()
+    })
+    await page.getByRole('button',{name:'Создать папку',exact:true}).tap()
+    await expect(page.getByTestId('browser-new-folder-sheet')).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'Папка с открытой клавиатурой',exact:true})).toBeVisible()
+  }finally{
+    await context.close()
+  }
 })

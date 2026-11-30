@@ -28,7 +28,7 @@ body {
 #app, button, a[href], dialog, [role="dialog"] { touch-action: manipulation; }
 
 /* Avoid iOS magnification on focus while keeping document pinch zoom available. */
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   :is(#app, body :is([role="dialog"], dialog)) :is(
     input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="password"],
     [type="number"], [type="tel"], [type="url"], [type="date"], [type="datetime-local"], [type="time"]),
@@ -57,7 +57,8 @@ a { color: inherit; }
 a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 .shell {
   position: relative;
-  height: calc(100% - var(--keyboard-inset, 0px));
+  inset-block-start: var(--keyboard-viewport-top, 0px);
+  height: calc(100% - var(--keyboard-viewport-top, 0px) - var(--keyboard-inset, 0px));
   display: flex;
   flex-direction: column;
   overflow: clip;

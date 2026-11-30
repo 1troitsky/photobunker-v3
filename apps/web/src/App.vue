@@ -22,18 +22,29 @@ import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
-const touchViewport=window.matchMedia?.('(pointer: coarse)')
+const touchViewport=window.matchMedia?.('(any-pointer: coarse)')
 const visualViewport=window.visualViewport
 const keyboardField='textarea:not([readonly]), input:not([readonly]):is(:not([type]),[type="text"],[type="search"],[type="email"],[type="password"],[type="tel"],[type="url"],[type="number"]), [contenteditable="true"]'
+
+let keyboardOpen=false
 
 function updateKeyboardInset():void{
   const root=document.documentElement
   const field=document.activeElement
-  // Let the browser handle intentional zoom and keyboards that resize the layout.
-  const inset=touchViewport?.matches&&visualViewport?.scale===1&&field?.matches(keyboardField)
-    ?Math.round(root.clientHeight-visualViewport.height-visualViewport.offsetTop):0
-  if(inset>80)root.style.setProperty('--keyboard-inset',inset+'px')
-  else root.style.removeProperty('--keyboard-inset')
+  // Keep the layout stable during a tap that moves focus off the field.
+  // The visual viewport can stay reduced until the keyboard finishes closing.
+  keyboardOpen=!!(touchViewport?.matches&&visualViewport?.scale===1
+    &&root.clientHeight-visualViewport.height>80
+    &&(keyboardOpen||field?.matches(keyboardField)))
+  if(keyboardOpen&&visualViewport){
+    const top=Math.max(0,Math.round(visualViewport.offsetTop))
+    const bottom=Math.max(0,Math.round(root.clientHeight-visualViewport.height)-top)
+    root.style.setProperty('--keyboard-viewport-top',top+'px')
+    root.style.setProperty('--keyboard-inset',bottom+'px')
+  }else{
+    root.style.removeProperty('--keyboard-viewport-top')
+    root.style.removeProperty('--keyboard-inset')
+  }
 }
 function onFieldFocusChange():void{queueMicrotask(updateKeyboardInset)}
 
@@ -80,6 +91,7 @@ onUnmounted(()=>{
   visualViewport?.removeEventListener('scroll',updateKeyboardInset)
   document.removeEventListener('focusin',onFieldFocusChange)
   document.removeEventListener('focusout',onFieldFocusChange)
+  document.documentElement.style.removeProperty('--keyboard-viewport-top')
   document.documentElement.style.removeProperty('--keyboard-inset')
   stopLocation()
 })

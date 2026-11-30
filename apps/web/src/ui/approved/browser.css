@@ -63,7 +63,10 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit}bu
 
 .browser-sections:has([data-section="archive"][hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
 
-.approved-browser.dialog-overlay{position:fixed}
+.approved-browser.dialog-overlay{
+  position:fixed;
+  inset-block:var(--keyboard-viewport-top,0px) var(--keyboard-inset,0px);
+}
 .dialog-sheet{padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
 .dialog-content p[role="alert"]{margin:0;color:#efa7a7}
 .browser-announcement,.browser-sr-only{

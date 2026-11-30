@@ -469,7 +469,7 @@ onUnmounted(()=>{
 
 <style scoped>
 /* In-App Browser chrome from docs/ux/browser/viewer/style.css. */
-.web-layer{position:fixed;inset:auto 0 var(--keyboard-inset,0px);margin:0 auto;padding:0;border:0;width:100%;max-width:100%;height:calc(100dvh - var(--keyboard-inset,0px) - 85px);max-height:100%;overflow:hidden;border-radius:14px 14px 0 0}
+.web-layer{position:fixed;inset:auto 0 var(--keyboard-inset,0px);margin:0 auto;padding:0;border:0;width:100%;max-width:100%;height:calc(100dvh - var(--keyboard-inset,0px) - 85px);max-height:calc(100dvh - var(--keyboard-viewport-top,0px) - var(--keyboard-inset,0px));overflow:hidden;border-radius:14px 14px 0 0}
 .web-layer::backdrop{background:#000b}
 .in-app-browser{display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:#121212;color:#f3f3f3;font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .web-toolbar{height:59px;flex:0 0 59px;display:flex;align-items:center;justify-content:space-between;padding:0 13px;background:#202020;color:#f4f4f4}
