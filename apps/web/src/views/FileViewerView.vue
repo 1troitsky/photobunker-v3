@@ -2549,12 +2549,13 @@ onUnmounted(()=>{
         :key="viewerKey(current)" :source-kind="current.protocol" :source-id="current.id"
         :source="fileBlob" :source-name="preview.name" :source-description="preview.description"
         :source-coordinates="preview.coordinates??preview.gps??undefined" :source-tags="preview.tags"
-        :source-date="preview.capturedAt??undefined" @close="publicationOpen=false"/>
+        :source-date="preview.capturedAt??undefined" :require-signed-submission="preview.localAssignmentMedia"
+        @close="publicationOpen=false"/>
       <nav class="file-viewer-actions action-tiles" aria-label="Действия с файлом"
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>Информация</span></button>
-        <button v-if="preview?.type==='photo'&&!preview.localAssignmentMedia" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
+        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button v-else type="button" data-action="public" disabled title="Публикация недоступна для этого файла"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
         <button type="button" data-action="edit" :disabled="!fileUrl" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>Редактировать</span></button>

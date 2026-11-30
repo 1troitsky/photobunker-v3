@@ -75,34 +75,31 @@ final class PublicationPolicy
         $fileDefaults=array_fill_keys(self::FIELDS,true);
         $defaults=array_replace($fileDefaults,['modifiedAt'=>false,'gps'=>false,'metadata'=>false]);
         $assignment=null;
-        $submitted=null;
         $ceiling=null;
         $expiration=(int)$source->expires_at;
-        if($kind==='photo'){
-            $capture=json_decode($source->contract_json,true)['capture']??null;
-            if($capture!==null){
-                abort_unless(hash_equals($source->contract_hash,hash('sha256',$source->contract_json))
-                    &&is_array($capture)&&is_string($capture['assignmentId']??null),403);
-            }
-            $submitted=SubmittedPhotoPublication::resolve($source,$owner,$capture);
-            if($submitted){
-                $assignment=$submitted['assignment'];
-                $expiration=min($expiration,$submitted['expiresAt']);
-            }elseif($capture!==null){
-                $assignment=$this->assignment($capture['assignmentId'],$owner->id);
-            }
-            if($assignment){
-                $retention=AssignmentRetention::current($assignment);
-                abort_unless(in_array($assignment->state,['active','finished'],true)
-                    &&AssignmentRetention::filesOpen($assignment),403);
-                $expiration=min($expiration,$retention['filesAccessUntil']??PHP_INT_MAX,
-                    $retention['assignmentAccessUntil']??PHP_INT_MAX);
-                $ceiling=$this->read('assignment',$assignment->id,$submitted['owner']??$owner);
-            }
+        $capture=$kind==='photo'?(json_decode($source->contract_json,true)['capture']??null):null;
+        if($capture!==null){
+            abort_unless(hash_equals($source->contract_hash,hash('sha256',$source->contract_json))
+                &&is_array($capture)&&is_string($capture['assignmentId']??null),403);
+        }
+        $submitted=SubmittedPhotoPublication::resolve($kind,$source,$owner,$capture);
+        if($submitted){
+            $assignment=$submitted['assignment'];
+            $expiration=min($expiration,$submitted['expiresAt']);
+        }elseif($capture!==null){
+            $assignment=$this->assignment($capture['assignmentId'],$owner->id);
+        }
+        if($assignment){
+            $retention=AssignmentRetention::current($assignment);
+            abort_unless(in_array($assignment->state,['active','finished'],true)
+                &&AssignmentRetention::filesOpen($assignment),403);
+            $expiration=min($expiration,$retention['filesAccessUntil']??PHP_INT_MAX,
+                $retention['assignmentAccessUntil']??PHP_INT_MAX);
+            $ceiling=$this->read('assignment',$assignment->id,$submitted['owner']??$owner);
         }
         $ceilingEnabled=$assignment===null||($ceiling['enabled']??false);
         $ceilingFields=$ceilingEnabled?($ceiling['fields']??$fileDefaults):array_fill_keys(self::FIELDS,false);
-        $details=$assignment?DB::table('photo_detail_revisions_v1')->where('photo_id',$source->id)->first():null;
+        $details=$assignment&&$kind==='photo'?DB::table('photo_detail_revisions_v1')->where('photo_id',$source->id)->first():null;
         $fields=[];
         foreach(self::FIELDS as $field)
             $fields[$field]=$ceilingFields[$field]&&($file['fields'][$field]??$defaults[$field]);

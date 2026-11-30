@@ -26,6 +26,7 @@ const props=defineProps<{
   sourceCoordinates?:PublicCardCoordinates
   sourceTags:readonly string[]
   sourceDate?:number
+  requireSignedSubmission?:boolean
 }>()
 const emit=defineEmits<{close:[]}>()
 const section=ref<'preview'|'publish'>('preview')
@@ -212,6 +213,10 @@ async function checkPublication():Promise<void>{
     if(!active||!sessionConfirmed)return
     const source=await readPublicationSource(props.sourceKind,props.sourceId)
     if(!active)return
+    if(props.requireSignedSubmission&&!source.submittedPhoto){
+      sourceError.value='Сначала отправьте снимок в задание и дождитесь синхронизации.'
+      return
+    }
     const file=await readPublicPolicyDraft(props.sourceKind,props.sourceId)
     if(!active)return
     const assignment=source.assignmentId&&!source.submittedPhoto

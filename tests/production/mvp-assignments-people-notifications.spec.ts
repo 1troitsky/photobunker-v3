@@ -110,32 +110,69 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.getByRole('button',{name:'Просмотр',exact:true}).click()
     await expect(owner.locator('img.decrypted-preview')).toBeVisible()
 
-    // Viewing an addressed grant cannot publish another account's photograph.
-    expect((await owner.request.get(sourcePath)).status()).toBe(404)
-    const source=await recipient.request.get(sourcePath)
-    expect(source.ok()).toBe(true)
-    expect(await source.json()).toMatchObject({
-      submittedPhoto:true,enabled:true,fields:{description:true,gps:false},
-    })
-    await recipient.goto('/browser/file/photo/'+photoId)
-    await recipient.getByTestId('viewer-action-publish').click()
-    await expect(recipient.getByTestId('public-card-preview').getByTestId('public-card-image')).toBeVisible()
-    await recipient.getByRole('button',{name:'К публикации',exact:true}).click()
-    await recipient.getByLabel('Публичное описание').fill('Описание, согласованное автором')
-    const publish=recipient.getByTestId('public-card-publish')
-    await expect(publish).toBeDisabled()
-    await expect(recipient.getByLabel('Разрешить скачивание безопасной копии')).toHaveCount(0)
-    await recipient.getByTestId('public-card-publish-review').check()
-    await publish.click()
-    const link=recipient.getByTestId('public-card-open-link')
-    await expect(link).toBeVisible()
-    const url=(await link.getAttribute('href'))!
-    await guest.goto(url)
-    await expect(guest.getByTestId('public-card-image')).toBeVisible()
-    await expect(guest.getByText('Описание, согласованное автором')).toBeVisible()
-    await expect(guest.getByRole('button',{name:'Скачать файл'})).toBeDisabled()
+    async function publishSubmittedPhoto(kind:'photo'|'media',id:string,caption:string):Promise<string>{
+      const path='/public-cards/v1/source/'+kind+'/'+id
+      // An addressed read grant never permits publishing another account's photo.
+      expect((await owner.request.get(path)).status()).toBe(404)
+      const source=await recipient.request.get(path)
+      expect(source.ok()).toBe(true)
+      expect(await source.json()).toMatchObject({
+        submittedPhoto:true,enabled:true,fields:{description:true,gps:false},
+      })
+      await recipient.goto('/browser/file/'+kind+'/'+id)
+      await recipient.getByTestId('viewer-action-publish').click()
+      await expect(recipient.getByTestId('public-card-preview').getByTestId('public-card-image')).toBeVisible()
+      await recipient.getByRole('button',{name:'К публикации',exact:true}).click()
+      await recipient.getByLabel('Публичное описание').fill(caption)
+      const publish=recipient.getByTestId('public-card-publish')
+      await expect(publish).toBeDisabled()
+      await expect(recipient.getByLabel('Разрешить скачивание безопасной копии')).toHaveCount(0)
+      await recipient.getByTestId('public-card-publish-review').check()
+      await publish.click()
+      const link=recipient.getByTestId('public-card-open-link')
+      await expect(link).toBeVisible()
+      const url=(await link.getAttribute('href'))!
+      await guest.goto(url)
+      await expect(guest.getByTestId('public-card-image')).toBeVisible()
+      await expect(guest.getByText(caption)).toBeVisible()
+      await expect(guest.getByRole('button',{name:'Скачать файл'})).toBeDisabled()
+      return url
+    }
 
-    // A change in the assignment rules closes the already known link.
+    const photoLink=await publishSubmittedPhoto('photo',photoId,'Описание, согласованное автором')
+    await recipient.goto('/browser')
+    await recipient.getByTestId('browser-header-upload').click()
+    const uploader=recipient.getByRole('dialog',{name:'Загрузить файлы'})
+    const jpeg=await recipient.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=canvas.height=32
+      const ctx=canvas.getContext('2d')!
+      ctx.fillStyle='#1ed760'
+      ctx.fillRect(0,0,32,32)
+      return canvas.toDataURL('image/jpeg').split(',')[1]!
+    })
+    await uploader.getByTestId('media-import-file').setInputFiles({
+      name:'Submitted JPEG.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64'),
+    })
+    await expect(uploader).toBeHidden()
+    await recipient.getByTestId('browser-tab-personal').click()
+    const imported=recipient.locator('[data-testid^="browser-row-media:"]').filter({hasText:'Submitted JPEG'})
+    await expect(imported).toHaveAttribute('data-sync-state','synced')
+    const mediaId=(await imported.getAttribute('data-testid'))!.split(':').at(-1)!
+    await recipient.goto('/assignments')
+    await recipientCard.locator('.task-title').click()
+    await recipient.getByRole('button',{name:'Участники и материалы'}).click()
+    await recipient.getByRole('button',{name:'Проверить ключ владельца',exact:true}).click()
+    recipient.once('dialog',dialog=>dialog.accept())
+    await recipient.locator('.photo-row').filter({hasText:mediaId.slice(0,8)})
+      .getByRole('button',{name:'Отправить медиа в задание'}).click()
+    await expect.poll(async()=>{
+      const response=await recipient.request.get('/public-cards/v1/source/media/'+mediaId)
+      return response.ok()&&(await response.json()).submittedPhoto
+    }).toBe(true)
+    await publishSubmittedPhoto('media',mediaId,'Согласованное описание импортированного фото')
+
+    // A change in the assignment rules closes both already known links.
     await owner.goto(editorPath+'?tab=rules')
     await owner.locator('[name=publicEnabled]').uncheck()
     const saved=owner.waitForResponse(response=>response.url().includes('/public-cards/v1/policy/assignment/')
@@ -143,6 +180,9 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.locator('.primary-save').click()
     expect((await saved).ok()).toBe(true)
     await guest.reload()
+    await expect(guest.getByTestId('public-card-image')).toHaveCount(0)
+    await expect(guest.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
+    await guest.goto(photoLink)
     await expect(guest.getByTestId('public-card-image')).toHaveCount(0)
     await expect(guest.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
 

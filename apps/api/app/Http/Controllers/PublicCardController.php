@@ -39,7 +39,6 @@ final class PublicCardController extends Controller
             abort_unless($version===1||($version===2&&is_array($contract['capture']??null)),403);
         }else{
             abort_unless($row->media_type==='photo',422);
-            abort_if(DB::table('assignment_media_submissions_v1')->where('media_id',$id)->exists(),403);
             // Existing preview-policy v1 records explicitly say publication
             // disabled. The new personal-photo grant must not bypass them.
             abort_if(DB::table('media_file_preview_policies_v1')
