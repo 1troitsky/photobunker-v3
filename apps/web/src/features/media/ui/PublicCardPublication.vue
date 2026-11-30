@@ -57,6 +57,11 @@ let shownPublicationId:string|undefined
 const notice=ref('')
 const policy=ref<PublicationSource|null>(null)
 const sourceAllowed=computed(()=>policy.value?.enabled===true)
+const assignmentRules=computed(()=>{
+  const source=policy.value
+  if(!source?.assignmentId||source.ceilingEnabled)return undefined
+  return {name:'assignment-edit',params:{assignmentId:source.assignmentId},query:{tab:'rules'}}
+})
 const fieldsAllowed=computed(()=>policy.value?.fields)
 const checkingPublication=ref(true)
 const showActiveLink=computed(()=>!!link.value&&!newPublication.value)
@@ -381,7 +386,12 @@ onUnmounted(()=>{
             </template>
             <template v-else>
               <p v-if="sourceError" role="alert">{{sourceError}}</p>
-              <button v-if="sourceError" type="button" :disabled="busy" @click="checkPublication">Повторить проверку</button>
+              <div v-if="sourceError" class="link-actions">
+                <RouterLink v-if="assignmentRules" :to="assignmentRules" data-testid="public-card-assignment-rules">
+                  Открыть правила задания
+                </RouterLink>
+                <button type="button" :disabled="busy" @click="checkPublication">Повторить проверку</button>
+              </div>
               <p v-if="sourceAllowed">После публикации фотография откроется по ссылке без входа.</p>
               <img v-if="image" :src="image" alt="Безопасная JPEG-копия для публикации"
                 @load="loaded=true" @error="imageFailed">
@@ -450,7 +460,7 @@ onUnmounted(()=>{
 
 <style scoped>
 /* In-App Browser chrome from docs/ux/browser/viewer/style.css. */
-.web-layer{position:fixed;inset:auto 0 0;margin:0 auto;padding:0;border:0;width:100%;max-width:100%;height:calc(100dvh - 85px);max-height:100%;overflow:hidden;border-radius:14px 14px 0 0}
+.web-layer{position:fixed;inset:auto 0 var(--keyboard-inset,0px);margin:0 auto;padding:0;border:0;width:100%;max-width:100%;height:calc(100dvh - var(--keyboard-inset,0px) - 85px);max-height:100%;overflow:hidden;border-radius:14px 14px 0 0}
 .web-layer::backdrop{background:#000b}
 .in-app-browser{display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:#121212;color:#f3f3f3;font:13px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .web-toolbar{height:59px;flex:0 0 59px;display:flex;align-items:center;justify-content:space-between;padding:0 13px;background:#202020;color:#f4f4f4}

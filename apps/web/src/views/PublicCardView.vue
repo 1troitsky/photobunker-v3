@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onUnmounted,ref,shallowRef,watch} from 'vue'
+import {computed,onMounted,onUnmounted,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import PublicCard from '../features/media/ui/PublicCard.vue'
 import {readPublicCard} from '../features/media/application/public-card-crypto'
@@ -37,6 +37,14 @@ function clear(next:typeof state.value):void{
   digest=''
   state.value=next
 }
+function expireIfDue():void{
+  if(!card.value||card.value.expiresAt>Date.now())return
+  stopRequests()
+  clear('expired')
+}
+function onResume():void{
+  if(!document.hidden)expireIfDue()
+}
 async function load(token:string,fragment:string,epoch:number):Promise<void>{
   controller?.abort()
   controller=new AbortController()
@@ -56,8 +64,7 @@ async function load(token:string,fragment:string,epoch:number):Promise<void>{
     clearTimeout(expiryTimer)
     expiryTimer=setTimeout(()=>{
       if(epoch!==generation)return
-      stopRequests()
-      clear('expired')
+      expireIfDue()
     },Math.max(1,contract.expiresAt-Date.now()))
     refreshTimer=setTimeout(()=>{if(epoch===generation)void load(token,fragment,epoch)},15000)
   }catch{
@@ -72,7 +79,13 @@ watch(()=>route.fullPath,()=>{
   clear('loading')
   void load(String(route.params.token??''),route.hash.slice(1),generation)
 },{immediate:true})
+onMounted(()=>{
+  document.addEventListener('visibilitychange',onResume)
+  window.addEventListener('pageshow',onResume)
+})
 onUnmounted(()=>{
+  document.removeEventListener('visibilitychange',onResume)
+  window.removeEventListener('pageshow',onResume)
   stopRequests()
   clear('unavailable')
 })

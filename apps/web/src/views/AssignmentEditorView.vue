@@ -41,7 +41,8 @@ const tabs:ReadonlyArray<{id:Tab;label:string}>=[
 const router=useRouter()
 const route=useRoute()
 const assignmentId=computed(()=>String(route.params.assignmentId??''))
-const activeTab=ref<Tab>('main')
+function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
+const activeTab=ref<Tab>(requestedTab())
 const draft=reactive<EditorDraft>(blankEditorDraft())
 const scheduleDraft=reactive<ScheduleEditorDraft>({
   startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
@@ -620,7 +621,7 @@ watch(assignmentId,()=>{
   peerReset()
   resetPreview()
   confirmedContacts.value=[];contactsError.value=''
-  activeTab.value='main';loadState.value='loading'
+  activeTab.value=requestedTab();loadState.value='loading'
   void refresh()
 })
 async function syncEditor():Promise<void>{

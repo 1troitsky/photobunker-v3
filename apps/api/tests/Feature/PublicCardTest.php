@@ -89,7 +89,13 @@ final class PublicCardTest extends TestCase
     public function test_expiry_and_source_deletion_deny_known_token():void
     {
         $this->reserve()->assertCreated();$this->upload()->assertOk();
-        $this->travel(2)->hours();$this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
+        $url='/public-cards/v1/'.$this->token;
+        $deadline=\Carbon\CarbonImmutable::createFromTimestampMs($this->contract['expiresAt']);
+        $this->travelTo($deadline->subMillisecond());
+        $this->getJson($url)->assertOk()->assertJsonStructure(['contract','ciphertext']);
+        $this->travelTo($deadline);
+        $this->getJson($url)->assertNotFound()->assertJsonMissingPath('ciphertext')
+            ->assertJsonMissingPath('contract');
         $this->travelBack();DB::table('photo_records')->where('id',$this->source)->update(['state'=>'deleting']);
         $this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
     }

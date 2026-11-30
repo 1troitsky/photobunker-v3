@@ -22,6 +22,21 @@ import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
+const touchViewport=window.matchMedia?.('(pointer: coarse)')
+const visualViewport=window.visualViewport
+const keyboardField='textarea:not([readonly]), input:not([readonly]):is(:not([type]),[type="text"],[type="search"],[type="email"],[type="password"],[type="tel"],[type="url"],[type="number"]), [contenteditable="true"]'
+
+function updateKeyboardInset():void{
+  const root=document.documentElement
+  const field=document.activeElement
+  // Let the browser handle intentional zoom and keyboards that resize the layout.
+  const inset=touchViewport?.matches&&visualViewport?.scale===1&&field?.matches(keyboardField)
+    ?Math.round(root.clientHeight-visualViewport.height-visualViewport.offsetTop):0
+  if(inset>80)root.style.setProperty('--keyboard-inset',inset+'px')
+  else root.style.removeProperty('--keyboard-inset')
+}
+function onFieldFocusChange():void{queueMicrotask(updateKeyboardInset)}
+
 const locationVisible=ref(!document.hidden)
 const locationScope=computed(()=>{
   const session=activeSession.value
@@ -50,6 +65,10 @@ onMounted(()=>{
   document.addEventListener('visibilitychange',updateLocationVisibility)
   window.addEventListener('pagehide',stopForegroundLocation)
   window.addEventListener('pageshow',updateLocationVisibility)
+  visualViewport?.addEventListener('resize',updateKeyboardInset)
+  visualViewport?.addEventListener('scroll',updateKeyboardInset)
+  document.addEventListener('focusin',onFieldFocusChange)
+  document.addEventListener('focusout',onFieldFocusChange)
 })
 onUnmounted(()=>{
   window.removeEventListener('online',updateNetworkOnline)
@@ -57,6 +76,11 @@ onUnmounted(()=>{
   document.removeEventListener('visibilitychange',updateLocationVisibility)
   window.removeEventListener('pagehide',stopForegroundLocation)
   window.removeEventListener('pageshow',updateLocationVisibility)
+  visualViewport?.removeEventListener('resize',updateKeyboardInset)
+  visualViewport?.removeEventListener('scroll',updateKeyboardInset)
+  document.removeEventListener('focusin',onFieldFocusChange)
+  document.removeEventListener('focusout',onFieldFocusChange)
+  document.documentElement.style.removeProperty('--keyboard-inset')
   stopLocation()
 })
 const verifiedPlan=ref('')
