@@ -10,7 +10,7 @@ import type {PreparedSafePublicJpeg} from '../application/public-card-publisher'
 
 const props=defineProps<{sourceKind:'photo'|'media';sourceId:string;source:Blob}>()
 const emit=defineEmits<{close:[]}>()
-const section=ref<'preview'|'publish'>('preview')
+const section=ref<'preview'|'publish'>('publish')
 const dialog=ref<HTMLDialogElement|null>(null)
 const opener=document.activeElement as HTMLElement|null
 const publishingHeading=ref<HTMLElement|null>(null)
@@ -28,11 +28,14 @@ const busy=ref(false)
 const imageError=ref('')
 const error=ref('')
 const link=ref('')
+let shownPublicationId:string|undefined
 const notice=ref('')
-const checkingSource=ref(false)
 const sourceAllowed=ref(false)
+const checkingPublication=ref(true)
 const sourceError=ref('')
 const listConfirmed=ref(false)
+const canPublish=computed(()=>!checkingPublication.value&&!link.value&&!!prepared.value
+  &&loaded.value&&reviewed.value&&!busy.value&&sourceAllowed.value&&!!publicName.value.trim())
 const previewCard=computed(()=>{
   const safe=prepared.value
   if(!safe||!image.value||imageError.value)return undefined
@@ -75,30 +78,15 @@ async function prepareImage():Promise<void>{
 
 function sourceFailure(failure:unknown):string{
   const code=failure instanceof Error?failure.message:''
+  if(code==='api.http_401'||code==='identity.account_locked'||code==='identity.changed')
+    return 'Для публикации требуется подтверждённая сессия. Откройте приложение снова.'
   if(code==='api.http_403')return 'Правила этого файла запрещают публикацию.'
   if(code==='api.http_404'||code==='public_card.assignment_or_ttl')
-    return 'Файл недоступен для публикации. Для личного фото проверьте синхронизацию в Browser.'
+    return 'Этот снимок пока недоступен для публикации. Если это ваше личное фото, проверьте синхронизацию через меню файла в Browser.'
   return 'Не удалось проверить доступ к публикации. Проверьте связь и повторите.'
 }
 
-async function verifySource():Promise<void>{
-  if(checkingSource.value)return
-  checkingSource.value=true
-  sourceAllowed.value=false
-  sourceError.value=''
-  try{
-    await reauthenticate()
-    if(!active)return
-    await readPublicationSource(props.sourceKind,props.sourceId)
-    if(active)sourceAllowed.value=true
-  }catch(failure){
-    if(active)sourceError.value=sourceFailure(failure)
-  }finally{
-    if(active)checkingSource.value=false
-  }
-}
-
-async function refresh():Promise<void>{
+async function refresh(restoreLink=false):Promise<void>{
   try{
     const result=await listPublications(props.sourceKind,props.sourceId)
     if(!active)return
@@ -106,24 +94,55 @@ async function refresh():Promise<void>{
     listConfirmed.value=result.confirmed
   }catch{
     if(active)listConfirmed.value=false
+    return
+  }
+  if(!restoreLink||link.value||!listConfirmed.value)return
+  const existing=rows.value.find(row=>row.state==='active')
+  if(!existing)return
+  try{
+    const url=await readPublicationLink(existing.id)
+    if(active)showLink(existing.id,url)
+  }catch{
+    if(active)error.value='Не удалось открыть ссылку. Проверьте её в списке публикаций.'
+  }
+}
+
+async function checkPublication():Promise<void>{
+  checkingPublication.value=true
+  sourceAllowed.value=false
+  sourceError.value=''
+  error.value=''
+  try{
+    const sessionConfirmed=await reauthenticate().then(()=>true,failure=>{
+      if(active)sourceError.value=sourceFailure(failure)
+      return false
+    })
+    if(!active)return
+    await refresh(sessionConfirmed)
+    if(!active||!sessionConfirmed||link.value)return
+    await readPublicationSource(props.sourceKind,props.sourceId)
+    if(active)sourceAllowed.value=true
+  }catch(failure){
+    if(active)sourceError.value=sourceFailure(failure)
+  }finally{
+    if(active)checkingPublication.value=false
   }
 }
 
 async function showPublishing():Promise<void>{
   section.value='publish'
-  void verifySource().then(()=>{if(active)void refresh()})
   await nextTick()
   publishingHeading.value?.focus({preventScroll:true})
 }
 
-function showLink(url:string):void{
+function showLink(id:string,url:string):void{
+  shownPublicationId=id
   link.value=url
-  void nextTick(()=>confirmedLink.value?.scrollIntoView({block:'nearest'}))
 }
 
 async function publish():Promise<void>{
   const safe=prepared.value
-  if(!safe||!loaded.value||!reviewed.value||!sourceAllowed.value||!publicName.value.trim()||busy.value)return
+  if(!safe||!canPublish.value)return
   busy.value=true
   error.value=''
   let draftId:string|undefined
@@ -137,7 +156,7 @@ async function publish():Promise<void>{
     if(!active)return
     const url=await sendPublication(draftId)
     if(active){
-      showLink(url)
+      showLink(draftId,url)
       reviewed.value=false
       notice.value='Публикация подтверждена сервером.'
     }
@@ -156,10 +175,13 @@ async function showExisting(id:string,retry:boolean):Promise<void>{
   error.value=''
   try{
     const url=retry?await sendPublication(id):await readPublicationLink(id)
-    if(active)showLink(url)
+    if(active)showLink(id,url)
   }catch{
     if(active){
-      link.value=''
+      if(shownPublicationId===id){
+        link.value=''
+        shownPublicationId=undefined
+      }
       error.value=retry?'Отправка не подтверждена. Черновик сохранён.'
         :'Ссылка недоступна или срок публикации истёк.'
     }
@@ -175,7 +197,10 @@ async function revoke(id:string):Promise<void>{
   try{
     await revokePublication(id)
     if(active){
-      link.value=''
+      if(shownPublicationId===id){
+        link.value=''
+        shownPublicationId=undefined
+      }
       notice.value='Ссылка отозвана сервером.'
     }
   }catch{
@@ -197,7 +222,7 @@ async function copyLink():Promise<void>{
 onMounted(()=>{
   dialog.value?.showModal()
   void prepareImage()
-  void refresh()
+  void checkPublication()
 })
 watch(activeSession,(next,old)=>{
   if(next?.accountId!==old?.accountId||next?.deviceId!==old?.deviceId
@@ -220,7 +245,7 @@ onUnmounted(()=>{
       <section class="in-app-browser" data-testid="public-card-publication">
         <div class="web-toolbar">
           <button type="button" @click="emit('close')">Готово</button>
-          <strong id="public-card-preview-title">PUBLIC CARD</strong>
+          <strong id="public-card-preview-title">Публичная карточка</strong>
           <button type="button" aria-label="Закрыть публикацию" @click="emit('close')">✕</button>
         </div>
         <PublicCard v-if="section==='preview'" class="web-preview" embedded
@@ -228,40 +253,40 @@ onUnmounted(()=>{
           :error-text="imageError" @image-loaded="loaded=true" @image-error="imageFailed"/>
         <div v-else class="web-page">
           <div class="publication-content">
-            <h2 ref="publishingHeading" tabindex="-1">Публикация карточки</h2>
-            <p>Ссылка откроется без регистрации. Проверьте JPEG: видимые лица, текст и координаты внутри изображения не удаляются автоматически.</p>
-            <img v-if="image" :src="image" alt="Безопасная JPEG-копия для публикации"
-              @load="loaded=true" @error="imageFailed">
-            <p v-if="imageError" role="alert">{{imageError}}</p>
-            <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
-            <label>Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
-            <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
-              <option :value="1">1 час</option><option :value="24">24 часа</option>
-            </select></label>
-            <label><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
-            <label><input v-model="reviewed" type="checkbox" :disabled="!loaded||busy"
-                data-testid="public-card-publish-review">Я просмотрел(а) именно эту копию и разрешаю её внешний просмотр по ссылке</label>
-            <p v-if="checkingSource" role="status">Проверяем доступ к публикации…</p>
-            <template v-else-if="sourceError">
-              <p role="alert">{{sourceError}}</p>
-              <button type="button" :disabled="busy" @click="verifySource">Повторить проверку</button>
+            <h2 ref="publishingHeading" tabindex="-1">{{link?'Публичная ссылка':'Публикация фотографии'}}</h2>
+            <p v-if="checkingPublication" role="status">Проверяем публикацию…</p>
+            <template v-else-if="link">
+              <label>Ссылка<input ref="confirmedLink" :value="link" readonly
+                data-testid="public-card-published-url" @focus="($event.target as HTMLInputElement).select()"></label>
+              <div class="link-actions">
+                <button type="button" @click="copyLink">Копировать ссылку</button>
+              </div>
             </template>
-            <button type="button" :disabled="!reviewed||!loaded||busy||!sourceAllowed||!publicName.trim()"
-              class="primary-action" data-testid="public-card-publish" @click="publish">Опубликовать безопасную копию</button>
+            <template v-else>
+              <p v-if="sourceError" role="alert">{{sourceError}}</p>
+              <button v-if="sourceError" type="button" :disabled="busy" @click="checkPublication">Повторить проверку</button>
+              <p v-if="sourceAllowed">После публикации фотография откроется по ссылке без входа.</p>
+              <img v-if="image" :src="image" alt="Безопасная JPEG-копия для публикации"
+                @load="loaded=true" @error="imageFailed">
+              <p v-else-if="preparing" role="status">Готовим безопасную копию…</p>
+              <p v-if="imageError" role="alert">{{imageError}}</p>
+              <template v-if="sourceAllowed">
+                <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
+                <label>Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
+                <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
+                  <option :value="1">1 час</option><option :value="24">24 часа</option>
+                </select></label>
+                <label><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
+                <p>Проверьте JPEG. Видимые лица, текст и координаты внутри изображения сохраняются в копии.</p>
+                <label><input v-model="reviewed" type="checkbox" :disabled="!loaded||busy"
+                    data-testid="public-card-publish-review">Я проверил(а) фото, название и описание и разрешаю просмотр по ссылке</label>
+              </template>
+            </template>
           </div>
           <div class="publication-content publication-links">
             <p v-if="busy" role="status">Проверяем и сохраняем…</p>
             <p v-if="error" role="alert">{{error}}</p>
             <p v-if="notice" role="status">{{notice}}</p>
-            <template v-if="link">
-              <label>Ссылка<input ref="confirmedLink" :value="link" readonly
-                data-testid="public-card-published-url" @focus="($event.target as HTMLInputElement).select()"></label>
-              <div class="link-actions">
-                <a :href="link" target="_blank" rel="noopener noreferrer"
-                  data-testid="public-card-open-link">Открыть карточку</a>
-                <button type="button" @click="copyLink">Копировать ссылку</button>
-              </div>
-            </template>
             <ul v-if="rows.length">
               <li v-for="row in rows" :key="row.id">
                 <span>{{row.id.slice(0,8)}} · {{row.state==='active'&&!listConfirmed?'Ожидает проверки':states[row.state]}}</span>
@@ -274,11 +299,12 @@ onUnmounted(()=>{
           </div>
         </div>
         <div class="web-bottom">
-          <button type="button" :disabled="section==='preview'" aria-label="Назад к предпросмотру" @click="section='preview'">‹</button>
-          <button type="button" :disabled="section==='publish'" aria-label="К настройкам публикации" @click="showPublishing">›</button>
-          <small>In-App Browser</small>
-          <button v-if="section==='preview'" type="button" class="publish-entry" @click="showPublishing">Настроить публикацию</button>
-          <button v-else type="button" aria-label="Закрыть публичную карточку" @click="emit('close')">✕</button>
+          <button v-if="section==='publish'" type="button" @click="section='preview'">Предпросмотр</button>
+          <button v-else type="button" @click="showPublishing">К публикации</button>
+          <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer"
+            class="primary-action" data-testid="public-card-open-link">Открыть публичную карточку</a>
+          <button v-else-if="section==='publish'" type="button" :disabled="!canPublish"
+            class="primary-action" data-testid="public-card-publish" @click="publish">Опубликовать карточку</button>
         </div>
       </section>
     </dialog>
@@ -295,9 +321,9 @@ onUnmounted(()=>{
 .web-preview,.web-page{flex:1;min-height:0;min-width:0}
 .web-page{overflow:hidden auto;overscroll-behavior:contain;background:#121212;color:#f3f3f3}
 .web-bottom{min-height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 15px env(safe-area-inset-bottom,0px);background:#202020;color:#aaa}
-.web-bottom button{border:0;background:none;color:#eee;font-size:23px}
-.web-bottom button:disabled{opacity:.35}
-.web-bottom button.publish-entry{font-size:12px;font-weight:700;text-align:right}
+.web-bottom button{border:0;background:none;color:#eee;font-size:12px;font-weight:650;padding:10px 0}
+.web-bottom .primary-action{padding:10px 12px;border-radius:6px;font-size:12px;text-decoration:none;text-align:center}
+.web-bottom button:disabled{opacity:.45}
 .publication-content{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 16px}
 .publication-content h2,.publication-content p{margin:0;line-height:1.5}
 .publication-content h2{font-size:16px}
@@ -309,7 +335,7 @@ onUnmounted(()=>{
 .publication-content input[type=checkbox]{width:18px;height:18px;flex:0 0 18px;accent-color:#1ed760}
 .publication-content button,.link-actions a{padding:10px;border:0;border-radius:6px;background:#383838;color:#f3f3f3;font-size:13px}
 .publication-content button:disabled{opacity:.45}
-.publication-content .primary-action{background:#1ed760;color:#122115;text-align:center;font-weight:750}
+.web-bottom .primary-action{background:#1ed760;color:#122115;text-align:center;font-weight:750}
 .publication-links:empty{display:none}
 .publication-content ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .publication-content li,.link-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
