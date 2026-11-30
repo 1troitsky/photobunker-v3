@@ -61,6 +61,7 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await expect(card.getByText('В работе',{exact:true})).toBeVisible()
     await card.locator('.task-title').click()
     await owner.getByTestId('open-fieldwork-editor').click()
+    await expect(owner).toHaveURL(/\/assignments\/[^/]+\/edit$/)
     const editorPath=new URL(owner.url()).pathname
     await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
     await expect(owner.getByTestId('editor-photo-instructions')).toHaveValue('Front entrance\nSide entrance')
