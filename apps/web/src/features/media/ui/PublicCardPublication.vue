@@ -24,7 +24,7 @@ const props=defineProps<{
   sourceDate?:number
 }>()
 const emit=defineEmits<{close:[]}>()
-const section=ref<'preview'|'publish'>('publish')
+const section=ref<'preview'|'publish'>('preview')
 const dialog=ref<HTMLDialogElement|null>(null)
 const opener=document.activeElement as HTMLElement|null
 const publishingHeading=ref<HTMLElement|null>(null)
@@ -176,7 +176,7 @@ async function checkPublication():Promise<void>{
       }
     }
     await refresh(sessionConfirmed&&!newPublication.value)
-    if(!active||!sessionConfirmed||showActiveLink.value)return
+    if(!active||!sessionConfirmed)return
     const source=await readPublicationSource(props.sourceKind,props.sourceId)
     if(!active)return
     const file=await readPublicPolicyDraft(props.sourceKind,props.sourceId)
@@ -410,7 +410,7 @@ onUnmounted(()=>{
         <div class="web-bottom">
           <button v-if="section==='publish'&&!showActiveLink" type="button" @click="section='preview'">Предпросмотр</button>
           <button v-if="section==='preview'" type="button" @click="showPublishing">К публикации</button>
-          <a v-if="showActiveLink" :href="link" target="_blank" rel="noopener noreferrer"
+          <a v-if="section==='publish'&&showActiveLink" :href="link" target="_blank" rel="noopener noreferrer"
             class="primary-action" data-testid="public-card-open-link">Открыть публичную карточку</a>
           <button v-else-if="section==='publish'" type="button" :disabled="!canPublish"
             class="primary-action" data-testid="public-card-publish" @click="publish">Опубликовать карточку</button>
