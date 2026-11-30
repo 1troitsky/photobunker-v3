@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {flushAssignmentOutbox,readPublicPolicyDraft} from '../../assignments/application/assignment-outbox'
+import {effectiveAssignmentEnvelope,flushAssignmentOutbox,getServerAssignmentForEdit,readPublicPolicyDraft}
+  from '../../assignments/application/assignment-outbox'
+import {openOwnerAssignment} from '../../assignments/infrastructure/assignment-crypto'
 import PublicCard from './PublicCard.vue'
 import {contentEditState,flushContentEdits} from '../../local-storage/application/private-content-revision'
 import {activeSession,reauthenticate} from '../../identity/application/session'
+import {listLocalTeams} from '../../people/application/team-book'
+import {readLocalProfile} from '../../profile/application/local-profile'
 import {
   listPublications,preparePublication,prepareSafePublicJpeg,readPublicationLink,
   readPublicationSource,revokePublication,sendPublication,
@@ -155,6 +159,29 @@ async function refresh(restoreLink=false):Promise<void>{
   }
 }
 
+async function suggestedAssignmentAuthorship(assignmentId:string):Promise<string>{
+  const session=activeSession.value
+  if(!session)return ''
+  const profile=await readLocalProfile().catch(()=>undefined)
+  if(!active||!profile)return ''
+  const name=profile.cardVisibility==='everyone'
+    ?profile.name||(profile.username?'@'+profile.username:''):''
+  let teamName=''
+  if(profile.teamsVisibility==='everyone'){
+    try{
+      const assignment=await getServerAssignmentForEdit(assignmentId)
+      const details=await openOwnerAssignment(session.pkg,assignmentId,assignment.privateEnvelope,
+        effectiveAssignmentEnvelope(assignment))
+      if(details.version===3&&details.teamId){
+        const team=(await listLocalTeams()).find(item=>item.teamId===details.teamId&&item.delivery==='synced')
+        teamName=team?.name??''
+      }
+    }catch{ /* The author can still fill in an allowed value explicitly. */ }
+  }
+  return active?[name,teamName].filter(Boolean).join(' · ')
+    .replace(/[\u0000-\u001f\u007f]+/g,' ').slice(0,120).trim():''
+}
+
 async function checkPublication():Promise<void>{
   checkingPublication.value=true
   policy.value=null
@@ -197,6 +224,7 @@ async function checkPublication():Promise<void>{
       includeTags.value=source.fields.tags
       includeDimensions.value=source.fields.metadata
       if(!source.fields.authorTeam)authorTeam.value=''
+      else if(!authorTeam.value)authorTeam.value=await suggestedAssignmentAuthorship(source.assignmentId)
     }
     if(!source.enabled)
       sourceError.value=!source.assignmentReady
