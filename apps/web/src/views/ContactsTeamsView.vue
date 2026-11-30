@@ -144,7 +144,7 @@ watch(()=>teams.value.find(team=>team.teamId===route.query.teamId),team=>{
 })
 function openTeamCard(team:TeamView,settings=false):void{
   selectedTeamId.value=team.teamId
-  showTeamSettings.value=settings
+  showTeamSettings.value=settings&&team.delivery==='synced'
   teamMenuId.value=null
   teamForm.value=false
 }
@@ -522,7 +522,8 @@ onUnmounted(()=>{
         <button type="button" class="back-link" data-testid="team-profile-back" aria-label="К списку команд" @click="returnToTeams"><PeopleIcon name="back"/></button>
         <strong>Контакты и Команды</strong>
         <button type="button" class="icon-more" style="margin-left:auto" aria-label="Настройки команды"
-          title="Настройки команды" data-testid="team-profile-settings" @click="showTeamSettings=true"><PeopleIcon name="gear"/></button>
+          title="Настройки команды" aria-haspopup="dialog" data-testid="team-profile-settings"
+          :disabled="selectedTeam.delivery!=='synced'" @click="showTeamSettings=true"><PeopleIcon name="gear"/></button>
       </div>
       <section class="profile-hero">
         <div class="team-hero-copy">
@@ -745,7 +746,7 @@ onUnmounted(()=>{
       <div class="sheet-body" data-testid="team-actions-menu">
         <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openTeamCard(menuTeam)"><PeopleIcon name="users"/> Открыть команду</button>
         <button v-else-if="menuJoinedTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openJoinedTeam(menuJoinedTeam.teamId)"><PeopleIcon name="users"/> Открыть команду</button>
-        <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-settings"
+        <button v-if="menuTeam?.delivery==='synced'" type="button" class="sheet-button" data-testid="team-actions-settings"
           @click="openTeamCard(menuTeam,true)"><PeopleIcon name="edit"/> Изменить команду</button>
       </div>
     </PeopleSheet>
