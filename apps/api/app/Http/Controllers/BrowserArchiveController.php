@@ -92,6 +92,57 @@ final class BrowserArchiveController extends Controller
         return $kind==='photo'?'photo_records':'media_files_v1';
     }
 
+    public function target(Request $request,string $kind,string $assetId)
+    {
+        [$account]=$this->identity->actor($request);
+        $entry=DB::table('browser_archive_entries_v1')->where('account_id',$account->id)
+            ->where('kind',$kind)->where('asset_id',$assetId)->first();
+        if(!$entry||$entry->state==='restored'){
+            $asset=DB::table(self::assetTable($kind))->where('account_id',$account->id)
+                ->where('id',$assetId)->where('state','active')
+                ->where('expires_at','>',PhotoSync::nowMs())->first(['id']);
+            abort_unless($asset,404);
+            self::standalone($kind,$assetId);
+        }
+        return $this->identity->json([
+            'entryId'=>$entry?->id,'kind'=>$kind,'assetId'=>$assetId,
+            'revision'=>(int)($entry?->revision??0),'state'=>$entry?->state??'active',
+        ]);
+    }
+
+    private function cleanupDeletedAsset(string $kind,string $assetId):string
+    {
+        $tombstones=$kind==='photo'?'photo_tombstones':'media_tombstones_v1';
+        $key=$kind==='photo'?'photo_id':'media_id';
+        if(!DB::table($tombstones)->where($key,$assetId)->exists())return 'pending_gc';
+        if(config('browser_archive.delete_cleanup_enabled',false)){
+            try{
+                $lifecycle=$kind==='photo'?$this->photos:$this->media;
+                $lifecycle->cleanup($assetId);
+            }catch(\Throwable $error){
+                report($error);
+                // Cleanup keeps the tombstone and placements for an exact retry.
+            }
+        }
+        return DB::table(self::assetTable($kind))->where('id',$assetId)->exists()
+            ?'pending_gc':'verified_absent';
+    }
+
+    public function retryCleanup(Request $request,string $entryId)
+    {
+        abort_unless(config('browser_archive.write_enabled',false)
+            &&config('browser_archive.delete_cleanup_enabled',false),503);
+        $this->identity->origin($request);
+        [$account]=$this->identity->actor($request);
+        $entry=DB::table('browser_archive_entries_v1')->where('account_id',$account->id)
+            ->where('id',$entryId)->where('state','deleting')->first();
+        abort_unless($entry,404);
+        return $this->identity->json([
+            'kind'=>$entry->kind,'assetId'=>$entry->asset_id,
+            'physicalStatus'=>$this->cleanupDeletedAsset($entry->kind,$entry->asset_id),
+        ]);
+    }
+
     /**
      * Keep assignment proof and outstanding signed share grants intact.
      * The owner must revoke active grants separately before archiving.
@@ -149,7 +200,7 @@ final class BrowserArchiveController extends Controller
                 return $this->identity->json([
                     'status'=>'committed',
                     'currentRevision'=>(int)$event->to_revision,
-                    'result'=>json_decode($event->result_json,true,16,JSON_THROW_ON_ERROR),
+                    'result'=>$this->inspectionResult($event->result_json),
                 ]);
             }
             $entry=DB::table('browser_archive_entries_v1')
@@ -166,6 +217,20 @@ final class BrowserArchiveController extends Controller
                 'result'=>null,
             ]);
         },3);
+    }
+
+    private function inspectionResult(string $json):array
+    {
+        $result=json_decode($json,true,16,JSON_THROW_ON_ERROR);
+        if($result['state']==='deleting'){
+            $tombstoneTable=$result['kind']==='photo'?'photo_tombstones':'media_tombstones_v1';
+            $tombstoneKey=$result['kind']==='photo'?'photo_id':'media_id';
+            if(!DB::table(self::assetTable($result['kind']))->where('id',$result['assetId'])->exists()
+                &&DB::table($tombstoneTable)->where($tombstoneKey,$result['assetId'])->exists()){
+                $result['physicalStatus']='verified_absent';
+            }
+        }
+        return $result;
     }
 
     public function mutate(Request $request)
@@ -190,7 +255,7 @@ final class BrowserArchiveController extends Controller
             C::uuid($c,$name);
         $hash=hash('sha256',$body['command']);
 
-        return DB::transaction(function()use($account,$device,$body,$c,$hash){
+        [$result,$status]=DB::transaction(function()use($account,$device,$body,$c,$hash){
             $actor=DB::table('identity_accounts')->where('id',$account->id)
                 ->lockForUpdate()->first();
             abort_unless($actor&&$actor->status==='ready',401);
@@ -202,7 +267,7 @@ final class BrowserArchiveController extends Controller
                     &&hash_equals($old->account_signature,$body['signature']),409);
                 $replayed=json_decode($old->result_json,true,16,JSON_THROW_ON_ERROR);
                 $replayed['unchanged']=true;
-                return $this->identity->json($replayed);
+                return [$replayed,200];
             }
 
             $now=PhotoSync::nowMs();
@@ -300,7 +365,11 @@ final class BrowserArchiveController extends Controller
                 'result_json'=>json_encode($result,JSON_THROW_ON_ERROR),
                 'created_at'=>now(),
             ]);
-            return $this->identity->json($result,201);
+            return [$result,201];
         },3);
+        if($result['state']==='deleting'){
+            $result['physicalStatus']=$this->cleanupDeletedAsset($c['kind'],$c['assetId']);
+        }
+        return $this->identity->json($result,$status);
     }
 }

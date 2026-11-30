@@ -1,0 +1,58 @@
+/* Startup markup uses the first slide and loading state from docs/ux/welcome/loader. */
+.welcome-startup {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+  padding: max(10px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+  color-scheme: dark;
+  background: #121212;
+  color: #f2f2f2;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+.welcome-startup, .welcome-startup * { box-sizing: border-box; }
+.welcome-startup .welcome-view { width: 100%; max-width: 540px; margin: auto; display: flex; flex-direction: column; gap: 23px; padding: 58px 0 26px; }
+.welcome-startup .welcome-brand { display: flex; flex-direction: column; align-items: center; gap: 5px; margin-bottom: 8px; }
+.welcome-startup .welcome-logo { width: 68px; height: 68px; border: 1px solid #454e45; background: linear-gradient(140deg,#2b382b,#171e18); border-radius: 17px; display: grid; place-items: center; box-shadow: 0 9px 25px #0003; }
+.welcome-startup .welcome-logo svg { width: 46px; height: 46px; color: #f3fff4; }
+.welcome-startup .welcome-brand-name { font-size: 25px; font-weight: 800; letter-spacing: -.055em; line-height: 1.2; }
+.welcome-startup .welcome-loading { min-height: 86px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.welcome-startup .welcome-loading-spinner { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #3b493d; border-top-color: #1ed760; border-right-color: #1ed760; animation: welcome-startup-turn .95s linear infinite; box-shadow: 0 0 16px #1ed7601b; }
+.welcome-startup .welcome-loading-text { font-size: 12px; line-height: 1.4; font-weight: 650; letter-spacing: .015em; color: #c8d7cc; }
+@keyframes welcome-startup-turn { to { transform: rotate(360deg); } }
+.welcome-startup .carousel { isolation: isolate; position: relative; height: 312px; --slide-accent: #1ada62; }
+.welcome-startup .carousel::before { content: ''; position: absolute; z-index: -1; inset: 0 0; background: radial-gradient(ellipse 65% 67% at 50% 48%,color-mix(in srgb,var(--slide-accent) 12%,transparent),transparent 78%); filter: blur(17px); opacity: .82; }
+.welcome-startup .carousel-body { display: flex; flex-direction: column; align-items: center; padding: 0 8px; }
+.welcome-startup .carousel-art { height: 136px; display: flex; align-items: center; justify-content: center; }
+.welcome-startup .carousel-art svg { width: 160px; height: 125px; stroke: var(--slide-accent); stroke-width: 3.2; filter: drop-shadow(0 0 12px color-mix(in srgb,var(--slide-accent) 22%,transparent)); }
+.welcome-startup .carousel-copy { width: 100%; max-width: 500px; text-align: center; }
+.welcome-startup .carousel-copy h2 { margin: 4px auto 8px; line-height: 1.15; font-size: clamp(20px,3vw,23px); font-weight: 800; letter-spacing: -.042em; color: #f3f4f1; }
+.welcome-startup .carousel-copy p { margin: 0 auto; max-width: 465px; font-size: 12px; line-height: 1.5; color: #b8c1b9; }
+.welcome-startup .carousel-dots { display: flex; justify-content: center; gap: 1px; margin-top: 7px; }
+.welcome-startup .carousel-dot { width: 25px; height: 26px; display: grid; place-items: center; }
+.welcome-startup .carousel-dot::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #596259; }
+.welcome-startup .carousel-dot.active::after { background: #1ed760; transform: scale(1.28); }
+@media (max-width: 470px) {
+  .welcome-startup .welcome-view { gap: 20px; padding: 56px 0 22px; }
+  .welcome-startup .welcome-logo { width: 65px; height: 65px; }
+  .welcome-startup .welcome-logo svg { width: 44px; height: 44px; }
+  .welcome-startup .welcome-brand-name { font-size: 23px; }
+  .welcome-startup .carousel { height: 314px; }
+  .welcome-startup .carousel-art { height: 132px; }
+  .welcome-startup .carousel-art svg { width: 151px; height: 118px; }
+  .welcome-startup .carousel-copy h2 { font-size: 21px; margin-top: 2px; margin-bottom: 7px; }
+  .welcome-startup .carousel-copy p { font-size: 11.5px; line-height: 1.47; }
+  .welcome-startup .carousel-dots { margin-top: 6px; }
+}
+@media (max-width: 350px) {
+  .welcome-startup .welcome-view { gap: 17px; padding: 50px 0 0; }
+  .welcome-startup .carousel { height: 302px; }
+  .welcome-startup .carousel-art { height: 119px; }
+  .welcome-startup .carousel-art svg { width: 142px; height: 108px; }
+  .welcome-startup .carousel-copy h2 { font-size: 19px; }
+  .welcome-startup .carousel-copy p { font-size: 11px; line-height: 1.42; }
+  .welcome-startup .carousel-dots { margin-top: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-startup .welcome-loading-spinner { animation: none; border-color: #51715c; border-top-color: #1ed760; }
+}

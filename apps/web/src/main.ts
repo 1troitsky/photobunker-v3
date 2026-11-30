@@ -8,6 +8,7 @@ import { ensureOwnExchangeKey } from './features/sharing/key-directory'
 import { attachShareLifecycle, flushRecipientGrants } from './features/sharing/grant-flow'
 import { attachAssignmentLifecycle, flushAssignmentOutbox } from './features/assignments/application/assignment-outbox'
 import { activeSession, resumeExistingDevice, sessionBootstrapPending } from './features/identity/application/session'
+import {flushContentEdits} from './features/local-storage/application/private-content-revision'
 import { attachOutboxLifecycle, flushOutbox } from './features/photo-sync/application/p1-photo'
 import { refreshRetentionHint } from './features/media/application/retention-hint'
 import { attachMediaRetryCoordinator } from './features/media/application/media-retry-coordinator'
@@ -38,6 +39,8 @@ attachShareLifecycle()
 attachAssignmentLifecycle()
 attachMediaRetryCoordinator()
 attachNotificationSyncLifecycle()
+window.addEventListener('online',()=>{void flushContentEdits().catch(()=>{})})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void flushContentEdits().catch(()=>{})})
 watch(activeSession, s => {
   // Welcome Loader 1.6 ends on a *locally decrypted, authenticated device*
   // rather than waiting for a remote login challenge to finish. Offline and
@@ -50,6 +53,7 @@ watch(activeSession, s => {
     void flushOutbox()
     void flushRecipientGrants()
     void flushAssignmentOutbox()
+    void flushContentEdits().catch(()=>{})
     void ensureOwnExchangeKey().catch(() => { /* explicit UI retry */ })
   }
 },{flush:'sync'})

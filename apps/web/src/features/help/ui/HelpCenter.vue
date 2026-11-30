@@ -6,10 +6,10 @@ import type { HelpLocale, HelpPage } from '../domain/help-content'
 import { prepareSupportDraft, SUPPORT_TOPICS, SUPPORT_TOPICS_EN } from '../application/support-draft'
 
 /** Embeddable S21: no Shell, routing, storage, API or global event listeners. */
-const props = withDefaults(defineProps<{ locale?: HelpLocale }>(), { locale: 'ru' })
+const props = withDefaults(defineProps<{ locale?: HelpLocale; initialPage?: 'home'|'terms' }>(), { locale: 'ru', initialPage:'home' })
 const emit = defineEmits<{ back: [] }>()
-const page = ref<HelpPage>('home')
-const stack = ref<HelpPage[]>([])
+const page = ref<HelpPage>(props.initialPage)
+const stack = ref<HelpPage[]>(props.initialPage==='home'?[]:['home'])
 const homeQuery = ref('')
 const faqQuery = ref('')
 const topic = ref<string>(SUPPORT_TOPICS[0])

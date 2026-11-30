@@ -140,6 +140,7 @@ final class AssignmentCreationMeterTest extends TestCase
 
     public function test_paid_grace_reverts_to_free_without_deleting_creation_meter():void
     {
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-11-02T12:00:00Z'));
         $a=$this->account();
         $this->trusted($a,'pro');
         for($i=0;$i<5;$i++)$this->meter($a);

@@ -3,6 +3,8 @@
   color: #f3f3f3;
   background: #121212;
   font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   --background: #121212;
   --header: #181818;
   --surface: #202020;
@@ -10,12 +12,61 @@
   --accent: #1ed760;
 }
 * { box-sizing: border-box; }
-html, body, #app { margin: 0; width: 100%; height: 100%; min-width: 320px; }
-body { overflow: hidden; font-size: 13px; }
+html, body, #app { margin: 0; width: 100%; height: 100%; min-width: 0; }
+html, body { overflow: hidden; overscroll-behavior-x: none; }
+body {
+  font-size: 13px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+:where(input, textarea, [contenteditable="true"], [data-selectable], pre, code) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+#app, button, a[href], dialog, [role="dialog"] { touch-action: manipulation; }
+
+/* Avoid iOS magnification on focus while keeping document pinch zoom available. */
+@media (any-pointer: coarse) {
+  :is(#app, body :is([role="dialog"], dialog)) :is(
+    input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="password"],
+    [type="number"], [type="tel"], [type="url"], [type="date"], [type="datetime-local"], [type="time"]),
+    textarea, select
+  ) {
+    font-size: max(1rem, calc(16px / var(--field-scale, 1))) !important;
+  }
+
+  /* Native date controls can have a wider intrinsic size in iOS. */
+  input:is([type="date"], [type="datetime-local"], [type="time"]) {
+    -webkit-appearance: none;
+    appearance: none;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  input::-webkit-date-and-time-value {
+    min-inline-size: 0;
+    text-align: start;
+  }
+  .shell-main :is(input, textarea, select), :is([role="dialog"], dialog) :is(input, textarea, select) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+}
 a { color: inherit; }
 a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
-.shell { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--background); }
-.shell-main { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.shell {
+  position: relative;
+  inset-block-start: var(--keyboard-viewport-top, 0px);
+  height: calc(100% - var(--keyboard-viewport-top, 0px) - var(--keyboard-inset, 0px));
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  background: var(--background);
+}
+.shell-main { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; background: var(--background); }
+.shell-main-camera { overflow: hidden; }
+#camera-mode-slot { flex: none; }
 .foundation-content { max-width: 720px; margin: auto; padding: 28px 16px; }
 .foundation-content h1 { font-size: 27px; margin: 0; font-weight: 780; letter-spacing: -.035em; }
 .subtitle, .muted { color: #a3a3a3; }
@@ -1003,7 +1054,7 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 
 /* Approved device-local Appearance controls: root tokens, no media pixel inversion. */
 :root{--ui-text-scale:1}
-.shell-main{zoom:var(--ui-text-scale)}
+.shell-main{--field-scale:var(--ui-text-scale);zoom:var(--field-scale)}
 /* Assignment Fieldwork 5.0: media-only-confirmed progress and card geometry.
    Owner-approved docs/ux/assignments/v5, reused in the actual E2EE list.
    No fake local queue receipts, fabricated archive or inferred team ownership. */
@@ -1212,7 +1263,7 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 .camera-mode-tabs{height:46px;margin-bottom:0;background:#151515;border-bottom:1px solid #303030}
 .camera-fieldwork .camera-mode-tabs button{height:46px;min-height:46px}
 .camera-stage{position:relative;width:100%;height:clamp(260px,
-  calc(100dvh - 64px - 82px - env(safe-area-inset-bottom,0px) - 46px - 124px),
+  calc(100dvh - var(--header-height, 64px) - var(--dock-height, 82px) - 46px - 124px),
   760px);
   min-height:0;padding:8px;overflow:hidden;background:#0a0c0b;
   display:grid;place-items:center}

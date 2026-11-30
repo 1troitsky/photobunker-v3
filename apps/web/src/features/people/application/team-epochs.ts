@@ -1,3 +1,4 @@
+import {readOwnerContent,readTeamMemberContent,type SignedRevision} from '../../local-storage/application/private-content-revision'
 import Dexie, { type Table } from 'dexie'
 import { activeSession, requireSession } from '../../identity/application/session'
 import type { Session } from '../../identity/application/session'
@@ -7,7 +8,7 @@ import {
   exchangeKey, exportECDHPublic,
 } from '../../identity/infrastructure/crypto'
 import { pinnedPeer, ensureOwnExchangeKey } from '../../sharing/key-directory'
-import { listLocalTeams } from './team-book'
+import { listLocalTeams,validTeamProfile } from './team-book'
 import { listOwnerEpochRoster } from './team-epoch-invitations'
 import {
   listOwnerTeamRoster, verifiedTeamMembershipHistory, openJoinedTeam,
@@ -56,6 +57,7 @@ type OwnerEpoch={
 type RecipientEpoch=OwnerEpoch & {
   effectiveRole:TeamRole
   latestRoleEvent:{contract:string;signature:string}|null
+    profileRevision?:SignedRevision|null
   recipient?:{accountId:string;role:TeamRole;recipientKeyDigest:string;envelope:RecipientEnvelope}
 }
 type EpochOperation={
@@ -510,6 +512,7 @@ export async function openVerifiedCurrentEpochMember(
     additionalData:enc.encode(info),tagLength:128,
   },wrap,unb64(grant.envelope.ciphertext,48)))
   let plaintext:ArrayBuffer
+  let edited:{name:string;description:string}|undefined
   try{
     if(raw.length!==32)throw Error('teams.invalid_member_epoch_dek')
     const dek=await crypto.subtle.importKey('raw',raw,
@@ -518,9 +521,11 @@ export async function openVerifiedCurrentEpochMember(
       name:'AES-GCM',iv:unb64(c.privateEnvelope.iv,12),
       additionalData:profileAad(c),tagLength:128,
     },dek,unb64(c.privateEnvelope.ciphertext))
+    edited=await readTeamMemberContent(response.profileRevision,teamId,c.ownerAccountId,
+      chain.root.contractHash,pin.accountSpki,c.toEpoch,dek)
   }finally{raw.fill(0)}
   let profile:{name:string;description:string}
-  try{profile=JSON.parse(dec.decode(plaintext)) as typeof profile}
+  try{profile=edited??JSON.parse(dec.decode(plaintext)) as typeof profile}
   catch{throw Error('teams.member_epoch_profile_invalid')}
   if(!profile||typeof profile.name!=='string'||!profile.name
     ||profile.name.trim()!==profile.name||profile.name.length>64
@@ -624,8 +629,9 @@ export async function withCurrentOwnerTeamDEK<T>(
     try{profile=JSON.parse(dec.decode(plaintext)) as typeof profile}
     catch{throw Error('teams.owner_current_profile_unreadable')}
     const view=local.find(x=>x.teamId===teamId)
-    if(!view||profile.name!==view.name
-      ||profile.description!==view.description)
+    const edited=await readOwnerContent('team',teamId,false)
+    if(!view||!validTeamProfile(profile)||!edited&&(profile.name!==view.name
+      ||profile.description!==view.description))
       throw Error('teams.owner_current_profile_mismatch')
     same(s)
     return await action(bytes,{
@@ -711,6 +717,7 @@ export async function openAnyJoinedTeam(invite:TeamInvitation):Promise<JoinedTea
     additionalData:enc.encode(info),tagLength:128,
   },key,unb64(r.envelope.ciphertext,48)))
   let plaintext:ArrayBuffer
+  let edited:{name:string;description:string}|undefined
   try{
     if(raw.length!==32)throw Error('teams.invalid_member_epoch_dek')
     const dek=await crypto.subtle.importKey('raw',raw,
@@ -719,9 +726,11 @@ export async function openAnyJoinedTeam(invite:TeamInvitation):Promise<JoinedTea
       name:'AES-GCM',iv:unb64(c.privateEnvelope.iv,12),
       additionalData:profileAad(c),tagLength:128,
     },dek,unb64(c.privateEnvelope.ciphertext))
+    edited=await readTeamMemberContent(response.profileRevision,invite.teamId,c.ownerAccountId,
+      chain.root.contractHash,peer.accountSpki,c.toEpoch,dek)
   }finally{raw.fill(0)}
   let profile:{name:string;description:string}
-  try{profile=JSON.parse(dec.decode(plaintext)) as typeof profile}
+  try{profile=edited??JSON.parse(dec.decode(plaintext)) as typeof profile}
   catch{throw Error('teams.member_epoch_profile_invalid')}
   if(!profile||typeof profile.name!=='string'
     ||!profile.name||profile.name.trim()!==profile.name||profile.name.length>64

@@ -8,6 +8,8 @@ import type { SignedCaptureBinding } from '../../assignments/application/assignm
 import { preparePhotoMetadata, parsePhotoMetadata } from '../domain/capture-metadata'
 import { newSignedExpiry } from '../../media/application/retention-hint'
 import type { CaptureMetadataInput, PhotoMetadata } from '../domain/capture-metadata'
+import {readOwnerContent} from '../../local-storage/application/private-content-revision'
+import {normalizeManualCoordinates,prepareMediaPrivateFields,type ManualCoordinates} from '../../media/domain/media-crypto'
 
 export type {
   GPSFix as EncryptedGpsPoint,CaptureMetadataInput as PrivateCaptureFields,
@@ -123,6 +125,14 @@ export async function listLocalPhotos():Promise<StoredPhoto[]> {
   const s=requireSession()
   return db.photos.where('accountId').equals(s.accountId).reverse().sortBy('createdAt')
 }
+/** Call only after an authenticated permanent-delete receipt. */
+export async function forgetDeletedPhoto(photoId:string):Promise<void>{
+  const s=requireSession()
+  await db.transaction('rw',db.photos,async()=>{
+    requireSame(s)
+    await db.photos.delete(s.accountId+'/'+photoId)
+  })
+}
 
 function serverManifest(m:CipherManifest):Omit<CipherManifest,'backend'|'storageKey'> {
   const {backend: _backend,storageKey:_storageKey,...server}=m
@@ -214,8 +224,32 @@ async function parsePrivateMetadata(blob:Blob):Promise<PhotoMetadata>{
   return parsePhotoMetadata(content)
 }
 
+export type PhotoDetailsEdit={
+  fileName:string;description:string;category:string;tags:string[]
+  coordinates:ManualCoordinates|null|'capture'
+}
+type PhotoDetails=PhotoMetadata&{fileName?:string;coordinates?:ManualCoordinates}
+async function withPhotoEdits(photoId:string,base:PhotoMetadata,fresh:boolean):Promise<PhotoDetails>{
+  if(base.assignmentCapture?.ownerAccountId!==requireSession().accountId)return base
+  let edit:PhotoDetailsEdit|undefined
+  try{edit=await readOwnerContent<PhotoDetailsEdit>('photo',photoId,fresh)}
+  catch(e){
+    if(e instanceof Error&&/^api\.http_(401|403|404|409|410)$/.test(e.message))return base
+    throw e
+  }
+  if(!edit)return base
+  if(typeof edit.fileName!=='string'||!edit.fileName.toLowerCase().endsWith('.jpg')
+    ||edit.fileName.length>160||/[\x00-\x1f\x7f/\\]/u.test(edit.fileName)
+    ||typeof edit.description!=='string'||typeof edit.category!=='string'||!Array.isArray(edit.tags))
+    throw Error('photo.invalid_detail_revision')
+  const fields=prepareMediaPrivateFields({category:edit.category,description:edit.description,tags:edit.tags})
+  return {...base,fileName:edit.fileName,category:fields.category,description:fields.description,tags:fields.tags,
+    gps:edit.coordinates==='capture'?base.gps:undefined,
+    coordinates:edit.coordinates&&edit.coordinates!=='capture'?normalizeManualCoordinates(edit.coordinates):undefined}
+}
+
 /** Decrypt private metadata only on the identity owner's device. */
-export async function readLocalPhotoMetadata(photoId:string):Promise<PhotoMetadata>{
+export async function readLocalPhotoMetadata(photoId:string,fresh=false):Promise<PhotoDetails>{
   const session=requireSession()
   const row=await db.photos.get(session.accountId+'/'+photoId)
   if(!row||row.expiresAt<=Date.now())throw new Error('photo.not_available')
@@ -226,15 +260,17 @@ export async function readLocalPhotoMetadata(photoId:string):Promise<PhotoMetada
   const plaintext=await decryptAsset(asset.manifest,asset.blob,key,scope(),
     ()=>requireSame(session))
   requireSame(session)
-  return parsePrivateMetadata(plaintext)
+  return withPhotoEdits(photoId,await parsePrivateMetadata(plaintext),fresh)
 }
 
-export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null}
-export async function listCloudPhotos(after?:string):Promise<{items:CloudPhoto[];nextCursor:string|null}> {
+export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null;assignmentId?:string}
+export async function listCloudPhotos(after?:string,assignmentId?:string):Promise<{items:CloudPhoto[];nextCursor:string|null}> {
   const s=requireSession()
   if(!s.online)throw new Error('identity.offline')
-  const query=after?'?after='+encodeURIComponent(after):''
-  return jsonApi('/photos/v1'+query)
+  const query=new URLSearchParams()
+  if(after)query.set('after',after)
+  if(assignmentId)query.set('assignmentId',assignmentId)
+  return jsonApi('/photos/v1'+(query.size?'?'+query.toString():''))
 }
 
 type CloudManifest={
@@ -270,6 +306,6 @@ export async function readCloudPhoto(photoId:string):Promise<Blob>{
   return readCloudAsset(photoId,'master')
 }
 
-export async function readCloudPhotoMetadata(photoId:string):Promise<PhotoMetadata>{
-  return parsePrivateMetadata(await readCloudAsset(photoId,'metadata'))
+export async function readCloudPhotoMetadata(photoId:string):Promise<PhotoDetails>{
+  return withPhotoEdits(photoId,await parsePrivateMetadata(await readCloudAsset(photoId,'metadata')),true)
 }

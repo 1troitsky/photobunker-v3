@@ -2,6 +2,8 @@ import {activeSession,requireSession} from '../../identity/application/session'
 import {jsonApi} from '../../identity/infrastructure/api'
 import {importSigner,sign} from '../../identity/infrastructure/crypto'
 import type {CatalogItem} from './catalog'
+import {forgetDeletedPhoto} from '../../photo-sync/application/p1-photo'
+import {forgetDeletedMedia} from '../../media/application/media-outbox'
 import {
   getPendingArchiveAction,savePendingArchiveAction,
   clearAcknowledgedArchiveAction,
@@ -26,6 +28,41 @@ export type ArchiveAck={
   state:'archived'|'restored'|'deleting';revision:number
   archiveUntilMs:number|null;expiresAt:number
   physicalStatus:string;unchanged:boolean
+}
+type ArchiveIdentity=Pick<ArchiveEntry,'kind'|'assetId'|'revision'>
+export type ArchiveTarget=ArchiveIdentity&{
+  entryId:string|null
+  state:ArchiveEntry['state']|'active'
+}
+export async function readArchiveTarget(key:string):Promise<ArchiveTarget>{
+  const session=requireSession()
+  const [kind,assetId]=key.split(':')
+  if((kind!=='photo'&&kind!=='media')||!assetId)throw Error('browser.archive_invalid_intent')
+  const result=await jsonApi<ArchiveTarget>(
+    '/browser/v1/archive/target/'+kind+'/'+encodeURIComponent(assetId),
+  )
+  if(activeSession.value!==session)throw Error('identity.changed')
+  if(result.kind!==kind||result.assetId!==assetId
+    ||!Number.isSafeInteger(result.revision)||result.revision<0
+    ||!['active','restored','archived','deleting'].includes(result.state))
+    throw Error('browser.archive_invalid_response')
+  return result
+}
+export async function retryArchiveCleanup(entry:Pick<ArchiveEntry,'kind'|'assetId'|'entryId'>):Promise<boolean>{
+  const session=requireSession()
+  const result=await jsonApi<{kind:string;assetId:string;physicalStatus:string}>(
+    '/browser/v1/archive/'+encodeURIComponent(entry.entryId)+'/cleanup','POST',{},
+  )
+  if(activeSession.value!==session)throw Error('identity.changed')
+  if(result.kind!==entry.kind||result.assetId!==entry.assetId
+    ||!['pending_gc','verified_absent'].includes(result.physicalStatus))
+    throw Error('browser.archive_invalid_ack')
+  await forgetDeletedCopy(entry.kind,entry.assetId)
+  return result.physicalStatus==='verified_absent'
+}
+async function forgetDeletedCopy(kind:ArchiveEntry['kind'],id:string):Promise<void>{
+  if(kind==='photo')await forgetDeletedPhoto(id)
+  else await forgetDeletedMedia(id)
 }
 
 /** Owner-scoped server index, not evidence of physical S3 deletion. */
@@ -60,6 +97,8 @@ async function postPending(pending:ArchivePending):Promise<ArchiveAck>{
   })
   if(activeSession.value!==session)throw Error('identity.changed')
   validateAck(pending,response)
+  if(pending.action==='delete')
+    await forgetDeletedCopy(pending.kind,pending.assetId)
   // The same exact command/signature may return unchanged:true (Lost ACK),
   // but a new command with the same expectedRevision MUST NOT be substituted.
   await clearAcknowledgedArchiveAction(pending.operationId)
@@ -100,6 +139,8 @@ export async function inspectPendingArchiveAction():Promise<ArchivePendingInspec
   if(answer.status==='committed'){
     if(!answer.result)throw Error('browser.archive_invalid_inspection')
     validateAck(pending,answer.result)
+    if(pending.action==='delete')
+      await forgetDeletedCopy(pending.kind,pending.assetId)
     await clearAcknowledgedArchiveAction(pending.operationId)
   }else{
     if(answer.result!==null
@@ -139,7 +180,7 @@ export {getPendingArchiveAction}
  * BEFORE network POST. Different intents cannot overtake a pending delete.
  */
 export async function signedArchiveAction(
-  item:CatalogItem|ArchiveEntry,action:ArchiveAction,
+  item:CatalogItem|ArchiveIdentity,action:ArchiveAction,
 ):Promise<ArchiveAck>{
   const session=requireSession()
   if(!session.online||typeof navigator!=='undefined'&&navigator.onLine===false)

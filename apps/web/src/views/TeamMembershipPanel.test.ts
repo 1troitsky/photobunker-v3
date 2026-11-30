@@ -42,6 +42,7 @@ const PEER_B='22222222-bbbb-4222-8222-222222222222'
 let app:App|undefined,host:HTMLDivElement
 const teams=ref<TeamView[]>([])
 const contacts=ref<ConfirmedContact[]>([])
+const teamContext=ref<string>()
 function session(accountId=ACCOUNT):Session{
   return {
     accountId,deviceId:'22222222-2222-4222-8222-222222222222',
@@ -63,18 +64,16 @@ async function settle():Promise<void>{
 }
 async function mount():Promise<void>{
   app=createApp({render:()=>h(TeamMembershipPanel,{
-    ownedTeams:teams.value,contacts:contacts.value,
+    ownedTeams:teams.value,contacts:contacts.value,initialTeamId:teamContext.value,
   })})
   app.mount(host);await settle()
 }
 function choose(id:string):void{
-  const input=host.querySelector<HTMLSelectElement>('#team-member-selector')
-  if(!input)throw Error('missing team selector')
-  input.value=id
-  input.dispatchEvent(new Event('change',{bubbles:true}))
+  teamContext.value=id
 }
 beforeEach(()=>{
   host=document.createElement('div');document.body.append(host)
+  teamContext.value=undefined
   activeSession.value=session()
   teams.value=[
     {teamId:TEAM_A,name:'A',description:'',memberCount:1,delivery:'synced'},
@@ -118,7 +117,7 @@ describe('Approved Team member action sheet',()=>{
     host.querySelector<HTMLButtonElement>(
       '[data-testid="team-owner-actions"]')!.click()
     await settle()
-    const sheet=host.querySelector('[data-testid="team-member-sheet"]')!
+    const sheet=document.querySelector('[data-testid="team-member-sheet"]')!
     expect(sheet.getAttribute('aria-modal')).toBe('true')
     expect(sheet.querySelector<HTMLSelectElement>(
       '[data-testid="team-member-sheet-role"]')?.disabled).toBe(true)
@@ -129,7 +128,7 @@ describe('Approved Team member action sheet',()=>{
     sheet.querySelector<HTMLButtonElement>(
       '[data-testid="team-member-sheet-close"]')!.click()
     await settle()
-    expect(host.querySelector('[data-testid="team-member-sheet"]')).toBeNull()
+    expect(document.querySelector('[data-testid="team-member-sheet"]')).toBeNull()
   })
   it('opens the contextual member sheet without changing signed membership',async()=>{
     mocks.roster.mockResolvedValue([member(PEER_A)])
@@ -140,7 +139,7 @@ describe('Approved Team member action sheet',()=>{
     row.querySelector<HTMLButtonElement>(
       '[data-testid="team-member-actions"]')!.click()
     await settle()
-    const sheet=host.querySelector('[data-testid="team-member-sheet"]')!
+    const sheet=document.querySelector('[data-testid="team-member-sheet"]')!
     expect(sheet.textContent).toContain(PEER_A)
     expect(sheet.querySelector<HTMLSelectElement>(
       '[data-testid="team-member-sheet-role"]')?.value)
@@ -163,11 +162,10 @@ describe('Signed Team mutation target isolation',()=>{
     const add=Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
       .find(x=>x.textContent?.includes('Добавить участника'))!
     add.click();await settle()
-    const peer=host.querySelector<HTMLSelectElement>('#team-invite-contact')!
-    peer.value=PEER_A
-    peer.dispatchEvent(new Event('change',{bubbles:true}))
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="team-invite-contact-'+PEER_A+'"]')!.click()
     await settle()
-    host.querySelector<HTMLButtonElement>(
+    document.querySelector<HTMLButtonElement>(
       '[data-testid="team-invite-submit"]')!.click()
     await settle()
     choose(TEAM_B);await settle()
@@ -188,7 +186,7 @@ describe('Signed Team mutation target isolation',()=>{
     row.querySelector<HTMLButtonElement>(
       '[data-testid="team-member-actions"]')!.click()
     await settle()
-    const sheet=host.querySelector('[data-testid="team-member-sheet"]')!
+    const sheet=document.querySelector('[data-testid="team-member-sheet"]')!
     const role=sheet.querySelector<HTMLSelectElement>(
       '[data-testid="team-member-sheet-role"]')!
     role.value='curator'
@@ -242,8 +240,7 @@ describe('Verified Team roster / account isolation',()=>{
     await settle()
     expect(host.querySelector('[data-testid="team-member-'+PEER_A+'"]'))
       .toBeNull()
-    expect(host.querySelector<HTMLSelectElement>('#team-member-selector')?.value)
-      .toBe('')
+    expect(host.querySelector('[data-testid="team-owner-member"]')).toBeNull()
     expect(host.textContent).not.toContain(PEER_A)
   })
   it('does not render a previous cryptographic account roster after recovery',async()=>{
@@ -257,7 +254,6 @@ describe('Verified Team roster / account isolation',()=>{
     await settle()
     expect(host.querySelector('[data-testid="team-member-'+PEER_A+'"]'))
       .toBeNull()
-    expect(host.querySelector<HTMLSelectElement>('#team-member-selector')?.value)
-      .toBe('')
+    expect(host.querySelector('[data-testid="team-owner-member"]')).toBeNull()
   })
 })

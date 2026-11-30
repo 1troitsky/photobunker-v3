@@ -1,10 +1,7 @@
-import {cropGeometry} from './photo-crop'
+import {cropGeometry,PHOTO_ASPECT_PARTS} from './photo-crop'
 import type {CropSelection} from './photo-crop'
 
 export type PhotoAspectPreset='original'|'1:1'|'4:3'|'16:9'
-const RATIOS:Record<Exclude<PhotoAspectPreset,'original'>,number>={
-  '1:1':1,'4:3':4/3,'16:9':16/9,
-}
 const TOLERANCE=0.004
 
 /**
@@ -21,7 +18,8 @@ export function choosePhotoAspect(
   cropGeometry(naturalWidth,naturalHeight,current)
   if(preset==='original')
     return {left:0,top:0,width:100,height:100,turns:current.turns}
-  const target=RATIOS[preset]
+  const [w,h]=PHOTO_ASPECT_PARTS[preset]
+  const target=w/h
   const rotated=current.turns%2!==0
   const centerX=current.left+current.width/2
   const centerY=current.top+current.height/2
@@ -59,6 +57,7 @@ export function choosePhotoAspect(
   }
   if(!best)throw Error('viewer.crop_preset_unavailable')
   // Guaranteed compatible with the current authenticated crop engine.
-  cropGeometry(naturalWidth,naturalHeight,best)
-  return best
+  const selection={...best,aspect:preset}
+  cropGeometry(naturalWidth,naturalHeight,selection)
+  return selection
 }

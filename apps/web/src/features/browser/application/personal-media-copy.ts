@@ -1,10 +1,11 @@
-import {prepareMediaPrivateFields} from '../../media/domain/media-crypto'
-import type {MediaPrivateFields} from '../../media/domain/media-crypto'
+import {normalizeManualCoordinates,prepareMediaPrivateFields} from '../../media/domain/media-crypto'
+import type {ManualCoordinates,MediaPrivateFields} from '../../media/domain/media-crypto'
 
 /**
  * A separate, private MediaFile derivative. Metadata is encrypted by the
  * existing Media Outbox; this is NOT an in-place signed-manifest revision.
- * Assignment/provenance, GPS, TTL and ACL are intentionally not inherited.
+ * Assignment/provenance, measured GPS, TTL and ACL are intentionally not inherited.
+ * Only manually entered points may be included as private coordinates.
  */
 export function mayCopyPersonalMediaSource(
   row:{capture?:unknown;expiresAt:number;state:'queued'|'retry'|'synced'|'conflict'}|undefined,
@@ -20,11 +21,21 @@ export type PersonalMediaCopyDraft={
   description:string
   category:string
   tags:string[]
+  coordinates?:string
 }
 export type ValidatedPersonalMediaCopy={
   name:string
   fields:MediaPrivateFields
 }
+export function parsePersonalCoordinates(value:string):ManualCoordinates|undefined{
+  if(!value.trim())return undefined
+  const pieces=value.trim().split(',')
+  const decimal=/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/
+  if(pieces.length!==2||!pieces.every(part=>decimal.test(part.trim())))
+    throw Error('media.invalid_coordinates')
+  return normalizeManualCoordinates({latitude:Number(pieces[0]),longitude:Number(pieces[1])})
+}
+
 export function validatePersonalMediaCopy(
   sourceFileName:string,draft:PersonalMediaCopyDraft,
 ):ValidatedPersonalMediaCopy{
@@ -41,6 +52,7 @@ export function validatePersonalMediaCopy(
     throw Error('copy.extension_unchanged')
   const fields=prepareMediaPrivateFields({
     description:draft.description,category:draft.category,tags:draft.tags,
+    coordinates:parsePersonalCoordinates(draft.coordinates??''),
   })
   return {name,fields}
 }
@@ -49,5 +61,6 @@ export function isPersonalMediaCopyChanged(
 ):boolean{
   return original.name!==draft.name||original.description!==draft.description
     ||original.category!==draft.category
+    ||(original.coordinates??'')!==(draft.coordinates??'')
     ||JSON.stringify(original.tags)!==JSON.stringify(draft.tags)
 }

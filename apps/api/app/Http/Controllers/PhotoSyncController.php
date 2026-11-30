@@ -15,6 +15,7 @@ final class PhotoSyncController extends Controller
     public function index(Request $r) {
         [$account]=$this->sync->actor($r);
         $after=$r->query('after');
+        $assignmentId=$r->query('assignmentId');
         if ($after!==null) {
             abort_unless(is_string($after),422);
             P::uuid($after);
@@ -29,13 +30,29 @@ final class PhotoSyncController extends Controller
                   ->whereIn('archive.state',['archived','deleting']);
           });
         if ($after!==null) $query->where('id','>',$after);
+        if($assignmentId!==null){
+            abort_unless(is_string($assignmentId),422);
+            P::uuid($assignmentId);
+            $query->whereRaw(DB::connection()->getDriverName()==='sqlite'
+                ?"json_extract(photo_records.contract_json, '$.capture.assignmentId') = ?"
+                :"photo_records.contract_json::jsonb #>> '{capture,assignmentId}' = ?",
+                [$assignmentId]);
+        }
         $rows=$query->orderBy('id')->limit(51)
-          ->get(['id','expires_at','metadata_asset_id']);
+          ->get(['id','expires_at','metadata_asset_id','contract_json']);
         $hasMore=$rows->count()>50;
-        $page=$rows->take(50)->map(static fn($photo)=>[
-          'photoId'=>$photo->id,'expiresAt'=>(int)$photo->expires_at,
-          'metadataAssetId'=>$photo->metadata_asset_id,
-        ])->values()->all();
+        $page=$rows->take(50)->map(static function($photo){
+            // The reservation already authenticated this device-signed capture.
+            // Only the photo owner receives the optional routing identifier.
+            $contract=json_decode($photo->contract_json,true);
+            $assignment=($contract['version']??null)===2
+                ?($contract['capture']['assignmentId']??null):null;
+            return [
+                'photoId'=>$photo->id,'expiresAt'=>(int)$photo->expires_at,
+                'metadataAssetId'=>$photo->metadata_asset_id,
+                ...(is_string($assignment)?['assignmentId'=>$assignment]:[]),
+            ];
+        })->values()->all();
         return $this->sync->json([
           'items'=>$page,
           'nextCursor'=>$hasMore&&$page!==[] ? end($page)['photoId']:null,

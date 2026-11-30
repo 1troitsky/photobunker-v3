@@ -1,3 +1,4 @@
+import {readTeamMemberContent,type SignedRevision} from '../../local-storage/application/private-content-revision'
 import Dexie, {type Table} from 'dexie'
 import {activeSession,requireSession} from '../../identity/application/session'
 import type {Session} from '../../identity/application/session'
@@ -603,6 +604,7 @@ export async function openJoinedEpochInvite(item:EpochTeamInvite):Promise<Joined
     }
     epoch:{contract:string;signature:string;contractHash:string}
     latestRoleEvent:{contract:string;signature:string}|null
+    profileRevision?:SignedRevision|null
   }
   try{
     response=await jsonApi('/teams/v2/'+encodeURIComponent(item.teamId)+'/member')
@@ -667,6 +669,7 @@ export async function openJoinedEpochInvite(item:EpochTeamInvite):Promise<Joined
     additionalData:enc.encode(context),tagLength:128,
   },wrapping,unb64(invitation.envelope.ciphertext,48)))
   let plaintext:ArrayBuffer
+  let edited:{name:string;description:string}|undefined
   try{
     if(raw.length!==32)throw Error('teams.invalid_epoch_join_key')
     const key=await crypto.subtle.importKey('raw',raw,
@@ -675,9 +678,11 @@ export async function openJoinedEpochInvite(item:EpochTeamInvite):Promise<Joined
       name:'AES-GCM',iv:unb64(epoch.privateEnvelope.iv,12),
       additionalData:profileAad(epoch),tagLength:128,
     },key,unb64(epoch.privateEnvelope.ciphertext))
+    edited=await readTeamMemberContent(response.profileRevision,invitation.teamId,invitation.ownerAccountId,
+      invitation.rootContractHash,owner.accountSpki,epoch.toEpoch,key)
   }finally{raw.fill(0)}
   let profile:{name:string;description:string}
-  try{profile=JSON.parse(dec.decode(plaintext)) as typeof profile}
+  try{profile=edited??JSON.parse(dec.decode(plaintext)) as typeof profile}
   catch{throw Error('teams.epoch_join_profile_invalid')}
   if(!profile||typeof profile.name!=='string'
     ||!profile.name||profile.name.trim()!==profile.name

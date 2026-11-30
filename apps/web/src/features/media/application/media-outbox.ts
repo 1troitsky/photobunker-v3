@@ -83,6 +83,7 @@ export async function enqueueEncryptedMedia(
   assertCurrent:()=>void=()=>{},
 ):Promise<string>{
   assertCurrent()
+  if(capture&&privateFields.coordinates)throw Error('media.capture_coordinates_invalid')
   const session=requireSession()
   const createdAt=Date.now()
   // Authenticated, short-lived paid policy is an optional synchronous hint.
@@ -156,6 +157,14 @@ export async function listLocalMedia():Promise<StoredMedia[]>{
   return db.files.where('accountId').equals(session.accountId)
     .reverse().sortBy('createdAt')
 }
+/** Call only after an authenticated permanent-delete receipt. */
+export async function forgetDeletedMedia(mediaId:string):Promise<void>{
+  const session=requireSession()
+  await db.transaction('rw',db.files,async()=>{
+    same(session)
+    await db.files.delete(session.accountId+'/'+mediaId)
+  })
+}
 export async function listCloudMedia(after?:string):Promise<{
   items:CloudMedia[];nextCursor:string|null
 }>{
@@ -167,13 +176,14 @@ export async function listCloudMedia(after?:string):Promise<{
   return result
 }
 export async function readLocalMedia(mediaId:string):Promise<{
-  blob:Blob;metadata:MediaMetadata
+  blob:Blob;metadata:MediaMetadata;capture?:SignedMediaCapture
 }>{
   const session=requireSession()
   const item=await db.files.get(session.accountId+'/'+mediaId)
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
-  return decryptMediaChunks(session.pkg,item.contract,
+  const result=await decryptMediaChunks(session.pkg,item.contract,
     item.chunks.map(c=>c.blob),()=>same(session))
+  return {...result,capture:item.capture}
 }
 /**
  * Private metadata lookup avoids decrypting data chunks in the Browser.

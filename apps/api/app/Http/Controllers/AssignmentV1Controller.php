@@ -680,6 +680,16 @@ final class AssignmentV1Controller extends Controller
 
     public function index(Request $r)
     {
+        return $this->assignmentListings($r);
+    }
+
+    public function editor(Request $r,string $assignmentId)
+    {
+        return $this->assignmentListings($r,$assignmentId);
+    }
+
+    private function assignmentListings(Request $r,?string $assignmentId=null)
+    {
         [$actor]=$this->sync->actor($r);
         $after=$r->query('after');
         if($after!==null){abort_unless(is_string($after),422);P::uuid($after);}
@@ -705,6 +715,9 @@ final class AssignmentV1Controller extends Controller
                 });
           });
         if($after!==null)$q->where('a.id','>',$after);
+        if($assignmentId!==null){
+            $q->where('a.id',$assignmentId)->where('a.owner_account_id',$actor->id);
+        }
         $columns=[
             'a.id','a.owner_account_id','a.state','a.revision',
             'a.policy_revision','a.photo_goal','a.starts_at','a.ends_at',
@@ -722,7 +735,21 @@ final class AssignmentV1Controller extends Controller
         // owned photo and explicit E2EE grant to this assignment's owner.
         // Counting the submissions endpoint's first 50 rows is WRONG:
         // assignment targets can be 1..9999 with no upload limit from goals.
-        $rows=$q->select($columns)->selectSub(function($sub)use($now){
+        $sqlite=DB::connection()->getDriverName()==='sqlite';
+        $rows=$q->select($columns)->selectSub(function($sub)use($now,$sqlite){
+            // Owner captures already carry validated assignment binding in
+            // their signed Photo contract and need no grant back to the owner.
+            $sub->from('photo_records as own_photo')
+                ->whereColumn('own_photo.account_id','a.owner_account_id')
+                ->where('own_photo.state','active')->where('own_photo.expires_at','>',$now)
+                ->whereRaw($sqlite
+                    ?"json_extract(own_photo.contract_json, '$.capture.assignmentId') = a.id"
+                    :"own_photo.contract_json::jsonb #>> '{capture,assignmentId}' = a.id::text")
+                ->whereRaw($sqlite
+                    ?"json_extract(own_photo.contract_json, '$.capture.ownerAccountId') = a.owner_account_id"
+                    :"own_photo.contract_json::jsonb #>> '{capture,ownerAccountId}' = a.owner_account_id::text")
+                ->selectRaw('COUNT(*)');
+        },'own_photo_count')->selectSub(function($sub)use($now){
             $sub->from('assignment_submissions_v1 as s')
                 ->join('photo_records as p','p.id','=','s.photo_id')
                 ->join('photo_access_grants as g','g.id','=','s.photo_grant_id')
@@ -814,7 +841,8 @@ final class AssignmentV1Controller extends Controller
                     ->selectRaw('COUNT(*)');
             },'confirmed_'.$kind.'_count');
         }
-        $rows=$rows->orderBy('a.id')->limit(51)->get();
+        $rows=$rows->orderBy('a.id')->limit($assignmentId===null?51:1)->get();
+        if($assignmentId!==null)abort_if($rows->isEmpty(),404);
         $more=$rows->count()>50;
         $items=$rows->take(50)->map(fn($x)=>[
             'assignmentId'=>$x->id,'ownerAccountId'=>$x->owner_account_id,
@@ -833,7 +861,7 @@ final class AssignmentV1Controller extends Controller
             })(),
             'confirmedPhotoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count,
+                ?0:(int)$x->own_photo_count+(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count,
             'confirmedVideoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
                 ?0:(int)$x->confirmed_video_count,

@@ -8,6 +8,7 @@ const mock=vi.hoisted(()=>({
 }))
 vi.mock('vue-router',()=>({
   useRouter:()=>({replace:vi.fn()}),
+  useRoute:()=>({query:{},hash:''}),
   onBeforeRouteLeave:(guard:()=>boolean)=>{mock.guard=guard},
 }))
 vi.mock('../features/identity/infrastructure/storage',()=>({

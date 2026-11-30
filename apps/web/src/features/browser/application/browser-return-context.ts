@@ -17,7 +17,9 @@ export type BrowserReturnContext={
   filter:CatalogFilter
   sort:CatalogSort
   view:CatalogView
+  treeExpanded?:readonly string[]
   search:string
+  searchOpen?:boolean
   searchFolderScope:'current'|'selected'|'all'
   // Volatile folder reference for the explicit searched folder, never an ACL.
   searchSelectedFolder?:string|null
@@ -38,10 +40,12 @@ export function captureBrowserReturnContext(context:BrowserReturnContext):void{
   if(keys.length>10000||new Set(keys).size!==keys.length
     ||!keys.includes(context.fileKey)||names.length>300
     ||names.some(name=>typeof name!=='string'||name.length<1
-      ||name.length>80||/[\\/\u0000-\u001f\u007f]/.test(name))){
+      ||name.length>(context.assignmentId?120:80)
+      ||(context.assignmentId?/[\u0000-\u001f\u007f]/:/[\\/\u0000-\u001f\u007f]/).test(name))){
     source=null;armed=false;return
   }
   source={...context,fileKeys:[...keys],
+    ...(context.treeExpanded?{treeExpanded:[...context.treeExpanded]}:{}),
     ...(context.folderNames?{folderNames:[...context.folderNames]}:{})}
   armed=false
 }

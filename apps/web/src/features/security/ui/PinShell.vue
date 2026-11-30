@@ -103,7 +103,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <main class="pin-screen" :aria-label="'Блокировка '+brand.name">
+  <main class="approved-pin pin-screen" :aria-label="'Блокировка '+brand.name">
     <section class="pin-container">
       <div class="pin-brand" :aria-label="brand.name">
         <div class="brand-logo" aria-hidden="true">
@@ -118,7 +118,7 @@ onUnmounted(()=>{
             :class="{filled:index<=entered.length}"
             :aria-label="index<=entered.length?'Введено':'Пусто'"/>
         </div>
-        <p class="pin-feedback" role="status" aria-live="polite">
+        <p id="pin-feedback" class="pin-feedback" role="status" aria-live="polite">
           {{ props.mutationPending?'Сохраняем защиту…':busy?'Проверка…':feedback }}
         </p>
       </div>
@@ -136,7 +136,7 @@ onUnmounted(()=>{
           :disabled="props.mutationPending||busy||!recoveryKey.trim()" @click="recover">
           Восстановить аккаунт
         </button>
-        <p class="pin-feedback" role="status" aria-live="polite">
+        <p id="pin-feedback" class="pin-feedback" role="status" aria-live="polite">
           {{ props.mutationPending?'Сохраняем защиту…':busy?'Проверка…':feedback }}
         </p>
       </div>
@@ -164,4 +164,4 @@ onUnmounted(()=>{
   </main>
 </template>
 
-<style scoped src="./PinFieldwork.css"></style>
+<style scoped src="../../../ui/approved/pin.css"></style>

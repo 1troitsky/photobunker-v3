@@ -2,15 +2,48 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=contain, interactive-widget=resizes-content">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="theme-color" content="#121212">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Private media workspace">
   <link rel="icon" type="image/svg+xml" href="/icons/app.svg">
+  <link rel="stylesheet" href="/src/ui/approved/welcome-startup.css">
   <title>Application</title>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <main class="welcome-startup" data-testid="welcome-startup">
+      <div class="welcome-view">
+        <div class="welcome-brand">
+          <div class="welcome-logo" aria-hidden="true">
+            <svg viewBox="0 0 72 72" fill="none"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="#18d65c" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="#a9f2b9" stroke-width="2.6" stroke-linecap="round"/></svg>
+          </div>
+          <div class="welcome-brand-name">%PB3_BRAND_NAME%</div>
+        </div>
+        <div class="welcome-loading" role="status" aria-live="polite">
+          <span class="welcome-loading-spinner" aria-hidden="true"></span>
+          <span class="welcome-loading-text">Входим в приложение...</span>
+        </div>
+        <div class="carousel">
+          <div class="carousel-body">
+            <div class="carousel-art">
+              <svg viewBox="0 0 180 135" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="46" y="12" width="76" height="88" rx="13"/><rect x="56" y="27" width="56" height="52" rx="6"/><circle cx="73" cy="45" r="7"/><path d="m61 73 13-13 10 9 9-12 14 16"/><path d="M131 41h15v41h-15"/><path d="m22 84 11 11 16-18"/></svg>
+            </div>
+            <div class="carousel-copy">
+              <h2>Снимайте — не оставляя фото в галерее.</h2>
+              <p>Фото из %PB3_BRAND_NAME% не сохраняются в стандартную медиатеку. Работайте с материалами внутри защищённого пространства.</p>
+            </div>
+          </div>
+          <div class="carousel-dots" aria-hidden="true">
+            <span class="carousel-dot active"></span><span class="carousel-dot"></span><span class="carousel-dot"></span>
+            <span class="carousel-dot"></span><span class="carousel-dot"></span><span class="carousel-dot"></span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

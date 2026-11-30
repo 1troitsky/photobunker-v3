@@ -33,25 +33,30 @@ function publicOrigin(input: string): string {
 }
 function iconPath(input: string): string {
   // Only same-origin, explicitly shipped SVG icons; never a remote URL or traversal.
-  if (!/^\/icons\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.svg$/.test(input)) {
-    throw new Error('Invalid VITE_APP_ICON_URL: expected /icons/*.svg')
+  if (!/^\/(?:icons|favicon)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.svg$/.test(input)) {
+    throw new Error('Invalid VITE_APP_ICON_URL: expected an SVG under /icons/ or /favicon/')
   }
   return input
 }
 export function resolveBrand(source: BrandSource): Brand {
-  const slug = value(source.VITE_APP_SLUG, 'example-app')
+  const slug = value(source.VITE_APP_SLUG, 'photobunker')
   const themeColor = value(source.VITE_APP_THEME_COLOR, '#1ed760')
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('Invalid VITE_APP_SLUG')
   if (!/^#[a-fA-F0-9]{6}$/.test(themeColor)) throw new Error('Invalid VITE_APP_THEME_COLOR')
   return {
-    name: value(source.VITE_APP_NAME, 'Example Application'),
-    shortName: value(source.VITE_APP_SHORT_NAME, 'Example'),
+    name: value(source.VITE_APP_NAME, 'PhotoBunker'),
+    shortName: value(source.VITE_APP_SHORT_NAME, 'PB'),
     slug,
-    mark: value(source.VITE_APP_MARK, 'app'),
+    mark: value(source.VITE_APP_MARK, 'pb'),
     publicUrl: publicOrigin(value(source.VITE_APP_PUBLIC_URL, 'https://example.invalid')),
     themeColor,
-    iconUrl: iconPath(value(source.VITE_APP_ICON_URL, '/icons/app.svg')),
+    iconUrl: iconPath(value(source.VITE_APP_ICON_URL, '/favicon/favicon.svg')),
   }
+}
+export function publicCardMarkUrl(brand: Brand): string {
+  return brand.slug === 'photobunker' && brand.iconUrl === '/favicon/favicon.svg'
+    ? '/icons/public-card.svg'
+    : brand.iconUrl
 }
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => {
@@ -75,6 +80,11 @@ export function renderBrandHtml(html: string, config: Brand): string {
   result = replaceRequired(result, /<meta name="theme-color" content="[^"]*">/i,
     '<meta name="theme-color" content="' + escapeHtml(config.themeColor) + '">', 'theme-color')
   result = replaceRequired(result, /<link rel="icon" type="image\/svg\+xml" href="[^"]*">/i,
-    '<link rel="icon" type="image/svg+xml" href="' + escapeHtml(config.iconUrl) + '">', 'favicon')
-  return result
+    '<link rel="icon" type="image/svg+xml" href="' + escapeHtml(config.iconUrl) + '">'
+      + (config.iconUrl === '/favicon/favicon.svg'
+        ? '\n  <link rel="icon" type="image/png" sizes="96x96" href="/favicon/favicon-96x96.png">'
+          + '\n  <link rel="shortcut icon" href="/favicon/favicon.ico">'
+          + '\n  <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png">'
+        : ''), 'favicon')
+  return result.replaceAll('%PB3_BRAND_NAME%', () => escapeHtml(config.name))
 }

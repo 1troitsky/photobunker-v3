@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {
-  isPersonalMediaCopyChanged,mayCopyPersonalMediaSource,
+  isPersonalMediaCopyChanged,mayCopyPersonalMediaSource,parsePersonalCoordinates,
   validatePersonalMediaCopy,
 } from './personal-media-copy'
 
@@ -26,6 +26,20 @@ describe('P2 V-47 private metadata E2EE copy intent',()=>{
     expect(isPersonalMediaCopyChanged(original,{
       ...original,name:'PRIVATE-COPY.jpg',
     })).toBe(true)
+  })
+  it('parses signed decimal pairs and treats an empty field as no point',()=>{
+    expect(parsePersonalCoordinates(' -90, +180 ')).toEqual({latitude:-90,longitude:180})
+    expect(parsePersonalCoordinates('  ')).toBeUndefined()
+    for(const input of ['91, 25','10, -181','0,','0x2, 4','1; 2','NaN, 2','1, 2, 3'])
+      expect(()=>parsePersonalCoordinates(input)).toThrow('media.invalid_coordinates')
+  })
+  it('includes manual coordinates in the private draft and detects clearing them',()=>{
+    const initial={...original,coordinates:'41.64781, 41.63692'}
+    expect(validatePersonalMediaCopy(source,initial).fields)
+      .toMatchObject({coordinates:{latitude:41.64781,longitude:41.63692}})
+    const cleared={...initial,coordinates:''}
+    expect(isPersonalMediaCopyChanged(initial,cleared)).toBe(true)
+    expect(validatePersonalMediaCopy(source,cleared).fields.coordinates).toBeUndefined()
   })
   it('does not clone assignment captures, expired files or unverified sources',()=>{
     expect(mayCopyPersonalMediaSource(undefined)).toBe(false)

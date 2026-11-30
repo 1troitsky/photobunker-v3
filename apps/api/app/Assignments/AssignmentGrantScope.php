@@ -44,11 +44,11 @@ final class AssignmentGrantScope
         }
     }
 
-    /** An immutable owner-signed removal outranks stale mutable invite state. */
+    /** Return the live invitation ID. A signed removal outranks stale invite state. */
     public static function requireAccepted(
         string $assignmentId,string $ownerAccountId,string $contributorId
-    ):void {
-        abort_unless(DB::table('assignment_invites_v1 as i')
+    ):string {
+        $inviteId = DB::table('assignment_invites_v1 as i')
             ->where('i.assignment_id',$assignmentId)
             ->where('i.owner_account_id',$ownerAccountId)
             ->where('i.recipient_account_id',$contributorId)
@@ -57,7 +57,9 @@ final class AssignmentGrantScope
             ->whereNotExists(static function($rev){
                 $rev->selectRaw('1')->from('assignment_member_removals_v1 as rm')
                     ->whereColumn('rm.invite_id','i.id');
-            })->exists(),410);
+            })->value('i.id');
+        abort_unless(is_string($inviteId),410);
+        return $inviteId;
     }
 
     public static function requireReadable(?string $assignmentId):void
