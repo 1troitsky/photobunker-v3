@@ -81,8 +81,7 @@ describe('Encrypted device-local notification display settings',()=>{
   })
   it('saves independent notification categories without disabling security events',async()=>{
     await mount()
-    expect(host.textContent).toContain('Изменения заданий')
-    expect(host.textContent).toContain('Пока недоступно')
+    expect(host.textContent).toContain('События безопасности')
     for(const id of ['newFiles','reviews','backups','subscription']){
       const control=el('notification-setting-'+id)
       control.checked=false
@@ -139,9 +138,12 @@ describe('Encrypted device-local notification display settings',()=>{
     const requestPermission=vi.fn()
     vi.stubGlobal('Notification',{permission:'denied',requestPermission})
     await mount()
-    expect(host.querySelector('[data-testid="notification-delivery-status"]')).toBeNull()
+    const dialog=host.querySelector('dialog')!
+    expect(dialog.open).toBe(false)
+    dialog.showModal=vi.fn(()=>{dialog.open=true})
     const check=el('notification-check-delivery')
     check.click();await settle()
+    expect(dialog.open).toBe(true)
     expect(host.querySelector('[data-testid="notification-internal-status"]')?.textContent)
       .toContain('без разрешения системы')
     expect(host.querySelector('[data-testid="notification-system-status"]')?.textContent)

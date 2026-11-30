@@ -212,8 +212,8 @@ async function openTarget(row:LocalNotification):Promise<void>{
       error.value='Доступ к событию больше не подтверждён. Проверьте приглашение или файл.'
   }finally{finishBusy(owner,generation)}
 }
-function canOpen(row:LocalNotification):boolean{
-  return canSync.value&&row.targetId!==null&&
+function hasTargetAction(row:LocalNotification):boolean{
+  return row.targetId!==null&&
     ['new-file','assignment-invite','team-invite'].includes(row.kind)
 }
 // Header never operates on a stale notification view after it is unmounted.
@@ -255,9 +255,25 @@ onUnmounted(()=>{
 <template>
 <section class="approved-notifications content" data-testid="notifications-page"><div class="page-wrap inbox-page"><div class="inbox-top"><h1 class="inbox-heading">Уведомления</h1><div class="inbox-tabs" role="tablist" aria-label="Фильтр уведомлений"><button type="button" role="tab" :aria-selected="tab==='all'" data-testid="notifications-all" @click="tab='all'">Все</button><button type="button" role="tab" :aria-selected="tab==='unread'" data-testid="notifications-unread" @click="tab='unread'">Непрочитанные</button></div></div><div class="inbox-body"><div class="inbox-list" data-testid="notifications-list">
 <div v-if="!activeSession" class="inbox-empty" data-testid="notifications-signed-out">Для уведомлений нужен анонимный аккаунт. <RouterLink to="/welcome">Войти</RouterLink></div>
-<article v-for="row in visible" :key="row.id" class="event-card" :class="{'is-unread':row.readAt===null&&notificationBadgeVisible(row.kind,preferences,clock),'is-expanded':expanded===row.id}" :data-testid="'notification-'+row.id">
+<article v-for="row in visible" :key="row.id" class="event-card"
+  :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id,
+    'show-unread-dot':row.readAt===null&&notificationBadgeVisible(row.kind,preferences,clock)}"
+  :data-testid="'notification-'+row.id">
 <button class="inbox-event" :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id}" type="button" :aria-expanded="expanded===row.id" :aria-label="previewNotification(row).title" :disabled="busy" @click="expand(row)"><span class="event-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons[row.kind==='team-invite'||row.kind==='assignment-invite'?'users':row.kind==='new-file'?'file':row.kind==='backup'?'database':row.kind==='security'?'shield':'clock']"></svg></span><span class="event-copy"><span class="event-title">{{previewNotification(row).title}}</span><span class="event-body">{{previewNotification(row).description}}</span><span class="event-meta">{{time(row.occurredAt)}}</span></span><span class="event-go"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.chevron"></svg></span></button>
-<template v-if="expanded===row.id"><section class="event-content" :aria-label="'Подробности: '+previewNotification(row).title" data-testid="notification-details"><div class="object-panel"><h2>{{previewNotification(row).title}}</h2><p>{{previewNotification(row).description}}</p><div class="object-kv"><span>Дата</span><strong>{{time(row.occurredAt)}}</strong></div></div><div v-if="canOpen(row)" class="object-actions"><button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">Проверить и открыть</button></div><p v-else-if="row.targetId" class="explanation">Для открытия требуется подключение и проверка доступа.</p></section><footer class="event-footer"><button class="return-list" type="button" @click="returnToList"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.back"></svg> К списку уведомлений</button></footer></template>
+<template v-if="expanded===row.id">
+  <section class="event-content" :aria-label="'Подробности: '+previewNotification(row).title" data-testid="notification-details">
+    <div v-if="canSync&&hasTargetAction(row)" class="object-actions">
+      <button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">Проверить и открыть</button>
+    </div>
+    <p v-else-if="hasTargetAction(row)" class="explanation">Для открытия требуется подключение и проверка доступа.</p>
+    <p v-else class="explanation">У этого уведомления нет дополнительных действий.</p>
+  </section>
+  <footer class="event-footer">
+    <button class="return-list" type="button" data-testid="notifications-back-to-list" @click="returnToList">
+      <svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.back"></svg> К списку уведомлений
+    </button>
+  </footer>
+</template>
 </article><div v-if="activeSession&&!loading&&!visible.length" class="inbox-empty" data-testid="notifications-empty">{{tab==='unread'?'Непрочитанных уведомлений нет.':'Уведомлений пока нет.'}}</div>
 </div></div><p v-if="error" class="explanation" role="alert">{{error}}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">Повторить</button></div></section>
 </template>

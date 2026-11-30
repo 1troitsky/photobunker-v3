@@ -126,6 +126,11 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await expect(recipient.getByTestId('team-joined-list')).toContainText('MVP field team')
 
     await recipient.goto('/notifications/settings')
+    const delivery=recipient.getByRole('button',{name:'Подробности проверки',exact:true})
+    await delivery.click()
+    await expect(recipient.getByRole('dialog',{name:'Поддержка на этом устройстве'})).toBeVisible()
+    await recipient.keyboard.press('Escape')
+    await expect(delivery).toBeFocused()
     await recipient.getByTestId('notification-setting-newFiles').uncheck()
     await recipient.getByTestId('notification-settings-save').click()
     await expect(recipient.getByText('Сохранено в зашифрованном хранилище этого устройства.',{exact:true})).toBeVisible()
