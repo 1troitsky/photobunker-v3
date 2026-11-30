@@ -16,3 +16,6 @@
 @media (max-width:350px) {
   .site-head .install-link { white-space:normal; text-align:center }
 }
+
+.map-overlay.map-provider { top:11px; bottom:auto }
+.map-tools button:disabled { opacity:.45 }

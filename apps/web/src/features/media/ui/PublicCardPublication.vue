@@ -7,8 +7,19 @@ import {
   readPublicationSource,revokePublication,sendPublication,
 } from '../application/public-card-publisher'
 import type {PreparedSafePublicJpeg} from '../application/public-card-publisher'
+import type {PublicCardCoordinates,PublicCardFields} from '../application/public-card-fields'
+import {formatCoordinatePair} from '../../../ui/fieldwork/format-gps'
 
-const props=defineProps<{sourceKind:'photo'|'media';sourceId:string;source:Blob}>()
+const props=defineProps<{
+  sourceKind:'photo'|'media'
+  sourceId:string
+  source:Blob
+  sourceName:string
+  sourceDescription:string
+  sourceCoordinates?:PublicCardCoordinates
+  sourceTags:readonly string[]
+  sourceDate?:number
+}>()
 const emit=defineEmits<{close:[]}>()
 const section=ref<'preview'|'publish'>('publish')
 const dialog=ref<HTMLDialogElement|null>(null)
@@ -22,7 +33,13 @@ const reviewed=ref(false)
 const allowDownload=ref(false)
 const description=ref('')
 const hours=ref(1)
-const publicName=ref('Фотография')
+const publicName=ref(props.sourceName.trim().slice(0,160)||'Фотография')
+const includeCoordinates=ref(false)
+const includeDate=ref(false)
+const includeTags=ref(false)
+const includeDimensions=ref(false)
+const authorTeam=ref('')
+const newPublication=ref(false)
 const preparing=ref(true)
 const busy=ref(false)
 const imageError=ref('')
@@ -32,9 +49,23 @@ let shownPublicationId:string|undefined
 const notice=ref('')
 const sourceAllowed=ref(false)
 const checkingPublication=ref(true)
+const showActiveLink=computed(()=>!!link.value&&!newPublication.value)
+const publicFields=computed<PublicCardFields>(()=>{
+  const point=props.sourceCoordinates
+  return {
+    ...(includeCoordinates.value&&point
+      ?{coordinates:{latitude:point.latitude,longitude:point.longitude}}:{}),
+    ...(includeDate.value&&props.sourceDate
+      ?props.sourceKind==='photo'?{capturedAt:props.sourceDate}:{addedAt:props.sourceDate}:{}),
+    ...(includeTags.value&&props.sourceTags.length?{tags:props.sourceTags}:{}),
+    ...(authorTeam.value.trim()?{authorTeam:authorTeam.value.trim()}:{}),
+    ...(includeDimensions.value?{showDimensions:true as const}:{}),
+  }
+})
+watch([publicName,description,publicFields,allowDownload,hours],()=>{reviewed.value=false},{flush:'sync'})
 const sourceError=ref('')
 const listConfirmed=ref(false)
-const canPublish=computed(()=>!checkingPublication.value&&!link.value&&!!prepared.value
+const canPublish=computed(()=>!checkingPublication.value&&!showActiveLink.value&&!!prepared.value
   &&loaded.value&&reviewed.value&&!busy.value&&sourceAllowed.value&&!!publicName.value.trim())
 const previewCard=computed(()=>{
   const safe=prepared.value
@@ -44,6 +75,7 @@ const previewCard=computed(()=>{
     name:publicName.value.trim()||'Фотография',
     fileId:props.sourceId,
     description:description.value,
+    fields:publicFields.value,
     width:safe.width,
     height:safe.height,
   }
@@ -118,8 +150,8 @@ async function checkPublication():Promise<void>{
       return false
     })
     if(!active)return
-    await refresh(sessionConfirmed)
-    if(!active||!sessionConfirmed||link.value)return
+    await refresh(sessionConfirmed&&!newPublication.value)
+    if(!active||!sessionConfirmed||showActiveLink.value)return
     await readPublicationSource(props.sourceKind,props.sourceId)
     if(active)sourceAllowed.value=true
   }catch(failure){
@@ -135,9 +167,16 @@ async function showPublishing():Promise<void>{
   publishingHeading.value?.focus({preventScroll:true})
 }
 
+function createAnotherPublication():void{
+  newPublication.value=true
+  reviewed.value=false
+  void checkPublication()
+}
+
 function showLink(id:string,url:string):void{
   shownPublicationId=id
   link.value=url
+  newPublication.value=false
 }
 
 async function publish():Promise<void>{
@@ -149,7 +188,7 @@ async function publish():Promise<void>{
   try{
     draftId=await preparePublication({
       sourceKind:props.sourceKind,sourceId:props.sourceId,prepared:safe,
-      name:publicName.value.trim(),description:description.value,
+      name:publicName.value.trim(),description:description.value,fields:publicFields.value,
       expiresAt:Date.now()+hours.value*3600000,allowDownload:allowDownload.value,
       reviewedSha256:safe.sha256,
     })
@@ -253,13 +292,14 @@ onUnmounted(()=>{
           :error-text="imageError" @image-loaded="loaded=true" @image-error="imageFailed"/>
         <div v-else class="web-page">
           <div class="publication-content">
-            <h2 ref="publishingHeading" tabindex="-1">{{link?'Публичная ссылка':'Публикация фотографии'}}</h2>
+            <h2 ref="publishingHeading" tabindex="-1">{{showActiveLink?'Публичная ссылка':'Публикация фотографии'}}</h2>
             <p v-if="checkingPublication" role="status">Проверяем публикацию…</p>
-            <template v-else-if="link">
+            <template v-else-if="showActiveLink">
               <label>Ссылка<input ref="confirmedLink" :value="link" readonly
                 data-testid="public-card-published-url" @focus="($event.target as HTMLInputElement).select()"></label>
               <div class="link-actions">
                 <button type="button" @click="copyLink">Копировать ссылку</button>
+                <button type="button" :disabled="busy" @click="createAnotherPublication">Создать новую ссылку</button>
               </div>
             </template>
             <template v-else>
@@ -273,13 +313,31 @@ onUnmounted(()=>{
               <template v-if="sourceAllowed">
                 <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
                 <label>Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
+                <button v-if="sourceDescription&&description!==sourceDescription.slice(0,2000)" type="button"
+                  :disabled="busy" @click="description=sourceDescription.slice(0,2000)">Взять описание фото</button>
+                <fieldset class="publication-fields">
+                  <legend>Поля публичной карточки</legend>
+                  <label v-if="sourceCoordinates"><input v-model="includeCoordinates" type="checkbox"
+                    :disabled="busy"><span>Координаты GPS и карта
+                      <small v-if="includeCoordinates">{{formatCoordinatePair(sourceCoordinates)}}</small>
+                    </span></label>
+                  <label v-if="sourceDate"><input v-model="includeDate" type="checkbox"
+                    :disabled="busy">{{sourceKind==='photo'?'Дата съёмки':'Дата добавления'}}</label>
+                  <label v-if="sourceTags.length"><input v-model="includeTags" type="checkbox"
+                    :disabled="busy"><span>Теги
+                      <small v-if="includeTags">{{sourceTags.join(', ')}}</small>
+                    </span></label>
+                  <label><input v-model="includeDimensions" type="checkbox"
+                    :disabled="busy">Формат и разрешение JPEG</label>
+                  <label>Автор / команда<input v-model="authorTeam" maxlength="120" :disabled="busy"></label>
+                </fieldset>
                 <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
                   <option :value="1">1 час</option><option :value="24">24 часа</option>
                 </select></label>
                 <label><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
                 <p>Проверьте JPEG. Видимые лица, текст и координаты внутри изображения сохраняются в копии.</p>
                 <label><input v-model="reviewed" type="checkbox" :disabled="!loaded||busy"
-                    data-testid="public-card-publish-review">Я проверил(а) фото, название и описание и разрешаю просмотр по ссылке</label>
+                    data-testid="public-card-publish-review">Я проверил(а) фото и выбранные данные и разрешаю их просмотр по ссылке</label>
               </template>
             </template>
           </div>
@@ -299,9 +357,9 @@ onUnmounted(()=>{
           </div>
         </div>
         <div class="web-bottom">
-          <button v-if="section==='publish'" type="button" @click="section='preview'">Предпросмотр</button>
-          <button v-else type="button" @click="showPublishing">К публикации</button>
-          <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer"
+          <button v-if="section==='publish'&&!showActiveLink" type="button" @click="section='preview'">Предпросмотр</button>
+          <button v-if="section==='preview'" type="button" @click="showPublishing">К публикации</button>
+          <a v-if="showActiveLink" :href="link" target="_blank" rel="noopener noreferrer"
             class="primary-action" data-testid="public-card-open-link">Открыть публичную карточку</a>
           <button v-else-if="section==='publish'" type="button" :disabled="!canPublish"
             class="primary-action" data-testid="public-card-publish" @click="publish">Опубликовать карточку</button>
@@ -329,6 +387,10 @@ onUnmounted(()=>{
 .publication-content h2{font-size:16px}
 .publication-content img{max-height:35dvh;object-fit:contain;width:100%;background:#0a0c0b;border-radius:7px}
 .publication-content label{display:grid;gap:6px;font-size:12px}
+.publication-fields{display:grid;gap:10px;margin:0;padding:12px;border:1px solid #464646;
+  border-radius:6px;min-width:0}
+.publication-fields legend{font-weight:650;font-size:12px;padding:0 4px}
+.publication-fields small{display:block;color:#bcbcbc;margin-top:4px;overflow-wrap:anywhere}
 .publication-content input:not([type=checkbox]),.publication-content textarea,.publication-content select{width:100%;min-width:0;padding:11px;background:#2a2a2a;border:1px solid #464646;border-radius:6px;color:#f3f3f3;font:inherit;font-size:16px}
 .publication-content textarea{min-height:85px;resize:vertical}
 .publication-content label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:12px}

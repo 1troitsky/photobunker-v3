@@ -1,8 +1,12 @@
 import {inspectFlattenedSafeJpeg} from './public-card-safe-jpeg'
+import {parsePublicCardFields,type PublicCardFields} from './public-card-fields'
 
 export const PUBLIC_CARD_DOMAIN='pb3.public-card.v1\n'
 export type PublicCardContract={version:1;cardId:string;accountId:string;sourceKind:'photo'|'media';sourceId:string;sourceContractHash:string;tokenHash:string;expiresAt:number;bytes:number;sha256:string;iv:string;width:number;height:number;allowDownload:boolean;ownerEnvelope:{iv:string;ciphertext:string}}
-export type PublicCardPayload={version:1;name:string;description:string;jpeg:string}
+type PublicCardContent={name:string;description:string;jpeg:string}
+export type PublicCardPayload=PublicCardContent&(
+  {version:1;fields?:never}|{version:2;fields:PublicCardFields}
+)
 const enc=new TextEncoder()
 export function encodePublicBytes(bytes:Uint8Array):string{
   let result=''
@@ -42,10 +46,19 @@ export async function readPublicCard(token:string,fragment:string,signal?:AbortS
   keyBytes.fill(0)
   const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:decodePublicBytes(c.iv,12),additionalData:publicCardAAD(c)},key,cipher))
   try{
-    const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain)) as PublicCardPayload
-    if(Object.keys(payload).sort().join('|')!=='description|jpeg|name|version'||payload.version!==1
-      ||typeof payload.name!=='string'||payload.name.length>160||typeof payload.description!=='string'||payload.description.length>2000)
-      throw Error('public_card.invalid_payload')
+    const raw:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain))
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('public_card.invalid_payload')
+    const fields=raw as Record<string,unknown>
+    const {version,name,description,jpeg:encoded}=fields
+    const keys=Object.keys(fields).sort().join('|')
+    if(typeof name!=='string'||name.length>160||typeof description!=='string'||description.length>2000
+      ||typeof encoded!=='string')throw Error('public_card.invalid_payload')
+    let payload:PublicCardPayload
+    if(version===1&&keys==='description|jpeg|name|version')
+      payload={version,name,description,jpeg:encoded}
+    else if(version===2&&keys==='description|fields|jpeg|name|version')
+      payload={version,name,description,jpeg:encoded,fields:parsePublicCardFields(fields.fields)}
+    else throw Error('public_card.invalid_payload')
     const jpeg=decodePublicBytes(payload.jpeg,16*1024*1024)
     const inspection=inspectFlattenedSafeJpeg(jpeg)
     if(inspection.width!==c.width||inspection.height!==c.height||c.expiresAt<=Date.now())throw Error('public_card.unavailable')

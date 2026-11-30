@@ -2379,7 +2379,9 @@ onUnmounted(()=>{
       </section>
       <PublicCardPublication v-if="publicationOpen&&current&&fileBlob&&preview?.type==='photo'"
         :key="viewerKey(current)" :source-kind="current.protocol" :source-id="current.id"
-        :source="fileBlob" @close="publicationOpen=false"/>
+        :source="fileBlob" :source-name="preview.name" :source-description="preview.description"
+        :source-coordinates="preview.coordinates??preview.gps??undefined" :source-tags="preview.tags"
+        :source-date="preview.capturedAt??undefined" @close="publicationOpen=false"/>
       <nav class="file-viewer-actions action-tiles" aria-label="Действия с файлом"
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"

@@ -3,6 +3,8 @@ import {computed,nextTick,onUnmounted,ref,watch} from 'vue'
 import {RouterLink} from 'vue-router'
 import {brand} from '../../../config/brand'
 import {publicCardMarkUrl} from '../../../config/brand-build'
+import {formatCoordinatePair} from '../../../ui/fieldwork/format-gps'
+import type {PublicCardFields} from '../application/public-card-fields'
 
 const props=withDefaults(defineProps<{
   card?:{
@@ -10,6 +12,7 @@ const props=withDefaults(defineProps<{
     name:string
     fileId:string
     description:string
+    fields?:PublicCardFields
     width:number
     height:number
     expiresAt?:number
@@ -39,6 +42,48 @@ const until=computed(()=>photo.value?.expiresAt
   ?deadlineFormat.format(photo.value.expiresAt).replace(/ г\.$/u,''):'')
 const daysLeft=computed(()=>photo.value?.expiresAt
   ?daysFormat.format(Math.max(0,Math.ceil((photo.value.expiresAt-Date.now())/86_400_000))):'')
+
+const fields=computed(()=>photo.value?.fields)
+const coordinates=computed(()=>fields.value?.coordinates)
+const coordinateText=computed(()=>coordinates.value?formatCoordinatePair(coordinates.value):'')
+const mapOpen=ref(false)
+const mapZoom=ref(16)
+const hasDetails=computed(()=>!!fields.value&&Object.keys(fields.value).some(key=>key!=='coordinates'))
+const detailDate=new Intl.DateTimeFormat('ru-RU',{
+  day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',
+})
+const mapLink=computed(()=>{
+  const point=coordinates.value
+  if(!point)return ''
+  const params=new URLSearchParams({mlat:String(point.latitude),mlon:String(point.longitude)})
+  return `https://www.openstreetmap.org/?${params.toString()}#map=${mapZoom.value}/${point.latitude}/${point.longitude}`
+})
+const mapFrame=computed(()=>{
+  const point=coordinates.value
+  if(!mapOpen.value||!point)return ''
+  const extent=0.004*2**(16-mapZoom.value)
+  const latitude=Math.max(-85.04,Math.min(85.04,point.latitude))
+  const bounds=[
+    Math.max(-180,point.longitude-extent*1.3),Math.max(-85.05,latitude-extent),
+    Math.min(180,point.longitude+extent*1.3),Math.min(85.05,latitude+extent),
+  ]
+  const params=new URLSearchParams({
+    bbox:bounds.join(','),layer:'mapnik',marker:`${point.latitude},${point.longitude}`,
+  })
+  return 'https://www.openstreetmap.org/export/embed.html?'+params.toString()
+})
+watch(coordinateText,()=>{mapOpen.value=false;mapZoom.value=16})
+
+async function copyCoordinates():Promise<void>{
+  const value=coordinateText.value
+  if(!value||!activePhoto())return
+  try{
+    await navigator.clipboard.writeText(value)
+    notify('Координаты скопированы')
+  }catch{
+    notify('Не удалось скопировать координаты')
+  }
+}
 
 function activePhoto():boolean{
   const card=photo.value
@@ -165,6 +210,26 @@ onUnmounted(()=>clearTimeout(noticeTimer))
               <span class="time-pill" :class="{expired:!photo}">{{until?daysLeft:expired?'Истекла':'Недоступна'}}</span>
             </div>
           </section>
+          <section v-if="coordinates" class="info-section">
+            <h2 class="info-title">Местоположение</h2>
+            <div class="coord-row">
+              <span class="coordinate" data-selectable>{{coordinateText}}</span>
+              <button class="text-action" type="button" @click="copyCoordinates">Копировать координаты</button>
+            </div>
+            <div class="map-shell">
+              <iframe v-if="mapFrame" :src="mapFrame" title="Интерактивная карта местоположения"
+                referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>
+              <template v-else>
+                <span class="map-overlay map-provider">OpenStreetMap</span>
+                <button class="map-activate" type="button" @click="mapOpen=true">Интерактивная карта</button>
+              </template>
+              <div v-if="mapOpen" class="map-tools">
+                <button type="button" aria-label="Приблизить карту" :disabled="mapZoom>=19" @click="mapZoom++">+</button>
+                <button type="button" aria-label="Отдалить карту" :disabled="mapZoom<=12" @click="mapZoom--">−</button>
+              </div>
+              <a class="map-open" :href="mapLink" target="_blank" rel="noopener noreferrer">Открыть карту ↗</a>
+            </div>
+          </section>
           <section v-if="published" class="info-section">
             <h2 class="section-label">Ссылка на карточку</h2>
             <div class="share-row">
@@ -172,6 +237,37 @@ onUnmounted(()=>clearTimeout(noticeTimer))
               <button type="button" class="share-copy" aria-label="Копировать ссылку" @click="copyLink">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
               </button>
+            </div>
+          </section>
+          <section v-if="hasDetails&&fields&&photo" class="info-section">
+            <h2 class="info-title">Дополнительная информация</h2>
+            <div class="metadata">
+              <div v-if="fields.capturedAt">
+                <div class="label">Дата съёмки</div>
+                <div class="value">{{detailDate.format(fields.capturedAt)}}</div>
+              </div>
+              <div v-if="fields.addedAt">
+                <div class="label">Дата добавления</div>
+                <div class="value">{{detailDate.format(fields.addedAt)}}</div>
+              </div>
+              <div v-if="fields.modifiedAt">
+                <div class="label">Дата изменения</div>
+                <div class="value">{{detailDate.format(fields.modifiedAt)}}</div>
+              </div>
+              <div v-if="fields.tags?.length">
+                <div class="label">Теги</div>
+                <div class="value"><span class="tag-list"><span v-for="(tag,index) in fields.tags"
+                  :key="index" class="tag">{{tag}}</span></span></div>
+              </div>
+              <div v-if="fields.authorTeam">
+                <div class="label">Автор / команда</div>
+                <div class="value"><span class="person-link"><span class="person-icon" aria-hidden="true">
+                  {{fields.authorTeam.slice(0,2).toLocaleUpperCase()}}</span>{{fields.authorTeam}}</span></div>
+              </div>
+              <div v-if="fields.showDimensions">
+                <div class="label">Формат и разрешение</div>
+                <div class="value">JPEG · {{photo.width}} × {{photo.height}}</div>
+              </div>
             </div>
           </section>
         </div>

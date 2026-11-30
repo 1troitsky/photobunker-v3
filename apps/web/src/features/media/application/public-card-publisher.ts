@@ -5,7 +5,8 @@ import {jsonApi,putCiphertext} from '../../identity/infrastructure/api'
 import {prepareSafePublicJpeg} from './public-card-safe-jpeg'
 import type {PreparedSafePublicJpeg} from './public-card-safe-jpeg'
 import {decodePublicBytes,encodePublicBytes,publicHash,publicCardAAD,PUBLIC_CARD_DOMAIN} from './public-card-crypto'
-import type {PublicCardContract} from './public-card-crypto'
+import type {PublicCardContract,PublicCardPayload} from './public-card-crypto'
+import {parsePublicCardFields,type PublicCardFields} from './public-card-fields'
 
 type Draft={id:string;accountId:string;sourceId:string;sourceKind:'photo'|'media';contract:string;signature:string;cipher:Blob;secretIv:Uint8Array<ArrayBuffer>;secret:Uint8Array<ArrayBuffer>;state:'queued'|'active'|'revoked'}
 class Publications extends Dexie{
@@ -34,7 +35,7 @@ export async function readPublicationSource(kind:'photo'|'media',sourceId:string
     throw Error('public_card.assignment_or_ttl')
   return source
 }
-export async function preparePublication(input:{sourceKind:'photo'|'media';sourceId:string;prepared:PreparedSafePublicJpeg;name:string;description:string;expiresAt:number;allowDownload:boolean;reviewedSha256:string}):Promise<string>{
+export async function preparePublication(input:{sourceKind:'photo'|'media';sourceId:string;prepared:PreparedSafePublicJpeg;name:string;description:string;fields?:PublicCardFields;expiresAt:number;allowDownload:boolean;reviewedSha256:string}):Promise<string>{
   const s=requireSession()
   if(input.reviewedSha256!==input.prepared.sha256||await publicHash(new Uint8Array(await input.prepared.blob.arrayBuffer()))!==input.reviewedSha256)throw Error('public_card.review_changed')
   if(!Number.isSafeInteger(input.expiresAt)||input.expiresAt<=Date.now()||input.expiresAt>Date.now()+86400000)throw Error('public_card.invalid_expiry')
@@ -47,7 +48,12 @@ export async function preparePublication(input:{sourceKind:'photo'|'media';sourc
   const context={cardId:id,sourceContractHash:source.sourceContractHash,expiresAt,allowDownload:input.allowDownload}
   const key=await crypto.subtle.importKey('raw',rawKey,'AES-GCM',false,['encrypt'])
   const jpeg=encodePublicBytes(new Uint8Array(await input.prepared.blob.arrayBuffer()))
-  const plain=enc.encode(JSON.stringify({version:1,name:input.name.slice(0,160),description:input.description.slice(0,2000),jpeg}))
+  const content={name:input.name.slice(0,160),description:input.description.slice(0,2000),jpeg}
+  const fields=parsePublicCardFields(input.fields??{})
+  const payload:PublicCardPayload=Object.keys(fields).length
+    ?{version:2,...content,fields}
+    :{version:1,...content}
+  const plain=enc.encode(JSON.stringify(payload))
   let cipher:ArrayBuffer
   try{cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:publicCardAAD(context)},key,plain)}finally{plain.fill(0)}
   const secretIv=random(12),localKey=await wrapKey(s)

@@ -3,6 +3,7 @@ import {computed,onUnmounted,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import PublicCard from '../features/media/ui/PublicCard.vue'
 import {readPublicCard} from '../features/media/application/public-card-crypto'
+import type {PublicCardFields} from '../features/media/application/public-card-fields'
 
 const route=useRoute()
 const link=computed(()=>location.origin+route.fullPath)
@@ -11,6 +12,7 @@ const card=shallowRef<{
   image:string
   name:string
   description:string
+  fields?:PublicCardFields
   fileId:string
   expiresAt:number
   allowDownload:boolean
@@ -44,7 +46,7 @@ async function load(token:string,fragment:string,epoch:number):Promise<void>{
     const previous=card.value?.image
     const image=previous&&digest===contract.sha256?previous:URL.createObjectURL(jpeg)
     card.value={
-      image,name:payload.name,description:payload.description,
+      image,name:payload.name,description:payload.description,fields:payload.fields,
       fileId:typeof contract.sourceId==='string'?contract.sourceId:'',
       expiresAt:contract.expiresAt,allowDownload:contract.allowDownload,
       width:contract.width,height:contract.height,
