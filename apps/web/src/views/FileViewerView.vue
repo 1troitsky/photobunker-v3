@@ -18,6 +18,7 @@ import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type
   from '../features/local-storage/application/private-content-revision'
 import {getCachedAssignmentForEdit,getServerAssignmentForEdit,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
+import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
 import {validateAdvancedFields} from '../features/assignments/domain/advanced-rules'
 const publicationOpen=ref(false)
@@ -501,7 +502,7 @@ watch([current,preview,editorMode],async([target,source,editing],_prior,cleanup)
         ?getServerAssignmentForEdit(source.assignmentId)
         :getCachedAssignmentForEdit(source.assignmentId),
     ])
-    if(!head?.editable||!assignment||assignment.ownerAccountId!==activeSession.value?.accountId)return
+    if(!assignment||assignment.ownerAccountId!==activeSession.value?.accountId)return
     const session=activeSession.value
     if(!session)return
     await verifySignedAssignmentPolicy(assignment,!session.online)
@@ -509,6 +510,7 @@ watch([current,preview,editorMode],async([target,source,editing],_prior,cleanup)
       assignment.privateEnvelope,effectiveAssignmentEnvelope(assignment))
     if(canceled||activeSession.value?.accountId!==session.accountId)return
     detailAssignmentTitle.value=privateDetails.title
+    if(!head?.editable)return
     detailHead.value=head
     detailAssignment.value=assignment
   }catch{ /* Keep private inputs read-only until the signed assignment is available. */ }
@@ -567,6 +569,7 @@ const privateCopyValidation=computed(()=>{
   }catch{return null}
 })
 function openPrivateTagEditor(index:number|null):void{
+  if(!photoDetailsEditable.value||privateCopyBusy.value)return
   privateTagEditIndex.value=index
   privateTagText.value=index===null?'':(privateCopyDraft.value.tags[index]??'')
   editorTagError.value=''
@@ -577,7 +580,7 @@ function closePrivateTagEditor():void{
   privateTagEditIndex.value=null
 }
 function commitPrivateTag():void{
-  if(!personalCopyEligible.value)return
+  if(!photoDetailsEditable.value||privateCopyBusy.value)return
   const index=privateTagEditIndex.value
   const next=[...privateCopyDraft.value.tags]
   if(index!==null&&index>=0&&index<next.length)
@@ -594,9 +597,9 @@ function commitPrivateTag():void{
   }
 }
 function togglePrivateTag(tag:string):void{
+  if(!photoDetailsEditable.value||privateCopyBusy.value)return
   const index=privateCopyDraft.value.tags.indexOf(tag)
   if(index>=0){removePrivateTag(index);return}
-  if(!personalCopyEligible.value)return
   if(privateCopyDraft.value.tags.length>=12){
     editorTagError.value='Максимум 12 тегов.'
     return
@@ -605,7 +608,7 @@ function togglePrivateTag(tag:string):void{
   editorTagError.value=''
 }
 function removePrivateTag(index:number):void{
-  if(!personalCopyEligible.value)return
+  if(!photoDetailsEditable.value||privateCopyBusy.value)return
   privateCopyDraft.value.tags=privateCopyDraft.value.tags.filter((_,i)=>i!==index)
   closePrivateTagEditor()
 }
@@ -3226,7 +3229,7 @@ onUnmounted(()=>{
           <div class="panel">
             <strong class="panel-title">Хранение и задание</strong>
             <label class="field">Дата удаления
-              <input type="date" :value="fileExpiresAt?new Date(fileExpiresAt).toISOString().slice(0,10):''" readonly>
+              <input type="date" :value="fileExpiresAt?localDatetime(fileExpiresAt).slice(0,10):''" readonly>
             </label>
             <label class="renew">
               <input type="checkbox" disabled>
