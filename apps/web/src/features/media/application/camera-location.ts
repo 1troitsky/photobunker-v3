@@ -1,4 +1,5 @@
 import { ref, shallowRef } from 'vue'
+import type { Session } from '../../identity/application/session'
 import { normalizeGPS, type GPSFix } from '../../photo-sync/domain/capture-metadata'
 
 // Foreground watch ported from the deployed PB2 compat profiles/location.ts (31ac368).
@@ -17,6 +18,7 @@ let activeScope = ''
 let watchId: number | undefined
 let permission: PermissionStatus | undefined
 let permissionListener: (() => void) | undefined
+let permissionWasGranted = false
 let generation = 0
 let freshnessTimer: ReturnType<typeof setTimeout> | undefined
 let refreshingPosition = false
@@ -41,8 +43,19 @@ export function stopLocation() {
   if (permission && permissionListener) permission.removeEventListener('change', permissionListener)
   permission = undefined
   permissionListener = undefined
+  permissionWasGranted = false
   activeScope = ''
   locationState.value = 'idle'
+}
+
+export function cameraLocationScope(session: Session): string {
+  return [session.accountId, session.deviceId, session.pkg.signingKeyId,
+    session.pkg.wrappingKeyId, session.pkg.revision].join(':')
+}
+
+function nativePermissionCurrent(): boolean {
+  if (!permission) return true
+  return permission.state === 'granted' || (permission.state === 'prompt' && !permissionWasGranted)
 }
 
 export function setLocationEnabled(enabled: boolean) {
@@ -53,7 +66,7 @@ export function setLocationEnabled(enabled: boolean) {
 }
 
 function acceptPosition(position: GeolocationPosition, current: () => boolean) {
-  if (!current() || document.hidden || !locationEnabled.value || permission?.state === 'denied') return
+  if (!current() || document.hidden || !locationEnabled.value || !nativePermissionCurrent()) return
   const { latitude, longitude, accuracy } = position.coords
   const measuredAt = Math.round(position.timestamp)
   const now = Date.now()
@@ -64,6 +77,7 @@ function acceptPosition(position: GeolocationPosition, current: () => boolean) {
   try {
     latestLocation.value = normalizeGPS({ latitude, longitude, accuracyMeters: accuracy, recordedAt: measuredAt }, now)
   } catch { return }
+  permissionWasGranted = true
   locationState.value = 'ready'
   clearTimeout(freshnessTimer)
   freshnessTimer = setTimeout(() => {
@@ -137,14 +151,13 @@ export function startGrantedLocation(scope: string) {
   void navigator.permissions.query({ name: 'geolocation' }).then(status => {
     if (token !== generation || activeScope !== scope || !locationEnabled.value) return
     permission = status
-    let previouslyGranted = false
     const changed = () => {
       if (token !== generation || scope !== activeScope) return
-      if (status.state === 'denied' || (previouslyGranted && status.state === 'prompt')) {
+      if (!nativePermissionCurrent()) {
         clearWatcher()
         locationState.value = 'denied'
       } else if (status.state === 'granted') {
-        previouslyGranted = true
+        permissionWasGranted = true
         beginWatch(scope)
       } else if (watchId === undefined) {
         locationState.value = 'idle'
@@ -170,5 +183,5 @@ export function requestLocation(scope: string) {
 
 export function locationConsentIsCurrent(revision: number) {
   return !document.hidden && locationEnabled.value && revision === locationRevision.value &&
-    watchId !== undefined && permission?.state !== 'denied'
+    watchId !== undefined && nativePermissionCurrent()
 }

@@ -16,7 +16,7 @@ import PeopleIcon from './features/people/ui/PeopleIcon.vue'
 import {viewerShellActions} from './features/browser/application/viewer-shell-actions'
 import {browserShellActions} from './features/browser/application/browser-shell-actions'
 import {cameraShellActions} from './features/media/application/camera-shell-actions'
-import {locationEnabled,startGrantedLocation,stopLocation} from './features/media/application/camera-location'
+import {cameraLocationScope,locationEnabled,startGrantedLocation,stopLocation} from './features/media/application/camera-location'
 import {assignmentShellActions} from './features/assignments/application/assignment-shell-actions'
 import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
@@ -27,7 +27,7 @@ const locationScope=computed(()=>{
   const session=activeSession.value
   return session&&route.matched.length&&!route.meta.standalone&&identityBootstrapReady.value
     &&!pendingPinUnlock.value&&!identityBootstrapError.value
-    ?session.accountId+':'+session.deviceId:''
+    ?cameraLocationScope(session):''
 })
 function updateLocationVisibility():void{locationVisible.value=!document.hidden}
 function stopForegroundLocation():void{locationVisible.value=false}

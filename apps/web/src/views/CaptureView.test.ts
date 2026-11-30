@@ -4,6 +4,7 @@ import { createApp, markRaw, nextTick, reactive, type App } from 'vue'
 import { activeSession, type Session } from '../features/identity/application/session'
 import CaptureView from './CaptureView.vue'
 import {cameraShellActions} from '../features/media/application/camera-shell-actions'
+import {setLocationEnabled,stopLocation} from '../features/media/application/camera-location'
 
 const mocks = vi.hoisted(() => ({
   capture: vi.fn(), policies: vi.fn(), server: vi.fn(), binding: vi.fn(),
@@ -115,13 +116,21 @@ let requests: ReturnType<typeof deferred<MediaStream>>[]
 let getUserMedia: ReturnType<typeof vi.fn>
 let play = vi.fn<() => Promise<void>>()
 function button(text: string): HTMLButtonElement {
-  return [...host.querySelectorAll('button')].find(el =>
+  return [...document.querySelectorAll('button')].find(el =>
     el.getAttribute('aria-label')===text||el.textContent?.trim()===text)!
 }
 function selectMode(mode:'photo'|'video'|'audio'):void{
   const tab=host.querySelector<HTMLButtonElement>(`[data-testid="camera-mode-tab-${mode}"]`)
   if(!tab)throw Error('Camera mode tab not mounted: '+mode)
   tab.click()
+}
+async function openCameraPanel(panel:'settings'|'assignment'):Promise<void>{
+  host.querySelector<HTMLButtonElement>(`[data-testid="camera-open-${panel}"]`)!.click()
+  await settle()
+}
+async function closeCameraPanel():Promise<void>{
+  document.querySelector<HTMLButtonElement>('[data-testid="camera-sheet-close"]')!.click()
+  await settle()
 }
 async function mount(session = identity()) {
   activeSession.value = session
@@ -179,6 +188,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   app?.unmount(); app = undefined
+  stopLocation()
   for (const request of requests) request.resolve(media().stream)
   await settle()
   host?.remove(); activeSession.value = null
@@ -190,24 +200,20 @@ afterEach(async () => {
 describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',()=>{
   it('keeps inactive approved Camera sheets absent from the visible capture screen',async()=>{
     await mount()
-    const details=host.querySelector<HTMLElement>('.camera-details')!
-    const settings=host.querySelector<HTMLElement>('[data-testid="camera-settings-panel"]')!
-    const assignment=host.querySelector<HTMLElement>('[data-testid="camera-assignment-panel"]')!
-    expect(details.style.display).toBe('none')
-    expect(settings.style.display).toBe('none')
-    expect(assignment.style.display).toBe('none')
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-settings"]')!.click()
+    const details=()=>document.querySelector('[data-testid="camera-details"]')
+    const settings=()=>document.querySelector('[data-testid="camera-settings-panel"]')
+    const assignment=()=>document.querySelector('[data-testid="camera-assignment-panel"]')
+    expect(details()).toBeNull()
+    requests[0]!.resolve(media().stream)
     await settle()
-    expect(details.style.display).not.toBe('none')
-    expect(settings.style.display).not.toBe('none')
-    expect(assignment.style.display).toBe('none')
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-sheet-close"]')!.click()
-    await settle()
-    expect(details.style.display).toBe('none')
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-assignment"]')!.click()
-    await settle()
-    expect(assignment.style.display).not.toBe('none')
-    expect(settings.style.display).toBe('none')
+    await openCameraPanel('settings')
+    expect(settings()).not.toBeNull()
+    expect(assignment()).toBeNull()
+    await closeCameraPanel()
+    expect(details()).toBeNull()
+    await openCameraPanel('assignment')
+    expect(assignment()).not.toBeNull()
+    expect(settings()).toBeNull()
   })
 
   it('renders each approved photo crop in the live viewfinder without restarting capture',async()=>{
@@ -216,7 +222,8 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     requests[0]!.resolve(opened.stream)
     await settle()
     const finder=host.querySelector<HTMLElement>('[data-testid="camera-viewfinder"]')!
-    const aspect=host.querySelector<HTMLSelectElement>('[data-testid="camera-photo-aspect"]')!
+    await openCameraPanel('settings')
+    const aspect=document.querySelector<HTMLSelectElement>('[data-testid="camera-photo-aspect"]')!
     for(const [value,css] of [
       ['4:3','4 / 3'],['1:1','1 / 1'],['3:2','3 / 2'],['16:9','16 / 9'],
     ] as const){
@@ -240,10 +247,11 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
       getTracks:()=>[track],getVideoTracks:()=>[track],
     }) as unknown as MediaStream
     await mount()
-    expect(host.querySelector('[data-testid="camera-photo-zoom"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-photo-zoom"]')).toBeNull()
     requests[0]!.resolve(hardware)
     await settle()
-    const slider=host.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')!
+    await openCameraPanel('settings')
+    const slider=document.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')!
     expect(slider).not.toBeNull()
     // Approved saved default is 1× and is applied through the native track.
     expect(slider.value).toBe('1')
@@ -253,7 +261,7 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     slider.dispatchEvent(new Event('change',{bubbles:true}))
     await settle()
     expect(apply).toHaveBeenCalledWith({advanced:[{zoom:2.5}]})
-    expect(host.textContent).toContain('Масштаб: 2.5×')
+    expect(document.querySelector('[data-testid="camera-settings-panel"]')?.textContent).toContain('Масштаб 2.5×')
     expect(host.querySelector('[data-testid="camera-zoom-indicator"]')?.textContent).toContain('2.5×')
     expect(getUserMedia).toHaveBeenCalledTimes(1)
     expect(opened.track.stop).not.toHaveBeenCalled()
@@ -271,20 +279,21 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
       getTracks:()=>[track],getVideoTracks:()=>[track],
     }) as unknown as MediaStream)
     await settle()
-    const slider=host.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')!
+    await openCameraPanel('settings')
+    const slider=document.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')!
     slider.value='2'
     slider.dispatchEvent(new Event('change',{bubbles:true}))
     await settle()
     expect(slider.value).toBe('1')
-    expect(host.textContent).toContain('Масштаб: 1.0×')
+    expect(document.querySelector('[data-testid="camera-settings-panel"]')?.textContent).toContain('Масштаб 1.0×')
     expect(host.textContent).toContain('Не удалось применить масштаб камеры.')
     expect(host.querySelector('[data-testid="camera-zoom-indicator"]')).toBeNull()
     opened.emitEnded() // Native track has already ended; stop() need not fire again.
     await settle()
     expect(opened.track.readyState).toBe('ended')
     expect(host.querySelector('video')!.srcObject).toBeNull()
-    expect(host.querySelector('[data-testid="camera-photo-zoom"]')).toBeNull()
-    expect(host.querySelector('[data-testid="camera-photo-zoom-unavailable"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="camera-photo-zoom"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-photo-zoom-unavailable"]')).not.toBeNull()
   })
   it('never captures from a stopped native track even before the browser emits ended',async()=>{
     const opened=media()
@@ -314,8 +323,8 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     expect(mocks.capture).not.toHaveBeenCalled()
     expect(mocks.mediaEnqueue).not.toHaveBeenCalled()
     expect(getUserMedia).toHaveBeenCalledTimes(1)
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-settings"]')!.click()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
+    await openCameraPanel('settings')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
     await settle()
     const temporary=media()
     requests[1]!.resolve(temporary.stream)
@@ -336,10 +345,19 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
       getCapabilities:()=>({torch:true}),applyConstraints:apply,
     })
     await mount()
-    const torch=host.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')!
-    expect(torch.disabled).toBe(true)
-    requests[0]!.resolve(markRaw({getTracks:()=>[track],getVideoTracks:()=>[track]}) as unknown as MediaStream)
+    const unsupported=media()
+    requests[0]!.resolve(unsupported.stream)
     await settle()
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')!.disabled).toBe(true)
+    await closeCameraPanel()
+    cameraShellActions.value?.flip()
+    await settle()
+    expect(unsupported.track.stop).toHaveBeenCalledOnce()
+    requests[1]!.resolve(markRaw({getTracks:()=>[track],getVideoTracks:()=>[track]}) as unknown as MediaStream)
+    await settle()
+    await openCameraPanel('settings')
+    const torch=document.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')!
     expect(torch.disabled).toBe(false)
     torch.click();await settle()
     expect(apply).toHaveBeenCalledWith({advanced:[{torch:true}]})
@@ -349,7 +367,7 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     expect(apply).toHaveBeenLastCalledWith({advanced:[{torch:false}]})
     expect(torch.checked).toBe(false)
     expect(cameraShellActions.value?.torchOn).toBe(false)
-    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
     expect(track.stop).not.toHaveBeenCalled()
   })
   it('cannot take a photo while a torch transition is still pending',async()=>{
@@ -382,7 +400,8 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     await mount()
     requests[0]!.resolve(markRaw({getTracks:()=>[track],getVideoTracks:()=>[track]}) as unknown as MediaStream)
     await settle()
-    const torch=host.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')!
+    await openCameraPanel('settings')
+    const torch=document.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')!
     torch.click();await settle()
     expect(apply).toHaveBeenCalledOnce()
     expect(torch.checked).toBe(false)
@@ -410,6 +429,7 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     await mount()
     requests[0]!.resolve(live.stream)
     await settle()
+    await openCameraPanel('settings')
     button('Разрешить микрофон').click()
     await settle()
     expect(getUserMedia).toHaveBeenLastCalledWith({audio:true,video:false})
@@ -418,7 +438,7 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     await settle()
     expect(mic.track.stop).toHaveBeenCalledOnce()
     expect(live.track.stop).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-testid="camera-permission-status"]')?.textContent)
+    expect(document.querySelector('[data-testid="camera-permission-status"]')?.textContent)
       .toContain('Микрофон доступен')
 
     button('Разрешить камеру').click()
@@ -446,7 +466,8 @@ describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',
     const videoSession=media()
     requests[1]!.resolve(videoSession.stream)
     await settle()
-    const toggle=host.querySelector<HTMLInputElement>(
+    await openCameraPanel('settings')
+    const toggle=document.querySelector<HTMLInputElement>(
       '[data-testid="camera-video-audio"]')!
     expect(toggle.checked).toBe(true)
     toggle.checked=false
@@ -500,13 +521,16 @@ describe('Camera 1.2 preset selection owns stable device hydration, not wrapper 
     const saved=deferred<import('../features/media/application/camera-presets').CameraPresetCatalog>()
     mocks.presetChange.mockReturnValue(saved.promise)
     const session=await mount()
-    const name=host.querySelector<HTMLInputElement>('[data-testid="camera-preset-name"]')!
+    requests[0]!.resolve(media().stream)
+    await settle()
+    await openCameraPanel('settings')
+    const name=document.querySelector<HTMLInputElement>('[data-testid="camera-preset-name"]')!
     name.value='Hydrated preset';name.dispatchEvent(new Event('input',{bubbles:true}))
     await settle()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.click()
     await settle()
     expect(mocks.presetChange).toHaveBeenCalledOnce()
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(true)
     activeSession.value={...session,online:true,
       pkg:{...session.pkg},device:{...session.device}}
     await settle()
@@ -521,15 +545,18 @@ describe('Camera 1.2 preset selection owns stable device hydration, not wrapper 
       }}],
     }
     saved.resolve(catalog);await settle()
-    expect(host.querySelector('[data-testid="camera-preset-status"]')?.textContent)
+    expect(document.querySelector('[data-testid="camera-preset-status"]')?.textContent)
       .toContain('Пресет зашифрован и сохранён')
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(false)
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(false)
   })
   it('does not apply a delayed A→B→A preset result to the new identity epoch',async()=>{
     const saved=deferred<import('../features/media/application/camera-presets').CameraPresetCatalog>()
     mocks.presetChange.mockReturnValue(saved.promise)
     const session=await mount()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.click()
+    requests[0]!.resolve(media().stream)
+    await settle()
+    await openCameraPanel('settings')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.click()
     await settle()
     const different={...session,accountId:'account-other',
       pkg:{...session.pkg,accountId:'account-other'}}
@@ -546,9 +573,14 @@ describe('Camera 1.2 preset selection owns stable device hydration, not wrapper 
         },
       }],
     });await settle()
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-preset-name"]')?.value)
+    for(const request of requests){
+      request.resolve(media().stream)
+      await settle()
+    }
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-preset-name"]')?.value)
       .not.toBe('WRONG STALE PRESET')
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(false)
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="camera-preset-save"]')!.disabled).toBe(false)
   })
 })
 
@@ -563,6 +595,7 @@ describe('Camera 1.2 native hardware preferences and private GPS consent',()=>{
       getCurrentPosition:getGPS,watchPosition:vi.fn(),clearWatch:vi.fn(),
     }})
     try{
+    setLocationEnabled(false)
     await mount()
     const opened=media()
     const applied=vi.fn().mockResolvedValue(undefined)
@@ -576,18 +609,20 @@ describe('Camera 1.2 native hardware preferences and private GPS consent',()=>{
     await settle()
     expect(applied).toHaveBeenCalledWith({advanced:[{zoom:2.3}]})
     expect(applied).toHaveBeenCalledWith({advanced:[{torch:true}]})
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')?.value)
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')?.value)
       .toBe('2.3')
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')?.checked)
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-photo-torch"]')?.checked)
       .toBe(true)
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')?.max)
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-photo-zoom"]')?.max)
       .toBe('3')
     expect(getGPS).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-testid="camera-preset-gps-consent"]')?.textContent)
+    expect(document.querySelector('[data-testid="camera-preset-gps-consent"]')?.textContent)
       .toContain('требуется новое разрешение')
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')?.checked)
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')?.checked)
       .toBe(false)
     }finally{
+      setLocationEnabled(true)
       if(originalGeolocation)Object.defineProperty(navigator,'geolocation',originalGeolocation)
       else Reflect.deleteProperty(navigator,'geolocation')
     }
@@ -603,14 +638,14 @@ describe('Camera Fieldwork owner-signed categories',()=>{
       assignmentId:'assignment-a',ownerAccountId:'owner-a',policyRevision:2,
     }])
     await mount()
+    requests[0]!.resolve(media().stream)
     await settle()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-assignment"]')!.click()
-    await settle()
-    const choice=host.querySelector<HTMLSelectElement>('[data-testid="camera-category-select"]')!
+    await openCameraPanel('assignment')
+    const choice=document.querySelector<HTMLSelectElement>('[data-testid="camera-category-select"]')!
     expect(choice).not.toBeNull()
     expect([...choice.options].map(o=>o.value))
       .toEqual(['','Фасад','Детали','Документация'])
-    const finish=host.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!
+    const finish=document.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!
     expect(finish.disabled).toBe(true)
     choice.value='Фасад';choice.dispatchEvent(new Event('change',{bubbles:true}))
     await settle()
@@ -621,7 +656,7 @@ describe('Camera Fieldwork owner-signed categories',()=>{
     mocks.policies.mockResolvedValue([{
       assignmentId:'assignment-a',ownerAccountId:'owner-a',policyRevision:3,
     }])
-    button('Обновить задания').click()
+    activeSession.value={...activeSession.value!}
     await settle()
     expect(finish.disabled).toBe(true)
   })
@@ -646,13 +681,12 @@ describe('Camera photo capture validates the signed form before JPEG work',()=>{
     expect(host.querySelector('[data-testid="camera-snap-flash"]')).toBeNull()
     expect(host.querySelector('[data-testid="camera-capture-error"]')?.textContent)
       .toContain('Категория обязательна')
-    expect(host.querySelector<HTMLElement>('[data-testid="camera-assignment-panel"]')!.style.display)
-      .not.toBe('none')
-    const select=host.querySelector<HTMLSelectElement>('[data-testid="camera-category-select"]')!
+    expect(document.querySelector('[data-testid="camera-assignment-panel"]')).not.toBeNull()
+    const select=document.querySelector<HTMLSelectElement>('[data-testid="camera-category-select"]')!
     select.value='Фасад'
     select.dispatchEvent(new Event('change',{bubbles:true}))
     await settle()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!.click()
     await settle()
     button('Сделать снимок').click()
     await settle()
@@ -665,13 +699,14 @@ describe('Camera 1.2 real JPEG creation, not CSS-only image options',()=>{
     await mount()
     requests[0]!.resolve(media().stream)
     await settle()
-    const aspect=host.querySelector<HTMLSelectElement>('#camera-photo-aspect')!
+    await openCameraPanel('settings')
+    const aspect=document.querySelector<HTMLSelectElement>('#camera-photo-aspect')!
     aspect.value='1:1'
     aspect.dispatchEvent(new Event('change',{bubbles:true}))
-    const quality=host.querySelector<HTMLSelectElement>('#camera-photo-quality')!
+    const quality=document.querySelector<HTMLSelectElement>('#camera-photo-quality')!
     quality.value='medium'
     quality.dispatchEvent(new Event('change',{bubbles:true}))
-    await settle()
+    await closeCameraPanel()
     button('Сделать снимок').click()
     await settle()
     expect(mocks.capture).toHaveBeenCalledTimes(1)
@@ -717,13 +752,20 @@ describe('private instructions and hardware lifecycle',()=>{
     expect(mocks.privateCache).toHaveBeenCalled()
     const current=media();requests[0]!.resolve(current.stream);await settle()
     if(action==='permission'){
-      host.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
+      await openCameraPanel('settings')
+      document.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
       await settle()
       const temporary=media();requests[1]!.resolve(temporary.stream)
-    }else selectMode(action)
+      await closeCameraPanel()
+    }else{
+      selectMode(action)
+      await settle()
+      requests[1]!.resolve(media().stream)
+    }
     await settle()
     cached.resolve(privateText);await settle()
-    expect(host.querySelector('[data-testid="camera-media-instruction"]')?.textContent)
+    await openCameraPanel('assignment')
+    expect(document.querySelector('[data-testid="camera-media-instruction"]')?.textContent)
       .toContain(action==='video'?'Video motion':action==='audio'?'Audio notes':'Photo framing')
   })
   it.each(['account','device','key'] as const)
@@ -766,7 +808,7 @@ describe('Camera 1.2 active video recording indicator',()=>{
     await settle()
     requests[1]!.resolve(media().stream)
     await settle()
-    button('Начать запись видео').click()
+    button('Начать запись').click()
     await settle()
     const badge=host.querySelector('[data-testid="camera-record-badge"]')
     expect(badge).not.toBeNull()
@@ -809,7 +851,7 @@ describe('P1-14 MediaRecorder cancellation and plaintext safety',()=>{
     expect(requests.length).toBe(2)
     const microphone=media();requests[1]!.resolve(microphone.stream);await settle()
     expect(getUserMedia).toHaveBeenLastCalledWith({audio:true,video:false})
-    button('Начать запись аудио').click();await settle()
+    button('Начать запись').click();await settle()
     expect(created).toHaveLength(1)
     expect(created[0]!.state).toBe('recording')
     // Simulate parts still present in browser RAM; they must never be
@@ -900,8 +942,8 @@ describe('camera session ownership and async permission lifecycle', () => {
     expect(host.querySelector('[role=alert]')!.textContent).toContain('camera denied')
     activeSession.value = {...session, online: true}; await settle()
     expect(getUserMedia).toHaveBeenCalledTimes(1)
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-settings"]')!.click()
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
+    await openCameraPanel('settings')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-permission-camera"]')!.click()
     await settle()
     const preflight=media();requests[1]!.resolve(preflight.stream);await settle()
     const retry=media();requests[2]!.resolve(retry.stream);await settle()
@@ -932,24 +974,33 @@ describe('camera session ownership and async permission lifecycle', () => {
     const coordinates={
       latitude:41.647849,longitude:41.639411,accuracy:6,
     }
-    const getCurrentPosition=vi.fn((success:PositionCallback)=>{
+    const watchPosition=vi.fn((success:PositionCallback)=>{
       success({coords:coordinates,timestamp:Date.now()} as GeolocationPosition)
+      return 1
     })
     Object.defineProperty(navigator,'geolocation',{
-      configurable:true,value:{getCurrentPosition},
+      configurable:true,value:{watchPosition,clearWatch:vi.fn()},
     })
     await mount()
-    expect(getCurrentPosition).not.toHaveBeenCalled()
+    expect(watchPosition).not.toHaveBeenCalled()
     const camera=media();requests[0]!.resolve(camera.stream);await settle()
-    const cat=host.querySelector<HTMLInputElement>('#camera-category')!
+    await openCameraPanel('assignment')
+    const category=document.querySelector<HTMLSelectElement>('#camera-category')!
+    category.value='custom';category.dispatchEvent(new Event('change',{bubbles:true}))
+    await settle()
+    const cat=document.querySelector<HTMLInputElement>('[data-testid="camera-capture-fields"] input[type="text"]')!
     cat.value='Репортаж';cat.dispatchEvent(new Event('input',{bubbles:true}))
-    const description=host.querySelector<HTMLTextAreaElement>('#camera-description')!
+    const description=document.querySelector<HTMLTextAreaElement>('#camera-description')!
     description.value='CONFIDENTIAL-CATEGORY-GPS'
     description.dispatchEvent(new Event('input',{bubbles:true}))
-    await settle()
-    button('Получить GPS').click();await settle()
-    expect(getCurrentPosition).toHaveBeenCalledTimes(1)
-    expect(host.textContent).toContain('GPS получен')
+    await closeCameraPanel()
+    await openCameraPanel('settings')
+    button('Определить координаты').click();await settle()
+    expect(watchPosition).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-testid="camera-gps-settings-status"]')?.textContent)
+      .toContain('41.647849, 41.639411 · ±6 м')
+    await closeCameraPanel()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('41.647849, 41.639411')
     button('Сделать снимок').click();await settle()
     expect(mocks.capture).toHaveBeenCalledWith(
       expect.any(Blob),undefined,{
@@ -1170,7 +1221,7 @@ describe('Issue #260 GPS consent and capture races',()=>{
     expect(host.querySelector<HTMLInputElement>('#camera-category')!.required).toBe(true)
     host.querySelector<HTMLButtonElement>('[data-testid="camera-open-assignment"]')!.click()
     await settle()
-    const done=host.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!
+    const done=document.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!
     expect(done.disabled).toBe(true)
     const category=host.querySelector<HTMLInputElement>('#camera-category')!
     category.value='Report'
@@ -1350,7 +1401,7 @@ describe('Issue #260 GPS consent and capture races',()=>{
     await ready();selectMode(mode);await settle()
     requests[1]!.resolve(media().stream);await settle()
     await fix();vi.useFakeTimers()
-    button('Начать запись '+(mode==='video'?'видео':'аудио')).click();await settle()
+    button('Начать запись').click();await settle()
     expect(worker.state).toBe('recording')
     worker.ondataavailable!({data:new Blob([new Uint8Array(512)])})
     await vi.advanceTimersByTimeAsync(100)
@@ -1385,7 +1436,7 @@ describe('Issue #260 GPS consent and capture races',()=>{
     await fix()
     const query=deferred<PermissionStatus>()
     vi.mocked(navigator.permissions.query).mockReturnValue(query.promise)
-    button(mode==='photo'?'Сделать снимок':'Начать запись аудио').click();await settle()
+    button(mode==='photo'?'Сделать снимок':'Начать запись').click();await settle()
     activeSession.value={...session,accountId:'account-b'}
     query.resolve(status as PermissionStatus);await settle()
     expect(mocks.binding).not.toHaveBeenCalled()
@@ -1437,15 +1488,17 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
     const opened=media()
     requests[1]!.resolve(opened.stream);await settle()
     if(mode==='audio'&&bitrate!==undefined){
-      const input=host.querySelector<HTMLSelectElement>('#camera-audio-bitrate')!
+      await openCameraPanel('settings')
+      const input=document.querySelector<HTMLSelectElement>('[data-testid="camera-audio-bitrate"]')!
       input.value=String(bitrate)
       input.dispatchEvent(new Event('change',{bubbles:true}))
-      await settle()
+      await closeCameraPanel()
     }
     vi.useFakeTimers()
-    button('Начать запись '+(mode==='video'?'видео':'аудио')).click()
+    button('Начать запись').click()
     await settle()
-    expect(host.querySelector('[data-testid="camera-recording-status"]')).not.toBeNull()
+    expect(button('Остановить запись')).toBeDefined()
+    expect(BoundedRecorder.latest?.state).toBe('recording')
     return opened
   }
 
@@ -1455,7 +1508,7 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
       expect(BoundedRecorder.latest!.options).toEqual({
         mimeType:'audio/webm',audioBitsPerSecond:rate,
       })
-      expect(host.querySelector<HTMLSelectElement>('#camera-audio-bitrate')!.disabled).toBe(true)
+      expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-open-settings"]')!.disabled).toBe(true)
       expect(mocks.mediaEnqueue).not.toHaveBeenCalled()
     },
   )
@@ -1537,7 +1590,7 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
     const opened=media()
     requests[1]!.resolve(opened.stream);await settle()
     mocks.draftCreate.mockRejectedValueOnce(Error('camera.recording_storage_unavailable'))
-    button('Начать запись аудио').click()
+    button('Начать запись').click()
     await settle();await settle()
     expect(host.textContent).toContain('camera.recording_storage_unavailable')
     expect((BoundedRecorder.latest as BoundedRecorder|null)?.state).toBe('inactive')
@@ -1578,7 +1631,7 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
     await settle()
     const opened=media()
     requests[1]!.resolve(opened.stream);await settle()
-    button('Начать запись аудио').click()
+    button('Начать запись').click()
     await settle()
     expect(host.textContent).toContain('camera.recording_writer_busy')
     expect(host.querySelector('[data-testid="camera-recording-status"]')).toBeNull()
@@ -1609,7 +1662,7 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
     ['video',300_000],['audio',3_000_000],
   ] as const)('automatically finishes valid %s at exact bound %i ms',async(mode,maxMs)=>{
     const opened=await openMode(mode)
-    expect(host.textContent).toContain('От 5 до '+(maxMs/1000)+' секунд')
+    expect(BoundedRecorder.latest?.state).toBe('recording')
     await vi.advanceTimersByTimeAsync(maxMs)
     await settle()
     expect(opened.track.stop).toHaveBeenCalledTimes(1)
@@ -1665,7 +1718,7 @@ describe('P2 #206 audio/video duration and encrypted outbox gate', () => {
     await settle()
     expect(host.textContent).toContain('camera.microphone_permission_denied')
     expect(host.textContent).not.toContain('browser-specific private text')
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-start-recording"]')!.disabled)
+    expect(button('Начать запись').disabled)
       .toBe(true)
     expect(mocks.mediaEnqueue).not.toHaveBeenCalled()
   })
@@ -1723,18 +1776,20 @@ describe('P2 #206 private encrypted recording recovery UI',()=>{
     Object.defineProperty(URL,'createObjectURL',{configurable:true,value:opened})
     Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:revoked})
     await mount()
+    requests[0]!.resolve(media().stream)
     await settle()
-    expect(host.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).not.toBeNull()
-    expect(host.textContent).toContain('Прервана')
+    await openCameraPanel('settings')
+    expect(document.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Прервана')
     expect(mocks.draftPrivateReview).not.toHaveBeenCalled()
-    const btn=[...host.querySelectorAll('button')].find(x=>x.textContent?.trim()==='Просмотреть локально')!
+    const btn=[...document.querySelectorAll('button')].find(x=>x.textContent?.trim()==='Просмотреть локально')!
     btn.click();await settle()
     expect(mocks.draftPrivateReview).toHaveBeenCalledWith(id)
     expect(opened).toHaveBeenCalledTimes(1)
-    expect(host.querySelector('[data-testid="camera-private-draft-preview"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="camera-private-draft-preview"]')).not.toBeNull()
     activeSession.value=null;await settle()
     expect(revoked).toHaveBeenCalledWith('blob:private-ephemeral')
-    expect(host.querySelector('[data-testid="camera-private-draft-preview"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-private-draft-preview"]')).toBeNull()
   })
 
   it('never shows reviewed data if identity changes during slow AEAD read',async()=>{
@@ -1745,30 +1800,34 @@ describe('P2 #206 private encrypted recording recovery UI',()=>{
     Object.defineProperty(URL,'createObjectURL',{configurable:true,value:opened})
     Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:vi.fn()})
     await mount()
+    requests[0]!.resolve(media().stream)
     await settle()
-    ;[...host.querySelectorAll('button')]
+    await openCameraPanel('settings')
+    ;[...document.querySelectorAll('button')]
       .find(x=>x.textContent?.trim()==='Просмотреть локально')!.click()
     await settle()
     activeSession.value=null
     pending.resolve(new Blob([new Uint8Array(450)],{type:'audio/webm'}))
     await settle()
     expect(opened).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-testid="camera-private-draft-preview"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-private-draft-preview"]')).toBeNull()
   })
 
   it('requires confirmation before deleting local encrypted scratch and refreshes list',async()=>{
     mocks.draftList.mockResolvedValueOnce([draft]).mockResolvedValue([])
     Object.defineProperty(window,'confirm',{configurable:true,value:vi.fn(()=>false)})
     await mount()
+    requests[0]!.resolve(media().stream)
     await settle()
-    let button=[...host.querySelectorAll('button')]
+    await openCameraPanel('settings')
+    let button=[...document.querySelectorAll('button')]
       .find(x=>x.textContent?.trim()==='Удалить фрагменты')!
     button.click();await settle()
     expect(mocks.draftDelete).not.toHaveBeenCalled()
     Object.defineProperty(window,'confirm',{configurable:true,value:vi.fn(()=>true)})
     button.click();await settle()
     expect(mocks.draftDelete).toHaveBeenCalledWith(id)
-    expect(host.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
   })
 
   it('runs bounded encrypted scratch expiry GC on mount and never crosses identity',async()=>{
@@ -1776,13 +1835,15 @@ describe('P2 #206 private encrypted recording recovery UI',()=>{
       .mockResolvedValueOnce(7)
     mocks.draftList.mockResolvedValue([])
     await mount()
+    requests[0]!.resolve(media().stream)
     await settle()
+    await openCameraPanel('settings')
     expect(mocks.draftPurge).toHaveBeenCalledTimes(3)
     expect(mocks.draftPurge).toHaveBeenNthCalledWith(1,25)
     expect(mocks.draftPurge).toHaveBeenNthCalledWith(2,25)
     expect(mocks.draftPurge).toHaveBeenNthCalledWith(3,25)
     expect(mocks.draftList).toHaveBeenCalledTimes(1)
-    expect(host.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
   })
 
   it('offers explicit abandoned check only for lease-backed writing drafts',async()=>{
@@ -1790,16 +1851,19 @@ describe('P2 #206 private encrypted recording recovery UI',()=>{
     mocks.draftList.mockResolvedValueOnce([writing]).mockResolvedValueOnce([
       {...writing,state:'interrupted'},
     ])
-    await mount();await settle()
-    expect(host.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).not.toBeNull()
-    expect(host.textContent).toContain('Возможна незавершённая запись')
-    expect([...host.querySelectorAll('button')].some(b=>
+    await mount()
+    requests[0]!.resolve(media().stream)
+    await settle()
+    await openCameraPanel('settings')
+    expect(document.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Возможна незавершённая запись')
+    expect([...document.querySelectorAll('button')].some(b=>
       b.textContent?.trim()==='Просмотреть локально')).toBe(false)
-    expect([...host.querySelectorAll('button')].some(b=>
+    expect([...document.querySelectorAll('button')].some(b=>
       b.textContent?.trim()==='Удалить фрагменты')).toBe(false)
     button('Проверить прерванную запись').click();await settle()
     expect(mocks.draftRecover).toHaveBeenCalledWith(id)
-    expect(host.textContent).toContain('Прервана')
+    expect(document.body.textContent).toContain('Прервана')
     expect(mocks.mediaEnqueue).not.toHaveBeenCalled()
     expect(mocks.draftPrivateReview).not.toHaveBeenCalled()
   })
@@ -1807,18 +1871,24 @@ describe('P2 #206 private encrypted recording recovery UI',()=>{
   it('does not classify a live-other-tab writer as abandoned on BUSY Web Lock',async()=>{
     mocks.draftList.mockResolvedValue([{...draft,state:'writing',recoveryAvailable:true}])
     mocks.draftRecover.mockRejectedValueOnce(Error('camera.recording_writer_busy'))
-    await mount();await settle()
+    await mount()
+    requests[0]!.resolve(media().stream)
+    await settle()
+    await openCameraPanel('settings')
     button('Проверить прерванную запись').click();await settle()
-    expect(host.textContent).toContain('camera.recording_writer_busy')
-    expect(host.textContent).toContain('Возможна незавершённая запись')
+    expect(document.body.textContent).toContain('camera.recording_writer_busy')
+    expect(document.body.textContent).toContain('Возможна незавершённая запись')
     expect(mocks.draftPrivateReview).not.toHaveBeenCalled()
     expect(mocks.draftDelete).not.toHaveBeenCalled()
   })
 
   it('never makes a writing draft eligible for review or confirmed deletion',async()=>{
     mocks.draftList.mockResolvedValue([{...draft,state:'writing'}])
-    await mount();await settle()
-    expect(host.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
+    await mount()
+    requests[0]!.resolve(media().stream)
+    await settle()
+    await openCameraPanel('settings')
+    expect(document.querySelector('[data-testid="camera-encrypted-draft-recovery"]')).toBeNull()
     expect(mocks.draftPrivateReview).not.toHaveBeenCalled()
     expect(mocks.draftDelete).not.toHaveBeenCalled()
   })

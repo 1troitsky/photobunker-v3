@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import {cameraShellActions,clearCameraShellActions}
   from '../features/media/application/camera-shell-actions'
-import { GPS_CAPTURE_MAX_AGE_MS, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
+import { GPS_CAPTURE_MAX_AGE_MS, cameraLocationScope, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
   from '../features/media/application/camera-location'
 import { formatCoordinatePair, formatGPS } from '../ui/fieldwork/format-gps'
 import {
@@ -1028,12 +1028,12 @@ function obtainGPS():void{
   if(!session)return
   desiredGpsTracking.value=true
   setLocationEnabled(true)
-  requestLocation(session.accountId+':'+session.deviceId)
+  requestLocation(cameraLocationScope(session))
 }
 function refreshStaleCameraLocation():void{
   const session=activeSession.value
   if(session&&latestLocation.value&&locationState.value!=='ready')
-    requestLocation(session.accountId+':'+session.deviceId)
+    requestLocation(cameraLocationScope(session))
 }
 watch(locationState,state=>{if(state==='pending')refreshStaleCameraLocation()})
 type CaptureGPSConsent=readonly [attempt:number,revision:number]

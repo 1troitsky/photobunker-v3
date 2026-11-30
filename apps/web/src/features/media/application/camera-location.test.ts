@@ -49,6 +49,36 @@ it('stops on permission withdrawal and discards late coordinates', async () => {
   expect(latestLocation.value).toBeUndefined()
 })
 
+it('rejects GPS during silent permission withdrawal before the browser delivers the change event', async () => {
+  status.state = 'granted'
+  startGrantedLocation(scope)
+  await Promise.resolve()
+  const revision = locationRevision.value
+  const deliver = watchPosition.mock.calls[0]![0]
+  const timestamp = Date.now()
+  deliver({ coords: { latitude: 1, longitude: 2, accuracy: 4 }, timestamp } as GeolocationPosition)
+  expect(locationConsentIsCurrent(revision)).toBe(true)
+  status.state = 'prompt'
+  expect(locationConsentIsCurrent(revision)).toBe(false)
+  deliver({ coords: { latitude: 3, longitude: 4, accuracy: 3 }, timestamp: timestamp + 1 } as GeolocationPosition)
+  expect(latestLocation.value?.longitude).toBe(2)
+})
+
+it('discards coordinates from an earlier unlocked scope after a scope change', async () => {
+  status.state = 'granted'
+  startGrantedLocation(scope)
+  await Promise.resolve()
+  const revision = locationRevision.value
+  const deliver = watchPosition.mock.calls[0]![0]
+  startGrantedLocation(scope + ':new-revision')
+  await Promise.resolve()
+  deliver({ coords: { latitude: 1, longitude: 2, accuracy: 4 }, timestamp: Date.now() } as GeolocationPosition)
+  expect(clearWatch).toHaveBeenCalledWith(1)
+  expect(watchPosition).toHaveBeenCalledTimes(2)
+  expect(locationConsentIsCurrent(revision)).toBe(false)
+  expect(latestLocation.value).toBeUndefined()
+})
+
 it('supports an explicit request on browsers without a Permissions API', () => {
   vi.stubGlobal('navigator', { geolocation: { watchPosition, clearWatch } })
   startGrantedLocation(scope)
