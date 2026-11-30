@@ -61,7 +61,7 @@ it('rejects GPS during silent permission withdrawal before the browser delivers 
   status.state = 'prompt'
   expect(locationConsentIsCurrent(revision)).toBe(false)
   deliver({ coords: { latitude: 3, longitude: 4, accuracy: 3 }, timestamp: timestamp + 1 } as GeolocationPosition)
-  expect(latestLocation.value?.longitude).toBe(2)
+  expect(latestLocation.value).toBeUndefined()
 })
 
 it('discards coordinates from an earlier unlocked scope after a scope change', async () => {

@@ -173,6 +173,7 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await renameFolder.getByRole('textbox',{name:'Название'}).fill(renamedFolder)
   await renameFolder.getByRole('button',{name:'Сохранить',exact:true}).click()
   await expect(page.getByTestId('browser-current-folder')).toHaveText(renamedFolder)
+  await page.context().setOffline(true)
   await page.getByTestId('browser-header-upload').click()
   const uploader=page.getByRole('dialog',{name:'Загрузить файлы'})
   await expect(uploader.getByRole('combobox',{name:'Выбрать папку для загрузки'}).locator('option:checked'))
@@ -214,6 +215,7 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await expect(page.getByTestId('browser-current-folder')).toHaveText('Подпапка')
   await page.getByTestId('browser-folder-up').click()
   await expect(page.getByTestId('browser-current-folder')).toHaveText(renamedFolder)
+  await page.context().setOffline(false)
   await expect.poll(()=>page.evaluate(async()=>{
     const response=await fetch('/media/v1')
     return response.ok&&(await response.json()).items.length>0

@@ -55,7 +55,12 @@ export function cameraLocationScope(session: Session): string {
 
 function nativePermissionCurrent(): boolean {
   if (!permission) return true
-  return permission.state === 'granted' || (permission.state === 'prompt' && !permissionWasGranted)
+  if (permission.state === 'granted' || (permission.state === 'prompt' && !permissionWasGranted)) return true
+  if (locationState.value !== 'denied') {
+    clearWatcher()
+    locationState.value = 'denied'
+  }
+  return false
 }
 
 export function setLocationEnabled(enabled: boolean) {
@@ -153,10 +158,8 @@ export function startGrantedLocation(scope: string) {
     permission = status
     const changed = () => {
       if (token !== generation || scope !== activeScope) return
-      if (!nativePermissionCurrent()) {
-        clearWatcher()
-        locationState.value = 'denied'
-      } else if (status.state === 'granted') {
+      if (!nativePermissionCurrent()) return
+      if (status.state === 'granted') {
         permissionWasGranted = true
         beginWatch(scope)
       } else if (watchId === undefined) {

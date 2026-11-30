@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, markRaw, nextTick, reactive, type App } from 'vue'
+import { createApp, markRaw, nextTick, reactive, watch, type App } from 'vue'
 import { activeSession, type Session } from '../features/identity/application/session'
 import CaptureView from './CaptureView.vue'
 import {cameraShellActions} from '../features/media/application/camera-shell-actions'
-import {setLocationEnabled,stopLocation} from '../features/media/application/camera-location'
+import {cameraLocationScope,locationEnabled,setLocationEnabled,startGrantedLocation,stopLocation} from '../features/media/application/camera-location'
 
 const mocks = vi.hoisted(() => ({
   capture: vi.fn(), policies: vi.fn(), server: vi.fn(), binding: vi.fn(),
@@ -1010,26 +1010,21 @@ describe('camera session ownership and async permission lifecycle', () => {
         }),
       },expect.any(Function))
   })
-  it('discards a late GPS result after a genuine identity switch',async()=>{
-    let deliver!:PositionCallback
-    const getCurrentPosition=vi.fn((success:PositionCallback)=>{deliver=success})
-    Object.defineProperty(navigator,'geolocation',{
-      configurable:true,value:{getCurrentPosition},
-    })
+  it('resets private capture fields when the unlocked account changes',async()=>{
     const session=await mount()
-    const opened=media();requests[0]!.resolve(opened.stream);await settle()
-    button('Получить GPS').click();await settle()
-    expect(getCurrentPosition).toHaveBeenCalledTimes(1)
+    requests[0]!.resolve(media().stream);await settle()
+    await openCameraPanel('assignment')
+    const description=document.querySelector<HTMLTextAreaElement>('#camera-description')!
+    description.value='Private old account description'
+    description.dispatchEvent(new Event('input',{bubbles:true}))
+    await settle()
     activeSession.value={...session,accountId:'account-b'}
     await settle()
-    deliver({
-      coords:{latitude:41.65,longitude:41.64,accuracy:9},
-      timestamp:Date.now(),
-    } as GeolocationPosition)
-    await settle()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(host.querySelector<HTMLInputElement>('#camera-category')?.value).toBe('')
-    expect(host.querySelector<HTMLTextAreaElement>('#camera-description')?.value).toBe('')
+    expect(document.querySelector('[data-testid="camera-assignment-panel"]')).toBeNull()
+    requests[1]!.resolve(media().stream);await settle()
+    await openCameraPanel('assignment')
+    expect(document.querySelector<HTMLSelectElement>('#camera-category')?.value).toBe('')
+    expect(document.querySelector<HTMLTextAreaElement>('#camera-description')?.value).toBe('')
   })
   it('drops a frame if identity changes while JPEG encoding is pending', async () => {
     const session = await mount()
@@ -1088,7 +1083,9 @@ describe('camera session ownership and async permission lifecycle', () => {
     const session = await mount()
     activeSession.value = {...session, accountId: 'account-b'}; await settle()
     oldPolicies.resolve([{assignmentId: 'old-assignment', policyRevision: 1}]); await settle()
-    const options = [...host.querySelectorAll('option')].map(option => option.value)
+    for(const request of requests){request.resolve(media().stream);await settle()}
+    await openCameraPanel('assignment')
+    const options = [...document.querySelectorAll<HTMLOptionElement>('#camera-assignment option')].map(option => option.value)
     expect(options).not.toContain('old-assignment')
     expect(options).toContain('new-assignment')
   })
@@ -1096,166 +1093,161 @@ describe('camera session ownership and async permission lifecycle', () => {
 
 
 describe('Issue #260 GPS consent and capture races',()=>{
-  let status:{state:PermissionState;onchange:(()=>void)|null}
+  let status:EventTarget&{state:PermissionState}
   let callbacks:{ok:PositionCallback;fail?:PositionErrorCallback|null}[]
+  let watchPosition:ReturnType<typeof vi.fn>
+  let clearWatch:ReturnType<typeof vi.fn>
+  let stopShell:()=>void
   const point=()=>({coords:{latitude:40.2,longitude:44.4,accuracy:7},timestamp:Date.now()} as GeolocationPosition)
+  function updateLocationScope():void{
+    const session=activeSession.value
+    if(session&&locationEnabled.value&&!document.hidden)startGrantedLocation(cameraLocationScope(session))
+    else stopLocation()
+  }
   async function ready(){
     const session=await mount()
     requests[0]!.resolve(media().stream);await settle()
     return session
   }
+  function grant():void{
+    status.state='granted'
+    status.dispatchEvent(new Event('change'))
+  }
+  async function locate():Promise<void>{
+    await openCameraPanel('settings')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-gps-locate"]')!.click()
+    await closeCameraPanel()
+  }
   async function fix(){
-    button('Получить GPS').click();await settle()
+    await locate()
+    grant()
     callbacks.at(-1)!.ok(point());await settle()
-    expect(host.textContent).toContain('GPS получен')
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('40.2, 44.4')
   }
   function select(id:string,value:string){
-    const el=host.querySelector<HTMLSelectElement>(id)!
+    const el=document.querySelector<HTMLSelectElement>(id)!
     el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}))
   }
   beforeEach(()=>{
-    status={state:'granted',onchange:null};callbacks=[]
-    Object.defineProperty(navigator,'permissions',{configurable:true,value:{
-      query:vi.fn(async()=>status),
-    }})
+    status=Object.assign(new EventTarget(),{state:'prompt' as PermissionState});callbacks=[]
+    setLocationEnabled(false)
+    Object.defineProperty(navigator,'permissions',{configurable:true,value:{query:vi.fn(async()=>status)}})
+    watchPosition=vi.fn((ok:PositionCallback,fail:PositionErrorCallback)=>callbacks.push({ok,fail}))
+    clearWatch=vi.fn()
     Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+      watchPosition,clearWatch,
       getCurrentPosition:vi.fn((ok:PositionCallback,fail?:PositionErrorCallback)=>callbacks.push({ok,fail})),
     }})
+    // The production Shell owns GPS across routes. The camera can only start
+    // a user-requested watch within that current encrypted device scope.
+    stopShell=watch([activeSession,locationEnabled],updateLocationScope,{flush:'sync'})
+    document.addEventListener('visibilitychange',updateLocationScope)
+  })
+  afterEach(()=>{
+    stopShell()
+    document.removeEventListener('visibilitychange',updateLocationScope)
+    stopLocation()
+    setLocationEnabled(true)
   })
   it('does not start preset GPS on load; one explicit grant activates the saved tracking preference',async()=>{
     mocks.presetGpsTracking=true
-    const watchPosition=vi.fn().mockReturnValue(42)
-    const clearWatch=vi.fn()
-    Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
-      getCurrentPosition:vi.fn((ok:PositionCallback,fail?:PositionErrorCallback)=>
-        callbacks.push({ok,fail})),
-      watchPosition,clearWatch,
-    }})
     await ready()
-    expect(navigator.geolocation.getCurrentPosition).not.toHaveBeenCalled()
     expect(watchPosition).not.toHaveBeenCalled()
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.checked).toBe(false)
-    button('Получить GPS').click()
-    await settle()
-    expect(watchPosition).not.toHaveBeenCalled()
-    expect(callbacks).toHaveLength(1)
-    callbacks[0]!.ok(point())
-    await settle()
-    expect(host.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.checked).toBe(true)
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.checked).toBe(false)
+    await closeCameraPanel()
+    await fix()
     expect(watchPosition).toHaveBeenCalledOnce()
-    expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(1)
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.checked).toBe(true)
   })
   it('starts one high-precision GPS watcher only after opt-in and clears it with the fix',async()=>{
-    let watchOk:PositionCallback|undefined
-    const clearWatch=vi.fn()
-    const watchPosition=vi.fn((ok:PositionCallback)=>{
-      watchOk=ok
-      return 17
-    })
-    Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
-      getCurrentPosition:vi.fn((ok:PositionCallback,fail?:PositionErrorCallback)=>
-        callbacks.push({ok,fail})),
-      watchPosition,clearWatch,
-    }})
     await ready()
     expect(watchPosition).not.toHaveBeenCalled()
-    const toggle=host.querySelector<HTMLInputElement>(
-      '[data-testid="camera-gps-tracking"]')!
-    toggle.checked=true;toggle.dispatchEvent(new Event('change',{bubbles:true}))
+    await openCameraPanel('settings')
+    const toggle=document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!
+    toggle.click()
     await settle()
-    expect(callbacks).toHaveLength(1)
-    expect(watchPosition).not.toHaveBeenCalled()
-    callbacks[0]!.ok(point());await settle()
+    grant()
     expect(watchPosition).toHaveBeenCalledOnce()
-    expect(watchPosition).toHaveBeenCalledWith(expect.any(Function),
-      expect.any(Function),{
-        enableHighAccuracy:true,maximumAge:0,timeout:12000,
-      })
-    watchOk!({...point(),coords:{...point().coords,latitude:41.88}})
-    await settle()
-    button('Сделать снимок').click();await settle()
-    expect(mocks.capture.mock.calls[0]![2].gps).toMatchObject({
-      latitude:41.88,
+    expect(watchPosition).toHaveBeenCalledWith(expect.any(Function),expect.any(Function),{
+      enableHighAccuracy:true,maximumAge:10000,timeout:15000,
     })
-    toggle.checked=false;toggle.dispatchEvent(new Event('change',{bubbles:true}))
-    await settle()
-    expect(clearWatch).toHaveBeenCalledWith(17)
-    expect(host.textContent).not.toContain('GPS получен')
-    watchOk!(point());await settle()
-    expect(host.textContent).not.toContain('GPS получен')
+    const watchOk=callbacks[0]!.ok
+    const coords=point()
+    watchOk({...coords,coords:{...coords.coords,latitude:41.88}})
+    await closeCameraPanel()
+    button('Сделать снимок').click();await settle()
+    expect(mocks.capture.mock.calls[0]![2].gps).toMatchObject({latitude:41.88})
+    await openCameraPanel('settings')
+    document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.click()
+    await closeCameraPanel()
+    expect(clearWatch).toHaveBeenCalledWith(1)
+    watchOk(point());await settle()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('GPS выключен')
   })
-  it('revokes the volatile GPS fix on PWA background without auto-restarting on foreground',async()=>{
-    await ready()
-    button('Получить GPS').click();await settle()
+  it('discards the old GPS fix on background and requests a fresh fix after foreground with a grant',async()=>{
+    await ready();await fix()
+    const visibility=vi.spyOn(document,'hidden','get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
     callbacks[0]!.ok(point());await settle()
-    expect(host.textContent).toContain('GPS получен')
-    const visibility=vi.spyOn(document,'visibilityState','get')
-      .mockReturnValue('hidden')
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
+    expect(clearWatch).toHaveBeenCalledWith(1)
+    visibility.mockReturnValue(false)
     document.dispatchEvent(new Event('visibilitychange'))
     await settle()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(status.onchange).toBeNull()
-    visibility.mockReturnValue('visible')
-    document.dispatchEvent(new Event('visibilitychange'))
-    await settle()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
+    expect(watchPosition).toHaveBeenCalledTimes(2)
   })
   it('shows exact required fields only for a selected signed assignment and prevents incomplete confirmation',async()=>{
     mocks.requiredGps=true
     mocks.requiredCategory=true
-    mocks.policies.mockResolvedValue([
-      {assignmentId:'assignment-a',policyRevision:2},
-    ])
+    mocks.allowedCategories=['Report']
+    mocks.policies.mockResolvedValue([{assignmentId:'assignment-a',policyRevision:2}])
     await ready()
-    expect(host.querySelector('[data-testid="camera-required-gps"]')).toBeNull()
-    expect(host.querySelector('[data-testid="camera-required-category"]')).toBeNull()
-    const assignment=host.querySelector<HTMLSelectElement>('#camera-assignment')!
-    assignment.value='assignment-a'
-    assignment.dispatchEvent(new Event('change',{bubbles:true}))
-    await settle()
-    expect(host.querySelector('[data-testid="camera-required-gps"]')?.textContent)
+    await openCameraPanel('assignment')
+    expect(document.querySelector('[data-testid="camera-required-gps"]')).toBeNull()
+    expect(document.querySelector('[data-testid="camera-required-category"]')).toBeNull()
+    select('#camera-assignment','assignment-a');await settle()
+    expect(document.querySelector('[data-testid="camera-required-gps"]')?.textContent?.trim())
       .toBe('GPS обязателен по правилам задания')
-    expect(host.querySelector('[data-testid="camera-required-category"]')?.textContent)
+    expect(document.querySelector('[data-testid="camera-required-category"]')?.textContent?.trim())
       .toBe('Категория обязательна по правилам задания')
-    expect(host.querySelector<HTMLInputElement>('#camera-category')!.required).toBe(true)
-    host.querySelector<HTMLButtonElement>('[data-testid="camera-open-assignment"]')!.click()
-    await settle()
+    expect(document.querySelector<HTMLSelectElement>('#camera-category')!.required).toBe(true)
     const done=document.querySelector<HTMLButtonElement>('[data-testid="camera-assignment-finish"]')!
     expect(done.disabled).toBe(true)
-    const category=host.querySelector<HTMLInputElement>('#camera-category')!
-    category.value='Report'
-    category.dispatchEvent(new Event('input',{bubbles:true}))
-    await settle()
-    expect(done.disabled).toBe(true) // genuine, consented GPS is still missing
-    expect(navigator.geolocation.getCurrentPosition).not.toHaveBeenCalled()
+    select('#camera-category','Report');await settle()
+    expect(done.disabled).toBe(false)
+    done.click();await settle()
+    button('Сделать снимок').click();await settle()
+    expect(host.querySelector('[data-testid="camera-capture-error"]')?.textContent).toContain('GPS')
+    expect(mocks.capture).not.toHaveBeenCalled()
+    expect(watchPosition).not.toHaveBeenCalled()
   })
   it('locks the GPS tracking switch when the independently signed policy requires GPS',async()=>{
     mocks.requiredGps=true
-    mocks.policies.mockResolvedValue([
-      {assignmentId:'assignment-a',policyRevision:2},
-    ])
+    mocks.policies.mockResolvedValue([{assignmentId:'assignment-a',policyRevision:2}])
     await ready()
-    const selected=host.querySelector<HTMLSelectElement>('#camera-assignment')!
-    selected.value='assignment-a'
-    selected.dispatchEvent(new Event('change',{bubbles:true}))
-    await settle()
-    const toggle=host.querySelector<HTMLInputElement>(
-      '[data-testid="camera-gps-tracking"]')!
+    await openCameraPanel('assignment')
+    select('#camera-assignment','assignment-a')
+    await closeCameraPanel()
+    await openCameraPanel('settings')
+    const toggle=document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!
     expect(toggle.checked).toBe(true)
     expect(toggle.disabled).toBe(true)
-    expect(host.querySelector('[data-testid="camera-gps-required"]')?.textContent)
+    expect(document.querySelector('[data-testid="camera-gps-required"]')?.textContent)
       .toContain('Отслеживание геолокации требуется подписанными правилами задания')
-    expect(navigator.geolocation.getCurrentPosition).not.toHaveBeenCalled()
+    expect(watchPosition).not.toHaveBeenCalled()
   })
-  it('clears previous fix immediately on repeat; denial never retains old consent, retry succeeds',async()=>{
+  it('clears a previous fix on native denial and allows a newly granted retry',async()=>{
     await ready();await fix()
-    button('Получить GPS').click();await settle()
-    expect(host.textContent).not.toContain('GPS получен')
+    await locate()
     callbacks[1]!.fail!({code:1,message:'denied'} as GeolocationPositionError)
     await settle()
-    expect(host.textContent).toContain('camera.gps_permission_required')
-    expect(host.textContent).not.toContain('camera.gps_unavailable')
+    await openCameraPanel('settings')
+    expect(document.querySelector('[data-testid="camera-geolocation-section"]')?.textContent).toContain('GPS недоступен')
+    await closeCameraPanel()
     button('Сделать снимок').click();await settle()
     expect(mocks.capture.mock.calls[0]![2].gps).toBeNull()
     await fix()
@@ -1264,9 +1256,8 @@ describe('Issue #260 GPS consent and capture races',()=>{
   })
   it.each(['denied','prompt'] as const)('removes fix on %s change without another GPS click',async state=>{
     await ready();await fix()
-    status.state=state;status.onchange!();await settle()
-    expect(status.onchange).toBeNull()
-    expect(host.textContent).not.toContain('GPS получен')
+    status.state=state;status.dispatchEvent(new Event('change'));await settle()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
     button('Сделать снимок').click();await settle()
     expect(mocks.capture.mock.calls[0]![2].gps).toBeNull()
   })
@@ -1275,70 +1266,85 @@ describe('Issue #260 GPS consent and capture races',()=>{
     status.state='denied'
     button('Сделать снимок').click();await settle()
     expect(mocks.capture.mock.calls[0]![2].gps).toBeNull()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
+    expect(watchPosition).toHaveBeenCalledOnce()
   })
-  it.each(['absent','reject','pending'] as const)('fails closed with %s Permissions API at shutter',async kind=>{
+  it.each(['absent','reject','pending'] as const)('keeps a current native GPS grant with a %s subsequent Permissions API lookup',async kind=>{
     await ready();await fix()
     if(kind==='absent')Object.defineProperty(navigator,'permissions',{configurable:true,value:undefined})
     else vi.mocked(navigator.permissions.query).mockImplementation(()=>kind==='reject'
       ?Promise.reject(Error('unsupported')):new Promise(()=>{}))
-    if(kind==='pending')vi.useFakeTimers()
     button('Сделать снимок').click();await settle()
-    if(kind==='pending'){await vi.advanceTimersByTimeAsync(1001);await settle()}
-    expect(mocks.capture.mock.calls[0]![2].gps).toBeNull()
-    vi.useRealTimers()
+    expect(mocks.capture.mock.calls[0]![2].gps).toMatchObject({latitude:40.2})
   })
   it('does not restore GPS from a late callback after permission withdrawal',async()=>{
     await ready()
-    button('Получить GPS').click();await settle()
-    status.state='denied';status.onchange!();callbacks[0]!.ok(point());await settle()
-    expect(host.textContent).not.toContain('GPS получен')
+    await locate()
+    status.state='denied';status.dispatchEvent(new Event('change'));callbacks[0]!.ok(point());await settle()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
   })
-  it.each(['account','device','key','cancel','unmount','assignment','route','mode'] as const)
+  it.each(['account','device','key','cancel','unmount'] as const)
   ('invalidates pending request on %s, including late delivery',async kind=>{
     mocks.policies.mockResolvedValue([{assignmentId:'assignment-a',policyRevision:1}])
     const session=await ready()
-    button('Получить GPS').click();await settle()
-    const oldListener=status.onchange
+    await locate()
     if(kind==='account')activeSession.value={...session,accountId:'account-b'}
     if(kind==='device')activeSession.value={...session,deviceId:'device-b'}
-    if(kind==='key')activeSession.value={...session,pkg:{...session.pkg,akek:'changed'}}
-    if(kind==='cancel')button('Убрать GPS').click()
-    if(kind==='unmount'){app!.unmount();app=undefined}
-    if(kind==='assignment')select('#camera-assignment','assignment-a')
-    if(kind==='route')mocks.route.query.assignmentId='assignment-a'
-    if(kind==='mode')selectMode('audio')
+    if(kind==='key')activeSession.value={...session,pkg:{...session.pkg,revision:session.pkg.revision+1}}
+    if(kind==='cancel')setLocationEnabled(false)
+    if(kind==='unmount'){app!.unmount();app=undefined;stopLocation()}
     await settle()
-    callbacks[0]!.ok(point());oldListener?.();await settle()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(status.onchange).toBeNull()
+    callbacks[0]!.ok(point());await settle()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent??'').not.toContain('40.2, 44.4')
+    expect(clearWatch).toHaveBeenCalledWith(1)
+    expect(mocks.capture).not.toHaveBeenCalled()
+  })
+  it.each(['assignment','route','mode'] as const)('keeps the granted foreground GPS watch across a change of %s',async kind=>{
+    mocks.policies.mockResolvedValue([{assignmentId:'assignment-a',policyRevision:1}])
+    await ready();await locate();grant()
+    if(kind==='assignment'){
+      await openCameraPanel('assignment')
+      select('#camera-assignment','assignment-a')
+      await closeCameraPanel()
+    }else if(kind==='route')mocks.route.query.assignmentId='assignment-a'
+    else selectMode('video')
+    await settle()
+    callbacks[0]!.ok(point());await settle()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('40.2, 44.4')
+    expect(watchPosition).toHaveBeenCalledOnce()
     expect(mocks.capture).not.toHaveBeenCalled()
   })
   it('keeps a pending fix across equivalent online Session hydration',async()=>{
     const session=await ready()
-    button('Получить GPS').click();await settle()
+    await locate()
     activeSession.value={...session,online:true,pkg:{...session.pkg},device:{...session.device}}
     await settle();callbacks[0]!.ok(point());await settle()
-    expect(host.textContent).toContain('GPS получен')
-    expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('40.2, 44.4')
+    expect(watchPosition).toHaveBeenCalledOnce()
   })
   it('does not resurrect a cancelled attempt after a new successful request',async()=>{
     await ready()
-    button('Получить GPS').click();await settle()
-    button('Убрать GPS').click();await settle()
+    await locate()
+    await openCameraPanel('settings')
+    document.querySelector<HTMLInputElement>('[data-testid="camera-gps-tracking"]')!.click()
+    await closeCameraPanel()
     await fix()
     callbacks[0]!.ok({...point(),coords:{...point().coords,latitude:1}})
     await settle();button('Сделать снимок').click();await settle()
     expect(mocks.capture.mock.calls[0]![2].gps.latitude).toBe(40.2)
   })
-  it('bounds a native request that never calls back and allows explicit retry',async()=>{
-    await ready();vi.useFakeTimers()
-    button('Получить GPS').click();await settle()
-    await vi.advanceTimersByTimeAsync(12001);await settle()
-    expect(button('Получить GPS').disabled).toBe(false)
-    expect(host.textContent).not.toContain('GPS получен')
-    await fix();vi.useRealTimers()
+  it('offers explicit retry when the browser reports a GPS timeout',async()=>{
+    await ready();await locate()
+    const timeout={code:3,message:'timeout'} as GeolocationPositionError
+    callbacks[0]!.fail!(timeout)
+    await settle()
+    callbacks[1]!.fail!(timeout)
+    await settle()
+    await openCameraPanel('settings')
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="camera-gps-locate"]')?.disabled).toBe(false)
+    await closeCameraPanel()
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).toContain('GPS недоступен')
+    await fix()
   })
   it('fails required signed policy after revocation and never calls encrypted outbox',async()=>{
     mocks.requiredGps=true
@@ -1370,14 +1376,14 @@ describe('Issue #260 GPS consent and capture races',()=>{
     mocks.binding.mockReturnValue(pending.promise)
     await ready();await fix()
     button('Сделать снимок').click();await settle()
-    status.state='denied';status.onchange!()
+    status.state='denied';status.dispatchEvent(new Event('change'))
     pending.resolve({assignmentId:'assignment-a',policyRevision:2});await settle()
     expect(mocks.capture).not.toHaveBeenCalled()
   })
   it('passes a guard that rejects revocation during P1 encryption',async()=>{
     await ready();await fix()
     mocks.capture.mockImplementation(async(_jpeg,_binding,_fields,assertCurrent)=>{
-      status.state='denied';status.onchange!()
+      status.state='denied';status.dispatchEvent(new Event('change'))
       assertCurrent()
       return {photoId:'must-not-be-saved'}
     })
@@ -1424,7 +1430,7 @@ describe('Issue #260 GPS consent and capture races',()=>{
     expect(host.textContent).not.toContain('Зашифровано и сохранено локально')
   })
 
-  it.each(['photo','audio'] as const)('does not sign using a new account during pending %s permission read',async mode=>{
+  it.each(['photo','audio'] as const)('drops a GPS capture when the account changes during %s policy lookup',async mode=>{
     mocks.allowedMedia=['photo','audio']
     mocks.route.query={assignmentId:'assignment-a'}
     mocks.policies.mockResolvedValue([{assignmentId:'assignment-a',policyRevision:2}])
@@ -1434,23 +1440,26 @@ describe('Issue #260 GPS consent and capture races',()=>{
       requests[1]!.resolve(media().stream);await settle()
     }
     await fix()
-    const query=deferred<PermissionStatus>()
-    vi.mocked(navigator.permissions.query).mockReturnValue(query.promise)
+    const policy=deferred<unknown>()
+    const lookup=mode==='photo'?mocks.binding:mocks.mediaIntent
+    lookup.mockReturnValueOnce(policy.promise)
     button(mode==='photo'?'Сделать снимок':'Начать запись').click();await settle()
+    expect(lookup).toHaveBeenCalledOnce()
     activeSession.value={...session,accountId:'account-b'}
-    query.resolve(status as PermissionStatus);await settle()
-    expect(mocks.binding).not.toHaveBeenCalled()
-    expect(mocks.mediaIntent).not.toHaveBeenCalled()
+    policy.resolve({assignmentId:'assignment-a',policyRevision:2});await settle()
     expect(mocks.capture).not.toHaveBeenCalled()
     expect(mocks.mediaEnqueue).not.toHaveBeenCalled()
+    expect(mocks.draftCreate).not.toHaveBeenCalled()
   })
 
   it('refuses a fresh native callback if permission changed silently before delivery',async()=>{
-    await ready();button('Получить GPS').click();await settle()
+    await ready();await locate()
     status.state='denied' // no onchange dispatched yet
     callbacks[0]!.ok(point());await settle()
-    expect(host.textContent).not.toContain('GPS получен')
-    expect(host.textContent).toContain('camera.gps_permission_required')
+    expect(host.querySelector('[data-testid="camera-gps-pill"]')?.textContent).not.toContain('40.2, 44.4')
+    await openCameraPanel('settings')
+    expect(document.querySelector('[data-testid="camera-geolocation-section"]')?.textContent).toContain('GPS недоступен')
+    await closeCameraPanel()
   })
 
 })
