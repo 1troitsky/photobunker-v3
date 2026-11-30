@@ -1,6 +1,6 @@
 import {expect,test,type Page} from '@playwright/test'
 import {browserControl} from '../e2e/support/browser-ui'
-test.use({trace:'off',screenshot:'off',video:'off'})
+test.use({trace:'off',screenshot:'off',video:'off',actionTimeout:8000})
 
 // UI-only smoke of the actual compiled app and live API. No source imports,
 // synthetic server responses, screenshots or production database resets.
@@ -14,7 +14,7 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await page.getByText('Я сохранил Recovery Key отдельно от устройства.').click()
     await page.getByTestId('welcome-finish').click()
     await expect(page).toHaveURL(/\/assignments$/)
-    await page.goto('/settings')
+    await page.goto('/settings?section=access')
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     const id=await page.locator('.foundation-card').filter({hasText:'Аккаунт:'}).locator('code').first().textContent()
     expect(id).toMatch(/^[a-f0-9-]{36}$/)
@@ -109,8 +109,6 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.getByTestId('team-name').fill('MVP field team')
     await owner.getByRole('dialog',{name:'Новая команда'}).getByRole('textbox',{name:/^Описание/}).fill('Photo team')
     await owner.getByTestId('team-create-submit').click()
-    const team=owner.getByTestId(/^team-row-/).filter({hasText:'MVP field team'})
-    await team.getByTestId(/^team-open-/).click()
     await expect(owner.getByTestId('team-profile-name')).toHaveText('MVP field team')
     await owner.getByRole('button',{name:'Добавить участника',exact:true}).click()
     await owner.getByTestId('team-invite-contact-'+recipientId).click()

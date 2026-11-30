@@ -83,3 +83,12 @@
 
 .file-viewer-overlay:has(>.approved-viewer-sheet){color:#f2f2f2}
 .fullscreen-layer .fullscreen-close{padding:1px 6px}
+
+/* Leave room for media when the fixed chrome consumes a short viewport. */
+@media (max-height: 530px) {
+  .file-viewer-fixed.viewer {
+    grid-template-rows: 45px minmax(120px, 1fr) 114px 57px 48px;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}

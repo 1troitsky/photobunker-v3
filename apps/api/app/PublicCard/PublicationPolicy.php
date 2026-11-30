@@ -94,6 +94,7 @@ final class PublicationPolicy
         }
         $ceilingEnabled=$assignment===null||($ceiling['enabled']??false);
         $ceilingFields=$ceilingEnabled?($ceiling['fields']??$fileDefaults):array_fill_keys(self::FIELDS,false);
+        $details=$assignment?DB::table('photo_detail_revisions_v1')->where('photo_id',$source->id)->first():null;
         $fields=[];
         foreach(self::FIELDS as $field)
             $fields[$field]=$ceilingFields[$field]&&($file['fields'][$field]??$defaults[$field]);
@@ -107,7 +108,8 @@ final class PublicationPolicy
             'fileDefaults'=>$defaults,
             'enabled'=>$ceilingEnabled&&($file['enabled']??true),
             'fields'=>$fields,
-            'hash'=>hash('sha256',($ceiling['hash']??self::ZERO).($file['hash']??self::ZERO)),
+            'hash'=>hash('sha256',($ceiling['hash']??self::ZERO).($file['hash']??self::ZERO).($details?->contract_hash??'')),
+            'modifiedAt'=>$details?\Carbon\CarbonImmutable::parse($details->updated_at)->getTimestampMs():null,
         ];
     }
 }

@@ -101,11 +101,15 @@ describe('owner-approved Welcome Loader 1.6',()=>{
     expect(host.textContent).toContain('Входим в приложение...')
     expect(host.querySelectorAll('.welcome-link')).toHaveLength(0)
     expect(host.querySelectorAll('.carousel-dot')).toHaveLength(6)
-    expect(host.querySelector('.welcome-auth-slot')).not.toBeNull()
+    const slot=host.querySelector('[data-testid="welcome-bootstrap-loading"]')!.parentElement
+    const carousel=host.querySelector('.carousel')
+    expect(slot).toBe(host.querySelector('[data-testid="welcome-main"]'))
     sessionBootstrapPending.value=false
     await settle()
     expect(host.querySelector('[data-testid="welcome-bootstrap-loading"]')).toBeNull()
     expect(host.querySelectorAll('.welcome-link')).toHaveLength(2)
+    expect(host.querySelector('.welcome-links')?.parentElement).toBe(slot)
+    expect(host.querySelector('.carousel')).toBe(carousel)
     expect(host.querySelectorAll('.carousel-dot')).toHaveLength(6)
     sessionBootstrapPending.value=true
     await settle()

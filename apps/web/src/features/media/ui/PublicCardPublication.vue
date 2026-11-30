@@ -2,6 +2,7 @@
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {flushAssignmentOutbox,readPublicPolicyDraft} from '../../assignments/application/assignment-outbox'
 import PublicCard from './PublicCard.vue'
+import {contentEditState,flushContentEdits} from '../../local-storage/application/private-content-revision'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
   listPublications,preparePublication,prepareSafePublicJpeg,readPublicationLink,
@@ -166,7 +167,14 @@ async function checkPublication():Promise<void>{
       return false
     })
     if(!active)return
-    if(sessionConfirmed)await flushAssignmentOutbox()
+    if(sessionConfirmed){
+      await flushAssignmentOutbox()
+      await flushContentEdits()
+      if(props.sourceKind==='photo'&&await contentEditState('photo',props.sourceId)==='queued'){
+        if(active)sourceError.value='Дождитесь синхронизации правок фотографии.'
+        return
+      }
+    }
     await refresh(sessionConfirmed&&!newPublication.value)
     if(!active||!sessionConfirmed||showActiveLink.value)return
     const source=await readPublicationSource(props.sourceKind,props.sourceId)

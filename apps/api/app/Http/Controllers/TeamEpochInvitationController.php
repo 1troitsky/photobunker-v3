@@ -392,6 +392,7 @@ final class TeamEpochInvitationController extends Controller
                 'signature'=>$epoch->owner_signature,
                 'contractHash'=>$epoch->contract_hash,
             ],
+            'profileRevision'=>PrivateContentRevisionController::teamMemberRevision($teamId,(int)$team->key_epoch),
             'latestRoleEvent'=>$signedEvent?[
                 'contract'=>$signedEvent->contract_json,
                 'signature'=>$signedEvent->owner_signature,

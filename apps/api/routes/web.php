@@ -74,6 +74,7 @@ Route::prefix('identity/v2')->middleware('throttle:pb3-identity')->group(functio
 });
 
 Route::prefix('photos/v1')->middleware('throttle:pb3-photos')->group(function(){
+    Route::match(['GET','POST'],'/{id}/details',[\App\Http\Controllers\PrivateContentRevisionController::class,'photo'])->whereUuid('id');
     Route::get('/',[PhotoSyncController::class,'index']);
     Route::post('/reserve',[PhotoSyncController::class,'reserve']);
     Route::put('/{photoId}/objects/{assetId}',[PhotoSyncController::class,'upload'])
@@ -199,6 +200,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
 
 // P1-27: account-signed, encrypted team create/owner list. No implicit DEK grants.
 Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
+    Route::match(['GET','POST'],'/{id}/profile-revision',[\App\Http\Controllers\PrivateContentRevisionController::class,'team'])->whereUuid('id');
     Route::get('/',[TeamV1Controller::class,'index']);
     Route::post('/',[TeamV1Controller::class,'create']);
     Route::get('/{teamId}',[TeamV1Controller::class,'show'])->whereUuid('teamId');

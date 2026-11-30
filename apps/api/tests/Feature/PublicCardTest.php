@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Http\Controllers\PublicCardController;
+use App\Http\Controllers\PrivateContentRevisionController;
 use App\Identity\Protocol as P;
 use App\PublicCard\PublicationPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -192,6 +193,47 @@ final class PublicCardTest extends TestCase
         $this->policy('photo',$this->source,[],false)->assertOk();
         $this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
         $this->reserve()->assertForbidden();
+    }
+
+    public function test_private_photo_revision_closes_a_card_bound_to_old_details():void
+    {
+        $assignment=$this->assignmentCapture();
+        $this->policy('assignment',$assignment,['description'])->assertOk();
+        $source='/public-cards/v1/source/photo/'.$this->source;
+        $hash=$this->getJson($source)->json('hash');
+        $this->contract=array_replace($this->contract,[
+            'version'=>2,'policyHash'=>$hash,'fields'=>['description'],
+        ]);
+        $this->reserve()->assertCreated();
+        $this->upload()->assertOk();
+        $route='/photos/v1/'.$this->source.'/details';
+        $details=$this->getJson($route)->assertOk()->assertJsonPath('revision',null);
+        $edit=[
+            'version'=>1,'kind'=>'photo','id'=>$this->source,'accountId'=>$this->account,
+            'baseHash'=>$details->json('baseHash'),'revision'=>1,
+            'previousHash'=>str_repeat('0',64),'epoch'=>0,
+            'ownerEnvelope'=>['iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(128))],
+            'memberEnvelope'=>null,
+        ];
+        $body=function(array $values):array{
+            $json=json_encode($values,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+            return ['contract'=>$json,
+                'signature'=>$this->signature(PrivateContentRevisionController::DOMAIN."\n".$json)];
+        };
+        $wrong=$edit;$wrong['baseHash']=str_repeat('a',64);
+        $this->postJson($route,$body($wrong))->assertConflict();
+        $input=$body($edit);
+        $receipt=$this->postJson($route,$input)->assertOk()->json('hash');
+        $this->postJson($route,$input)->assertOk()->assertJsonPath('hash',$receipt);
+        $this->getJson($route)->assertOk()->assertJsonPath('revision.hash',$receipt);
+        $this->getJson('/public-cards/v1/'.$this->token)->assertNotFound();
+        self::assertNotSame($hash,$this->getJson($source)->json('hash'));
+        $edit['revision']=2;
+        $this->postJson($route,$body($edit))->assertConflict();
+        DB::table('assignment_records_v1')->where('id',$assignment)->update(['state'=>'finished']);
+        $this->getJson($route)->assertOk()->assertJsonPath('editable',false);
+        $edit['previousHash']=$receipt;
+        $this->postJson($route,$body($edit))->assertConflict();
     }
 
     private function duringStorageRead(callable $change):void

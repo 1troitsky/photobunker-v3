@@ -1,5 +1,6 @@
 import {browserControl} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
+test.use({actionTimeout:8000})
 
 test('Public Card: real camera → safe encrypted Garage publication → anonymous read → reload → revoke',async({browser})=>{
   test.setTimeout(180000)
@@ -17,10 +18,11 @@ test('Public Card: real camera → safe encrypted Garage publication → anonymo
     await page.getByRole('button',{name:'Сделать снимок'}).click()
     await expect(page.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await page.getByRole('link',{name:'Browser',exact:true}).click()
+    await page.getByTestId('browser-tab-personal').click()
     await browserControl(page,'Синхронизировать')
-    await expect(page.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
-    await page.locator('.photo-row').first().getByTestId('browser-file-menu-toggle').click()
-    await page.locator('.photo-row').first().getByRole('link',{name:/Полный просмотр файла/}).click()
+    await expect(page.locator('[data-testid^="browser-row-photo:"]').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await page.locator('[data-testid^="browser-row-photo:"]').first().getByTestId('browser-file-menu-toggle').click()
+    await page.getByTestId('browser-file-menu-panel').getByText('Открыть файл',{exact:true}).click()
     await expect(page.getByTestId('file-viewer-image')).toBeVisible()
     const viewerPath=new URL(page.url()).pathname
     await page.getByRole('button',{name:'На весь экран'}).click()
@@ -45,10 +47,10 @@ test('Public Card: real camera → safe encrypted Garage publication → anonymo
     await expect(external.getByTestId('public-card-image')).toBeVisible()
     expect(requestPaths.filter(p=>p.startsWith('/identity/'))).toEqual([])
     await expect(external.locator('.shell-header,.shell-dock,.pin-screen')).toHaveCount(0)
-    await expect(external.getByRole('button',{name:'Скачать безопасную копию'})).toBeDisabled()
+    await expect(external.getByRole('button',{name:'Скачать файл'})).toBeDisabled()
     await external.locator('.bottom-brand').scrollIntoViewIfNeeded()
     await expect(external.locator('.bottom-brand')).toBeInViewport()
-    expect(await external.locator('.public-page').evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true)
+    expect(await external.getByTestId('public-card-live').evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true)
     await external.reload();await expect(external.getByTestId('public-card-image')).toBeVisible()
     await external.goto(url.split('#')[0]!)
     await expect(external.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
@@ -63,6 +65,7 @@ test('Public Card: real camera → safe encrypted Garage publication → anonymo
     await recovered.getByRole('button',{name:'Восстановить',exact:true}).click()
     await expect(recovered.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await recovered.goto('/browser')
+    await recovered.getByTestId('browser-tab-personal').click()
     await expect(recovered.getByTestId('browser-file-thumb')).toBeVisible()
     expect(await recovered.getByTestId('browser-file-thumb').evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await recovered.goto(viewerPath);await expect(recovered.getByTestId('file-viewer-image')).toBeVisible()

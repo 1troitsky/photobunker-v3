@@ -12,7 +12,7 @@ import {
   excludeLocallyBlockedContacts,
 } from '../features/people/application/contact-blocklist'
 import type { LocallyBlockedPeer } from '../features/people/application/contact-blocklist'
-import { listLocalTeams, queueTeam, refreshTeams } from '../features/people/application/team-book'
+import { listLocalTeams, queueTeam, refreshTeams, saveTeamProfile } from '../features/people/application/team-book'
 import {queueTeamInvitation,syncTeamMemberOperations,type TeamRole,type JoinedTeam} from '../features/people/application/team-invitations'
 import type { TeamView } from '../features/people/application/team-book'
 import TeamMembershipPanel from './TeamMembershipPanel.vue'
@@ -21,6 +21,9 @@ import PeopleSheet from '../features/people/ui/PeopleSheet.vue'
 import {contactsShellActions,clearContactsShellActions}
   from '../features/people/application/contacts-shell-actions'
 import {listTeamAssignments,type TeamAssignmentRow} from '../features/assignments/application/team-assignment-list'
+
+import {readContentHead,contentEditState,type ContentHead}
+  from '../features/local-storage/application/private-content-revision'
 
 const route=useRoute()
 const router=useRouter()
@@ -62,6 +65,9 @@ const teamAssignments=ref<TeamAssignmentRow[]>([])
 const teamAssignmentsLoading=ref(false)
 const teamAssignmentsError=ref(false)
 const showTeamSettings=ref(false)
+const settingsName=ref(''),settingsDescription=ref(''),settingsError=ref('')
+const settingsHead=ref<ContentHead>()
+const settingsPending=ref(false),settingsBusy=ref(false)
 const teamMenuId=ref<string|null>(null)
 const selectedTeam=computed(()=>teams.value.find(
   team=>team.teamId===selectedTeamId.value)??null)
@@ -70,6 +76,41 @@ const menuJoinedTeam=computed(()=>joinedTeams.value.find(team=>team.teamId===tea
 function openJoinedTeam(id:string):void{
   selectedTeamId.value=id
   teamMenuId.value=null
+}
+watch([showTeamSettings,selectedTeamId],async([open,id],_prior,cleanup)=>{
+  let canceled=false
+  cleanup(()=>{canceled=true})
+  settingsHead.value=undefined;settingsError.value='';settingsPending.value=false
+  const team=selectedTeam.value
+  if(!open||!id||!team)return
+  settingsName.value=team.name;settingsDescription.value=team.description
+  try{
+    const [head,state]=await Promise.all([readContentHead('team',id),contentEditState('team',id)])
+    if(canceled)return
+    settingsHead.value=head
+    settingsPending.value=state==='queued'
+    if(!head)settingsError.value='Настройки команды доступны после синхронизации.'
+    if(state==='conflict')settingsError.value='Сервер уже сохранил другую версию. Проверьте данные перед повтором.'
+  }catch{if(!canceled)settingsError.value='Не удалось загрузить настройки команды.'}
+})
+const settingsCanSave=computed(()=>!!settingsHead.value?.editable&&!settingsPending.value&&!settingsBusy.value
+  &&!!settingsName.value.trim()&&(settingsName.value.trim()!==selectedTeam.value?.name
+    ||settingsDescription.value.trim()!==selectedTeam.value?.description))
+async function submitTeamSettings():Promise<void>{
+  const team=selectedTeam.value,head=settingsHead.value,owner=identity()
+  if(!team||!head||!settingsCanSave.value)return
+  settingsBusy.value=true;settingsError.value=''
+  try{
+    const state=await saveTeamProfile(team.teamId,{name:settingsName.value,description:settingsDescription.value},head)
+    if(identity()!==owner)return
+    teams.value=await listLocalTeams()
+    showTeamSettings.value=false
+    teamNotice.value=state==='synced'?'Настройки команды сохранены.':'Правки команды ожидают синхронизации.'
+  }catch{
+    if(identity()!==owner)return
+    settingsError.value='Не удалось сохранить настройки. Проверьте связь и актуальность команды.'
+    try{settingsHead.value=await readContentHead('team',team.teamId)}catch{settingsHead.value=undefined}
+  }finally{settingsBusy.value=false}
 }
 function participantName(id:string):string{
   return contacts.value.find(person=>person.peerAccountId===id)?.alias||'#'+id
@@ -625,10 +666,10 @@ onUnmounted(()=>{
     <p v-if="(teamError||error)&&!teamForm&&!contactSheet&&!selectedContact&&!selectedBlocked" role="alert" class="dialog-error">{{teamError||error}}</p>
     <p v-if="message||teamNotice" role="status" class="status-toast">{{message||teamNotice}}</p>
 
-    <PeopleSheet v-if="selectedTeam&&showTeamSettings" title="Настройки команды" @close="showTeamSettings=false">
-      <div class="sheet-body">
-        <label class="sheet-label">Название команды<input :value="selectedTeam.name" readonly></label>
-        <label class="sheet-label">Описание<textarea :value="selectedTeam.description" rows="3" readonly></textarea></label>
+    <PeopleSheet v-if="selectedTeam&&showTeamSettings" title="Настройки команды" @close="!settingsBusy&&(showTeamSettings=false)">
+      <form class="sheet-body" @submit.prevent="submitTeamSettings">
+        <label class="sheet-label">Название команды<input v-model="settingsName" maxlength="64" required :readonly="!settingsHead?.editable||settingsBusy||settingsPending"></label>
+        <label class="sheet-label">Описание<textarea v-model="settingsDescription" maxlength="1024" rows="3" :readonly="!settingsHead?.editable||settingsBusy||settingsPending"></textarea></label>
         <div class="section-head"><strong>Участники</strong><small>{{selectedTeam.memberCount}}</small></div>
         <div class="mini-list">
           <div v-for="id in teamAvatars[selectedTeam.teamId]" :key="id" class="person-row">
@@ -636,9 +677,10 @@ onUnmounted(()=>{
             <span class="person-text"><strong>{{participantName(id)}}</strong></span>
           </div>
         </div>
-        <p class="sheet-help">Изменение названия и описания недоступно. Роли и приглашения можно менять в списке участников.</p>
-        <button type="button" class="sheet-button primary" disabled>Сохранить изменения</button>
-      </div>
+        <p v-if="settingsError" role="alert" class="dialog-error">{{settingsError}}</p>
+        <p v-if="settingsPending" role="status">Правки команды ожидают синхронизации.</p>
+        <button type="submit" class="sheet-button primary" :disabled="!settingsCanSave">Сохранить изменения</button>
+      </form>
     </PeopleSheet>
 
     <PeopleSheet v-if="viewedJoinedMember&&selectedJoinedTeam" title="Участник" @close="viewedJoinedMember=null">

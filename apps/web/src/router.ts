@@ -3,29 +3,30 @@ import { resolveStartRoute } from './ui/fieldwork/appearance-preferences'
 import { activeSession } from './features/identity/application/session'
 import {brand} from './config/brand'
 import WelcomeView from './views/WelcomeView.vue'
-import AuthorizationErrorView from './views/AuthorizationErrorView.vue'
 import AssignmentsView from './views/AssignmentsView.vue'
-import AssignmentCreateView from './views/AssignmentCreateView.vue'
-import AssignmentEditorView from './views/AssignmentEditorView.vue'
-import AccountView from './views/AccountView.vue'
-import AppearanceView from './views/AppearanceView.vue'
-import DataStorageView from './views/DataStorageView.vue'
-import SettingsSearchView from './views/SettingsSearchView.vue'
-import HelpView from './views/HelpView.vue'
 import CaptureView from './views/CaptureView.vue'
 import PhotoBrowserView from './views/PhotoBrowserView.vue'
 import FileViewerView from './views/FileViewerView.vue'
-import ContactsTeamsView from './views/ContactsTeamsView.vue'
-import NotificationsView from './views/NotificationsView.vue'
-import NotificationSettingsView from './views/NotificationSettingsView.vue'
-import MessagesView from './views/MessagesView.vue'
-import ProfileView from './views/ProfileView.vue'
-import ProfileEditView from './views/ProfileEditView.vue'
-import SecurityPrivacyView from './views/SecurityPrivacyView.vue'
-import PaymentsView from './views/PaymentsView.vue'
-import CheckoutView from './views/CheckoutView.vue'
-import InstallGuideView from './views/InstallGuideView.vue'
-import PublicCardView from './views/PublicCardView.vue'
+
+const AuthorizationErrorView=()=>import('./views/AuthorizationErrorView.vue')
+const AssignmentCreateView=()=>import('./views/AssignmentCreateView.vue')
+const AssignmentEditorView=()=>import('./views/AssignmentEditorView.vue')
+const AccountView=()=>import('./views/AccountView.vue')
+const AppearanceView=()=>import('./views/AppearanceView.vue')
+const DataStorageView=()=>import('./views/DataStorageView.vue')
+const SettingsSearchView=()=>import('./views/SettingsSearchView.vue')
+const HelpView=()=>import('./views/HelpView.vue')
+const ContactsTeamsView=()=>import('./views/ContactsTeamsView.vue')
+const NotificationsView=()=>import('./views/NotificationsView.vue')
+const NotificationSettingsView=()=>import('./views/NotificationSettingsView.vue')
+const MessagesView=()=>import('./views/MessagesView.vue')
+const ProfileView=()=>import('./views/ProfileView.vue')
+const ProfileEditView=()=>import('./views/ProfileEditView.vue')
+const SecurityPrivacyView=()=>import('./views/SecurityPrivacyView.vue')
+const PaymentsView=()=>import('./views/PaymentsView.vue')
+const CheckoutView=()=>import('./views/CheckoutView.vue')
+const InstallGuideView=()=>import('./views/InstallGuideView.vue')
+const PublicCardView=()=>import('./views/PublicCardView.vue')
 
 export const router = createRouter({
   history: createWebHistory(),

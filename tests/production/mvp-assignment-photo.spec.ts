@@ -57,10 +57,11 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await expect(page.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
   await page.getByRole('link',{name:'Browser',exact:true}).click()
   await page.getByTestId('browser-tab-active').click()
+  await expect(rows).toHaveCount(0)
+  await page.getByTestId('browser-tab-personal').click()
   await expect(rows).toHaveCount(1)
   await page.goto('/assignments')
   await expect(card.getByTestId('assignment-media-photo')).toContainText('1')
-  await expect(card.getByText('Фото на этом устройстве: 1',{exact:true})).toBeVisible()
   const photoIndex=page.waitForResponse(response=>{
     const url=new URL(response.url())
     return url.pathname==='/photos/v1'&&url.searchParams.get('assignmentId')===assignmentId

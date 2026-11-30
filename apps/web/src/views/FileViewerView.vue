@@ -14,6 +14,12 @@ import {cachedPublicSource,flushAssignmentOutbox,listAssignmentOperations,queueP
   from '../features/assignments/application/assignment-outbox'
 import type {PublicationSource,PublicPolicyDraft,PublicPolicyField}
   from '../features/media/application/public-card-policy'
+import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type ContentHead}
+  from '../features/local-storage/application/private-content-revision'
+import {getCachedAssignmentForEdit,getServerAssignmentForEdit,signedPolicyRequirements,signedAdvancedRequirements,
+  verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
+import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
+import {validateAdvancedFields} from '../features/assignments/domain/advanced-rules'
 const publicationOpen=ref(false)
 const downloadOpen=ref(false)
 let downloadIntent:{url:string;session:NonNullable<typeof activeSession.value>}|null=null
@@ -45,7 +51,7 @@ import {setViewerShellActions}
   from '../features/browser/application/viewer-shell-actions'
 import {
   listLocalPhotos,listCloudPhotos,readLocalPhoto,readCloudPhoto,
-  readLocalPhotoMetadata,readCloudPhotoMetadata,
+  readLocalPhotoMetadata,readCloudPhotoMetadata,type PhotoDetailsEdit,
 } from '../features/photo-sync/application/p1-photo'
 import type {StoredPhoto,CloudPhoto} from '../features/photo-sync/application/p1-photo'
 import {
@@ -107,7 +113,7 @@ type PrivateGPS={latitude:number;longitude:number;accuracyMeters:number}
 type Preview={
   type:CatalogType;mime:string;name:string;description:string
   category:string;tags:string[];gps:PrivateGPS|null
-  coordinates?:ManualCoordinates;assignmentCapture?:boolean;localAssignmentMedia?:boolean
+  coordinates?:ManualCoordinates;assignmentCapture?:boolean;assignmentId?:string;localAssignmentMedia?:boolean
   capturedAt:number|null;origin:'local'|'cloud'
 }
 const route=useRoute()
@@ -366,9 +372,11 @@ function confirmEditorAction(kind:'save'|'cancel'):Promise<boolean>{
     void showEditorDialog(kind)
   })
 }
-const editorCategories=computed(()=>[...new Set([
-  preview.value?.category??'','Фасад','Детали','Интерьер','Документация','Другое',
-].filter(Boolean))])
+const editorCategories=computed(()=>{
+  const custom=detailAssignment.value&&signedAdvancedRequirements(detailAssignment.value,'photo').allowedCategories
+  return [...new Set([preview.value?.category??'',
+    ...(custom?.length?custom:['Фасад','Детали','Интерьер','Документация','Другое'])].filter(Boolean))]
+})
 const existingEditorTags=computed(()=>[...new Set([
   ...(preview.value?.tags??[]),...privateCopyDraft.value.tags,
 ])])
@@ -476,6 +484,37 @@ const personalCopyEligible=computed(()=>{
   return source.origin==='local'&&mediaLocal.value.some(row=>row.mediaId===target.id
     &&mayCopyPersonalMediaSource(row))
 })
+const detailHead=ref<ContentHead>()
+const detailAssignment=ref<AssignmentListing>()
+const detailAssignmentTitle=ref('')
+watch([current,preview,editorMode],async([target,source,editing],_prior,cleanup)=>{
+  let canceled=false
+  cleanup(()=>{canceled=true})
+  detailHead.value=undefined
+  detailAssignment.value=undefined
+  detailAssignmentTitle.value=''
+  if(!editing||target?.protocol!=='photo'||!source?.assignmentId)return
+  try{
+    const [head,assignment]=await Promise.all([
+      readContentHead('photo',target.id),
+      activeSession.value?.online
+        ?getServerAssignmentForEdit(source.assignmentId)
+        :getCachedAssignmentForEdit(source.assignmentId),
+    ])
+    if(!head?.editable||!assignment||assignment.ownerAccountId!==activeSession.value?.accountId)return
+    const session=activeSession.value
+    if(!session)return
+    await verifySignedAssignmentPolicy(assignment,!session.online)
+    const privateDetails=await openOwnerAssignment(session.pkg,assignment.assignmentId,
+      assignment.privateEnvelope,effectiveAssignmentEnvelope(assignment))
+    if(canceled||activeSession.value?.accountId!==session.accountId)return
+    detailAssignmentTitle.value=privateDetails.title
+    detailHead.value=head
+    detailAssignment.value=assignment
+  }catch{ /* Keep private inputs read-only until the signed assignment is available. */ }
+})
+const assignmentDetailsEditable=computed(()=>!!detailHead.value&&!!detailAssignment.value)
+const photoDetailsEditable=computed(()=>personalCopyEligible.value||assignmentDetailsEditable.value)
 const canCopyPhoto=computed(()=>personalCopyEligible.value&&preview.value?.type==='photo'&&preview.value.origin==='local'
   &&!!photoDimensions.value&&typeof ClipboardItem!=='undefined'&&!!navigator.clipboard?.write)
 async function copyViewerPhoto():Promise<void>{
@@ -512,7 +551,7 @@ const coordinateError=computed(()=>{
 })
 const privateCopyValidation=computed(()=>{
   const source=preview.value
-  if(!source||!personalCopyEligible.value||!privateCopyChanged.value)return null
+  if(!source||!photoDetailsEditable.value||!privateCopyChanged.value)return null
   const draft=privateCopyDraft.value
   const original=personalDraftFromPreview(source).coordinates
   // Copy a measured point only when the user explicitly changes it. A
@@ -1653,7 +1692,7 @@ async function openFile():Promise<void>{
       let metadata:Awaited<ReturnType<typeof readLocalPhotoMetadata>>
       try{
         [blob,metadata]=await Promise.all([
-          readLocalPhoto(target.id),readLocalPhotoMetadata(target.id),
+          readLocalPhoto(target.id),readLocalPhotoMetadata(target.id,true),
         ])
       }catch(e){
         // Missing local ciphertext may be fetched after authentication.
@@ -1666,10 +1705,11 @@ async function openFile():Promise<void>{
         ])
       }
       data={
-        type:'photo',mime:'image/jpeg',name:target.id.slice(0,8)+'.jpg',
+        type:'photo',mime:'image/jpeg',name:metadata.fileName??target.id.slice(0,8)+'.jpg',
         description:metadata.description??'',category:metadata.category??'',
         tags:metadata.tags??[],gps:metadata.gps??null,
-        assignmentCapture:metadata.assignmentCapture!==undefined,
+        assignmentCapture:metadata.assignmentCapture!==undefined,assignmentId:metadata.assignmentCapture?.assignmentId,
+        coordinates:metadata.coordinates,
         capturedAt:metadata.capturedAt,
         origin,
       }
@@ -2121,6 +2161,39 @@ async function savePersonalMetadataCopy():Promise<void>{
     if(sameSession(session,epoch))privateCopyBusy.value=false
   }
 }
+async function saveAssignmentPhotoDetails():Promise<boolean>{
+  const source=preview.value,target=current.value,head=detailHead.value
+  const session=activeSession.value,epoch=fileEpoch,checked=privateCopyValidation.value
+  const assignment=detailAssignment.value
+  if(!source||!target||!head||!checked||!session||!assignment)return false
+  privateCopyBusy.value=true
+  privateCopyError.value=''
+  try{
+    const draft=privateCopyDraft.value
+    const retainedDeviceGPS=!!source.gps&&draft.coordinates===personalDraftFromPreview(source).coordinates
+    const coordinates=retainedDeviceGPS?'capture':parsePersonalCoordinates(draft.coordinates??'')??null
+    const rules=signedPolicyRequirements(assignment)
+    if(rules.requiredGps&&!coordinates)throw Error('Для задания нужны координаты.')
+    if(rules.requiredCategory&&!checked.fields.category)throw Error('Для задания нужна категория.')
+    if((checked.fields.description?.length??0)<rules.descriptionMinLength)
+      throw Error('Добавьте описание нужной длины по правилам задания.')
+    validateAdvancedFields(checked.fields,signedAdvancedRequirements(assignment,'photo'))
+    const edit:PhotoDetailsEdit={fileName:checked.name,description:checked.fields.description??'',
+      category:checked.fields.category??'',tags:checked.fields.tags??[],coordinates}
+    if(!sameSession(session,epoch))return false
+    await queueContentEdit('photo',target.id,head,edit)
+    await flushContentEdits()
+    if(!sameSession(session,epoch))return false
+    const state=await contentEditState('photo',target.id)
+    if(state==='conflict')throw Error('У фото есть более новая версия. Обновите фото и повторите правку.')
+    privateCopySavedId.value=target.id
+    notice.value=state==='synced'?'Информация о фото сохранена.':'Информация сохранена на устройстве и ожидает синхронизации.'
+    return true
+  }catch(e){
+    if(sameSession(session,epoch))privateCopyError.value=explain(e)
+    return false
+  }finally{if(sameSession(session,epoch))privateCopyBusy.value=false}
+}
 const editorMediaUnsaved=computed(()=>{
   if(!editorMode.value||!preview.value)return false
   if(preview.value.type==='photo'){
@@ -2211,6 +2284,10 @@ async function saveEditor():Promise<void>{
       await returnFromEditor()
       return
     }
+  }
+  if(assignmentDetailsEditable.value&&privateCopyChanged.value){
+    if(!await saveAssignmentPhotoDetails())return
+    if(!editorMediaUnsaved.value){await returnFromEditor();return}
   }
   if(preview.value.type==='photo'&&!editorMediaUnsaved.value
     ||preview.value.type!=='photo'&&editorTab.value==='info'){
@@ -3094,11 +3171,11 @@ onUnmounted(()=>{
           <label class="field">Название
             <input id="personal-copy-name" v-model="privateCopyDraft.name"
               type="text" :maxlength="Math.max(120,preview.name.length)" autocomplete="off"
-              :readonly="!personalCopyEligible||privateCopyBusy" data-testid="private-copy-name">
+              :readonly="!photoDetailsEditable||privateCopyBusy" data-testid="private-copy-name">
           </label>
           <label class="field">Описание
             <textarea id="personal-copy-description" v-model="privateCopyDraft.description"
-              rows="3" maxlength="4000" :readonly="!personalCopyEligible||privateCopyBusy"
+              rows="3" maxlength="4000" :readonly="!photoDetailsEditable||privateCopyBusy"
               data-testid="private-copy-description"></textarea>
           </label>
           <div v-if="preview.type==='photo'" class="field">
@@ -3108,7 +3185,7 @@ onUnmounted(()=>{
                 type="text" inputmode="text" autocapitalize="off" autocomplete="off" :spellcheck="false"
                 maxlength="80" placeholder="41.64781, 41.63692"
                 :aria-invalid="coordinateError?'true':undefined" aria-describedby="photo-coordinates-hint"
-                :readonly="!personalCopyEligible||privateCopyBusy" data-testid="private-copy-gps">
+                :readonly="!photoDetailsEditable||privateCopyBusy" data-testid="private-copy-gps">
               <button type="button" disabled aria-label="Указать на карте">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>
               </button>
@@ -3121,7 +3198,7 @@ onUnmounted(()=>{
           <strong class="panel-title">Категория и теги</strong>
           <label class="field">Категория
             <select id="personal-copy-category" v-model="privateCopyDraft.category"
-              :disabled="!personalCopyEligible||privateCopyBusy" data-testid="private-copy-category">
+              :disabled="!photoDetailsEditable||privateCopyBusy" data-testid="private-copy-category">
               <option value="">—</option>
               <option v-for="category in editorCategories" :key="category">{{category}}</option>
             </select>
@@ -3130,15 +3207,15 @@ onUnmounted(()=>{
             <span>Теги</span>
             <div class="chips" data-testid="private-copy-tags">
               <span v-for="(tag,index) in privateCopyDraft.tags" :key="tag" class="chip">
-                <button type="button" :disabled="!personalCopyEligible||privateCopyBusy"
+                <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy"
                   :aria-label="'Изменить тег '+tag" @click="openPrivateTagEditor(index)">{{tag}}</button>
-                <button type="button" :disabled="!personalCopyEligible||privateCopyBusy"
+                <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy"
                   :aria-label="'Удалить тег '+tag" @click="removePrivateTag(index)">×</button>
               </span>
             </div>
             <small>Нажми на тег для изменения, × — удалить</small>
           </div>
-          <button type="button" :disabled="!personalCopyEligible||privateCopyBusy" class="picker"
+          <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy" class="picker"
             data-testid="private-copy-add-tag" @click="openPrivateTagEditor(null)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 12 9-9h8l1 1v8l-9 9z"/><circle cx="16" cy="8" r="1"/></svg>
             Добавить / выбрать тег
@@ -3156,7 +3233,7 @@ onUnmounted(()=>{
               <span><strong>Автоматически продлевать срок хранения фотографии</strong><small>До окончания действия тарифного плана</small></span>
             </label>
             <label class="field">Задание
-              <select disabled><option>{{personalCopyEligible?'Без задания (личное фото)':'—'}}</option></select>
+              <select disabled><option>{{preview.assignmentId?(detailAssignmentTitle||'Задание'):personalCopyEligible?'Без задания (личное фото)':'—'}}</option></select>
             </label>
           </div>
           <div class="panel">
@@ -3183,7 +3260,7 @@ onUnmounted(()=>{
             <p v-if="editorPublicError" class="error-text" role="alert">{{editorPublicError}}</p>
           </div>
         </template>
-        <template v-if="personalCopyEligible">
+        <template v-if="photoDetailsEditable">
           <p v-if="privateCopyChanged&&!privateCopyValidation"
             class="error-text" data-testid="private-copy-invalid">
             Проверьте название, описание, категорию и теги.
@@ -3194,7 +3271,7 @@ onUnmounted(()=>{
             Есть также несохранённые правки медиа. Нельзя сохранить лишь
             часть изменений: завершите или отмените одну операцию, затем другую.
           </p>
-          <p v-if="privateCopyChanged&&!editorMediaUnsaved
+          <p v-if="personalCopyEligible&&privateCopyChanged&&!editorMediaUnsaved
               &&!!privateCopyValidation" class="muted"
             data-testid="private-copy-save-hint">
             Нажмите «Сохранить» в шапке для создания новой E2EE-копии.
@@ -3202,9 +3279,9 @@ onUnmounted(()=>{
           </p>
         </template>
         <p v-else class="muted" data-testid="private-copy-unavailable">
-          Для редактирования нужна личная фотография или личный файл на этом устройстве.
+          Для изменения информации нужны права владельца файла и задания.
         </p>
-        <p v-if="privateCopyBusy" role="status">Шифруем отдельную копию…</p>
+        <p v-if="privateCopyBusy" role="status">{{assignmentDetailsEditable?'Шифруем правки…':'Шифруем отдельную копию…'}}</p>
         <p v-if="privateCopyError" class="error-text" role="alert"
           data-testid="private-copy-error">{{ privateCopyError }}</p>
       </section>

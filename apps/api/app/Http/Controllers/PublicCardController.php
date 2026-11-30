@@ -184,9 +184,9 @@ final class PublicCardController extends Controller
         $edited=$kind==='media'?DB::table('media_revision_links_v1')
             ->where('new_media_id',$id)->where('account_id',$owner->id)
             ->where('new_contract_hash',$source->contract_hash)->value('created_at'):null;
-        return $this->sync->json(['sourceContractHash'=>$source->contract_hash,
-            'modifiedAt'=>$edited===null?null:\Carbon\CarbonImmutable::parse($edited)->getTimestampMs(),
-            ...$this->policy->forSource($kind,$source,$owner)]);
+        $policy=$this->policy->forSource($kind,$source,$owner);
+        return $this->sync->json(['sourceContractHash'=>$source->contract_hash,...$policy,
+            'modifiedAt'=>$edited===null?$policy['modifiedAt']:\Carbon\CarbonImmutable::parse($edited)->getTimestampMs()]);
     }
 
     private function owned(Request $r,string $id):object

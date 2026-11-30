@@ -137,7 +137,7 @@ async function warmCatalogMetadata():Promise<void>{
     if(catalogMetadata.value[item.key])continue
     try{
       const metadata=item.source==='photo'
-        ?(item.local?await readLocalPhotoMetadata(item.id):await readCloudPhotoMetadata(item.id))
+        ?(item.local?await readLocalPhotoMetadata(item.id,true):await readCloudPhotoMetadata(item.id))
         :(item.local?await readLocalMediaMetadata(item.id):await readCloudMediaMetadata(item.id))
       if(epoch!==metadataEpoch||activeSession.value!==owner)return
       catalogMetadata.value={...catalogMetadata.value,[item.key]:{
