@@ -72,6 +72,20 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
       audioAdvanced:{allowedCategories:[],requiredTags:[]},
     })
   })
+  it('applies a shared rule change across enabled media while preserving unrelated saved requirements',()=>{
+    const previous={...blankEditorDraft(),video:true,videoDescriptionMin:25,photoDescriptionMin:10}
+    const resulting=buildEditorPolicy({
+      ...previous,audio:true,photoGps:true,photoCategories:'Фасад',
+    },previous)
+    expect(resulting).toMatchObject({
+      requiredGps:true,
+      videoRequirements:{requiredGps:true,descriptionMinLength:25},
+      audioRequirements:{requiredGps:true,descriptionMinLength:10},
+      photoAdvanced:{allowedCategories:['Фасад']},
+      videoAdvanced:{allowedCategories:['Фасад']},
+      audioAdvanced:{allowedCategories:['Фасад']},
+    })
+  })
   it('validates strict progress, description length and taxonomy prior to signing',()=>{
     const d=blankEditorDraft()
     d.photoGoal='0'

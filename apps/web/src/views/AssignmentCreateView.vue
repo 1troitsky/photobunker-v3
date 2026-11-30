@@ -27,7 +27,7 @@ const blockBefore=ref(false),blockAfter=ref(false)
 const retention=reactive({filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
 const categoryRequired=ref(false),categoriesEnabled=ref(false),categories=ref('')
 const tagsEnabled=ref(false),tags=ref('')
-const descriptionEnabled=ref(false),descriptionMin=ref(1),gpsRequired=ref(false)
+const descriptionEnabled=ref(false),descriptionMin=ref(10),gpsRequired=ref(false)
 const effectiveFinish=computed(()=>hasFinish.value&&endsAt.value?endsAt.value:[
   retention.filesEnabled?retention.filesDate:'',
   retention.assignmentEnabled?retention.assignmentDate:'',
@@ -42,7 +42,7 @@ watch(()=>activeSession.value?.accountId,()=>{
   startsAt.value=localDatetime(openedAt.value);blockBefore.value=false;blockAfter.value=false
   Object.assign(retention,{filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
   categoryRequired.value=false;categoriesEnabled.value=false;categories.value=''
-  tagsEnabled.value=false;tags.value='';descriptionEnabled.value=false;descriptionMin.value=1;gpsRequired.value=false
+  tagsEnabled.value=false;tags.value='';descriptionEnabled.value=false;descriptionMin.value=10;gpsRequired.value=false
   title.value='';instructions.value='';photoInstructions.value='';goal.value=''
   video.value=false;audio.value=false;videoGoal.value='';audioGoal.value=''
   videoInstructions.value='';audioInstructions.value='';error.value='';saved.value=false
@@ -115,10 +115,12 @@ async function create():Promise<void>{
   const allowedMedia:AllowedAssignmentMedia=['photo']
   if(video.value)allowedMedia.push('video')
   if(audio.value)allowedMedia.push('audio')
+  const requirements={requiredCategory:categoryRequired.value,descriptionMinLength:length,requiredGps:gpsRequired.value}
   const initialPolicy=allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
     ||photoAdvanced.allowedCategories.length||photoAdvanced.requiredTags.length
-    ?{allowedMedia,requiredCategory:categoryRequired.value,requiredGps:gpsRequired.value,
-      descriptionMinLength:length,photoAdvanced,
+    ?{allowedMedia,...requirements,photoAdvanced,
+      ...(video.value?{videoRequirements:requirements,videoAdvanced:photoAdvanced}:{}),
+      ...(audio.value?{audioRequirements:requirements,audioAdvanced:photoAdvanced}:{}),
       videoGoal:video.value&&videoGoal.value!==''?Number(videoGoal.value):null,
       audioGoal:audio.value&&audioGoal.value!==''?Number(audioGoal.value):null}
     :undefined
@@ -180,13 +182,13 @@ const submitForm=create
 <section class="tab-pane" data-pane="rules" v-show="activeTab==='rules'">
 <p class="rules-intro">Правила применяются к разрешённым типам файлов и участникам задания.</p>
 <div class="rule-group"><h2>Нумерация и импорт</h2><label class="rule-row"><span><strong>ID задания — часть имени файла</strong><small>Например NAME0001; общая нумерация материалов</small></span><input class="switch" type="checkbox" role="switch" name="useAssignmentPhotoId" disabled></label><label class="rule-row"><span><strong>Разрешить загрузку файлов из других источников</strong><small>С устройства, из других приложений и по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" disabled></label></div>
+<AssignmentPublicCardRules v-model="publicPolicy" :disabled="busy"/>
 <div class="rule-group"><h2>Категории</h2><label class="rule-row"><span><strong>Категория обязательна</strong><small>Без категории файл считается незаполненным</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="categoryRequired" :disabled="busy"></label><label class="rule-row"><span><strong>Ограничить список категорий</strong><small>Разрешить только категории из списка</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="busy"></label><label class="field nested" v-show="categoriesEnabled">Разрешённые категории<textarea name="categories" rows="3" placeholder="По одной категории в строке" v-model="categories" :disabled="busy"></textarea></label></div>
 <div class="rule-group"><h2>Теги</h2><label class="rule-row"><span><strong>Теги обязательны</strong><small>Фотография должна содержать каждый тег из списка</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="busy"></label><label class="field nested" v-show="tagsEnabled">Обязательные теги<textarea name="requiredTags" rows="3" placeholder="По одному тегу в строке" v-model="tags" :disabled="busy"></textarea></label></div>
 <div class="rule-group"><h2>Описание и координаты</h2><label class="rule-row"><span><strong>Описание обязательно</strong><small>Требуется при добавлении файла</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="busy"></label><label class="field nested" v-show="descriptionEnabled">Минимальная длина описания<input name="minLength" type="number" min="1" max="2000" v-model="descriptionMin" :disabled="busy"></label><label class="rule-row"><span><strong>GPS координаты обязательны</strong><small>Если доступ к GPS или политика задания это позволяет</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="gpsRequired" :disabled="busy"></label></div>
 <div class="rule-group"><h2>Редактирование и удаление</h2><label class="rule-row"><span><strong>Разрешить изменение файлов</strong><small>Для фото, видео и аудио</small></span><input class="switch" type="checkbox" role="switch" name="changesAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Сохранять оригинал</strong><small>Если формат и тариф позволяют</small></span><input class="switch" type="checkbox" role="switch" name="keepOriginal" disabled></label></div><label class="rule-row"><span><strong>Разрешить удаление оригинального файла</strong><small>Не ограничивает удаление своей личной копии</small></span><input class="switch" type="checkbox" role="switch" name="deletionAllowed" disabled></label></div>
 <div class="rule-group"><h2>Просмотр</h2><label class="rule-row"><span><strong>Разрешить просмотр файлов</strong><small>В рамках предоставленных прав</small></span><input class="switch" type="checkbox" role="switch" name="galleryAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только предпросмотр (80×80)</strong><small>Фото и видео — миниатюры; аудио — имя и метаданные без прослушивания</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" disabled></label></div></div>
 <div class="rule-group"><h2>Передача файлов</h2><label class="rule-row"><span><strong>Разрешить делиться файлами</strong><small>В пределах разрешённых прав</small></span><input class="switch" type="checkbox" role="switch" name="sharingAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только между участниками</strong><small>Кому можно передавать материалы</small></span><input class="switch" type="checkbox" role="switch" name="participantsOnly" disabled></label><label class="rule-row"><span><strong>Только кураторы могут делиться</strong><small>Кто имеет право инициировать передачу</small></span><input class="switch" type="checkbox" role="switch" name="curatorsOnly" disabled></label></div></div>
-<AssignmentPublicCardRules v-model="publicPolicy" :disabled="busy"/>
 </section><p v-if="error" class="validation-error" id="form-error" role="alert">{{error}}</p>
 </div></div>
 <footer class="editor-footer"><div class="footer-caption"><small id="draft-caption">Черновик</small><button type="button" @click="resetForm">Отмена</button></div><button class="primary-save" type="button" @click="submitForm" :disabled="busy||!activeSession">{{busy?'Сохранение…':isCreation?'Создать задание':'Сохранить изменения'}} <span aria-hidden="true">✓</span></button></footer>

@@ -66,10 +66,32 @@ function advanced(categories:string,tags:string):{
     requiredTags:parseRulesCsv(tags.replace(/\r?\n/g,','),12,48),
   }
 }
-export function buildEditorPolicy(draft:EditorDraft):Parameters<typeof queueAssignmentPolicyChange>[1]{
+export function buildEditorPolicy(
+  draft:EditorDraft,previous?:EditorDraft,
+):Parameters<typeof queueAssignmentPolicyChange>[1]{
   const allowedMedia:AllowedAssignmentMedia=['photo']
   if(draft.video)allowedMedia.push('video')
   if(draft.audio)allowedMedia.push('audio')
+  function captureFields(kind:'video'|'audio'){
+    // A changed field in the shared Rules tab applies to every enabled
+    // medium. Keep older per-medium values when the owner leaves it alone.
+    function field<Suffix extends 'RequiredCategory'|'DescriptionMin'|'Gps'|'Categories'|'Tags'>(suffix:Suffix){
+      const common=`photo${suffix}` as const
+      const specific=`${kind}${suffix}` as const
+      const shared=previous&&(!previous[kind]||draft[common]!==previous[common])
+      return draft[shared?common:specific]
+    }
+    const enabled=draft[kind]
+    return {
+      requirements:{
+        requiredCategory:enabled&&field('RequiredCategory'),
+        descriptionMinLength:enabled?minLength(field('DescriptionMin')):0,
+        requiredGps:enabled&&field('Gps'),
+      },
+      advanced:enabled?advanced(field('Categories'),field('Tags')):{allowedCategories:[],requiredTags:[]},
+    }
+  }
+  const video=captureFields('video'),audio=captureFields('audio')
   return {
     photoGoal:positiveGoal(draft.photoGoal,9999),
     videoGoal:draft.video?positiveGoal(draft.videoGoal,999):null,
@@ -78,20 +100,10 @@ export function buildEditorPolicy(draft:EditorDraft):Parameters<typeof queueAssi
     requiredCategory:draft.photoRequiredCategory,
     descriptionMinLength:minLength(draft.photoDescriptionMin),
     requiredGps:draft.photoGps,
-    videoRequirements:{
-      requiredCategory:draft.video&&draft.videoRequiredCategory,
-      descriptionMinLength:draft.video?minLength(draft.videoDescriptionMin):0,
-      requiredGps:draft.video&&draft.videoGps,
-    },
-    audioRequirements:{
-      requiredCategory:draft.audio&&draft.audioRequiredCategory,
-      descriptionMinLength:draft.audio?minLength(draft.audioDescriptionMin):0,
-      requiredGps:draft.audio&&draft.audioGps,
-    },
+    videoRequirements:video.requirements,
+    audioRequirements:audio.requirements,
     photoAdvanced:advanced(draft.photoCategories,draft.photoTags),
-    videoAdvanced:draft.video?advanced(draft.videoCategories,draft.videoTags)
-      :{allowedCategories:[],requiredTags:[]},
-    audioAdvanced:draft.audio?advanced(draft.audioCategories,draft.audioTags)
-      :{allowedCategories:[],requiredTags:[]},
+    videoAdvanced:video.advanced,
+    audioAdvanced:audio.advanced,
   }
 }
