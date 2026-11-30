@@ -37,7 +37,6 @@ final class PublicCardController extends Controller
             $contract=json_decode($row->contract_json,true);
             $version=$contract['version']??null;
             abort_unless($version===1||($version===2&&is_array($contract['capture']??null)),403);
-            abort_if($version===1&&DB::table('assignment_submissions_v1')->where('photo_id',$id)->exists(),403);
         }else{
             abort_unless($row->media_type==='photo',422);
             abort_if(DB::table('assignment_media_submissions_v1')->where('media_id',$id)->exists(),403);
@@ -96,7 +95,8 @@ final class PublicCardController extends Controller
     private function requireGrant(array $c,object $source,array $policy):void
     {
         abort_unless(hash_equals($source->contract_hash,$c['sourceContractHash'])
-            &&$c['expiresAt']<=$policy['expiresAt']&&$policy['enabled'],403);
+            &&$c['expiresAt']<=$policy['expiresAt']&&$policy['enabled']
+            &&(!$policy['submittedPhoto']||!$c['allowDownload']),403);
         if($c['version']===1){
             // The original personal grant predates field declarations. Do not
             // accept it for an assignment or after an explicit file policy.

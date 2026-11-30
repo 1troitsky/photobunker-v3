@@ -14,6 +14,7 @@ export type PublicPolicyContract=PublicPolicyDraft&{
 export type PublicPolicyReceipt={hash:string;contract:string;signature:string}
 export type PublicationSource={
   sourceContractHash:string;expiresAt:number;assignmentId:string|null;assignmentReady:boolean;modifiedAt:number|null
+  submittedPhoto?:boolean
   ceilingEnabled:boolean;ceilingFields:PublicPolicyFields;filePolicy:PublicPolicyReceipt|null
   fileDefaults:PublicPolicyFields;enabled:boolean;fields:PublicPolicyFields;hash:string
 }

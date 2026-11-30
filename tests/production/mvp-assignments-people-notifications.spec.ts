@@ -7,7 +7,9 @@ test.use({trace:'off',screenshot:'off',video:'off',actionTimeout:8000})
 test('MVP: encrypted photo assignment, contacts, team invitation and notification delivery',async({browser})=>{
   test.setTimeout(180000)
   const ownerContext=await browser.newContext(),recipientContext=await browser.newContext()
+  const guestContext=await browser.newContext()
   const owner=await ownerContext.newPage(),recipient=await recipientContext.newPage()
+  const guest=await guestContext.newPage()
   async function enroll(page:Page):Promise<string>{
     await page.goto('/welcome/create')
     await page.getByRole('button',{name:'Создать Recovery Key'}).click()
@@ -90,6 +92,10 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await recipient.getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(recipient,'Синхронизировать')
     await expect(recipient.locator('[data-testid^="browser-row-photo:"]')).toHaveAttribute('data-sync-state','synced')
+    const rowId=(await recipient.locator('[data-testid^="browser-row-photo:"]').getAttribute('data-testid'))!
+    const photoId=rowId.split(':').at(-1)!
+    const sourcePath='/public-cards/v1/source/photo/'+photoId
+    expect((await recipient.request.get(sourcePath)).status()).toBe(403)
     await recipient.goto('/assignments')
     await recipientCard.locator('.task-title').click()
     await recipient.getByRole('button',{name:'Участники и материалы'}).click()
@@ -103,6 +109,42 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.getByRole('button',{name:'Участники и материалы'}).click()
     await owner.getByRole('button',{name:'Просмотр',exact:true}).click()
     await expect(owner.locator('img.decrypted-preview')).toBeVisible()
+
+    // Viewing an addressed grant cannot publish another account's photograph.
+    expect((await owner.request.get(sourcePath)).status()).toBe(404)
+    const source=await recipient.request.get(sourcePath)
+    expect(source.ok()).toBe(true)
+    expect(await source.json()).toMatchObject({
+      submittedPhoto:true,enabled:true,fields:{description:true,gps:false},
+    })
+    await recipient.goto('/browser/file/photo/'+photoId)
+    await recipient.getByTestId('viewer-action-publish').click()
+    await expect(recipient.getByTestId('public-card-preview').getByTestId('public-card-image')).toBeVisible()
+    await recipient.getByRole('button',{name:'К публикации',exact:true}).click()
+    await recipient.getByLabel('Публичное описание').fill('Описание, согласованное автором')
+    const publish=recipient.getByTestId('public-card-publish')
+    await expect(publish).toBeDisabled()
+    await expect(recipient.getByLabel('Разрешить скачивание безопасной копии')).toHaveCount(0)
+    await recipient.getByTestId('public-card-publish-review').check()
+    await publish.click()
+    const link=recipient.getByTestId('public-card-open-link')
+    await expect(link).toBeVisible()
+    const url=(await link.getAttribute('href'))!
+    await guest.goto(url)
+    await expect(guest.getByTestId('public-card-image')).toBeVisible()
+    await expect(guest.getByText('Описание, согласованное автором')).toBeVisible()
+    await expect(guest.getByRole('button',{name:'Скачать файл'})).toBeDisabled()
+
+    // A change in the assignment rules closes the already known link.
+    await owner.goto(editorPath+'?tab=rules')
+    await owner.locator('[name=publicEnabled]').uncheck()
+    const saved=owner.waitForResponse(response=>response.url().includes('/public-cards/v1/policy/assignment/')
+      &&response.request().method()==='POST')
+    await owner.locator('.primary-save').click()
+    expect((await saved).ok()).toBe(true)
+    await guest.reload()
+    await expect(guest.getByTestId('public-card-image')).toHaveCount(0)
+    await expect(guest.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
 
     await owner.goto('/contacts')
     await owner.getByRole('tab',{name:/^Команды \(/}).click()
@@ -145,5 +187,5 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.goto(editorPath)
     await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
     await expect(owner.getByTestId('editor-photo-instructions')).toHaveValue('Front entrance\nSide entrance')
-  }finally{await ownerContext.close();await recipientContext.close()}
+  }finally{await Promise.all([ownerContext.close(),recipientContext.close(),guestContext.close()])}
 })

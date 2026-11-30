@@ -59,7 +59,7 @@ const policy=ref<PublicationSource|null>(null)
 const sourceAllowed=computed(()=>policy.value?.enabled===true)
 const assignmentRules=computed(()=>{
   const source=policy.value
-  if(!source?.assignmentId||source.ceilingEnabled)return undefined
+  if(!source?.assignmentId||source.ceilingEnabled||source.submittedPhoto)return undefined
   return {name:'assignment-edit',params:{assignmentId:source.assignmentId},query:{tab:'rules'}}
 })
 const fieldsAllowed=computed(()=>policy.value?.fields)
@@ -137,6 +137,7 @@ function sourceFailure(failure:unknown):string{
   if(code==='api.http_401'||code==='identity.account_locked'||code==='identity.changed')
     return 'Для публикации требуется подтверждённая сессия. Откройте приложение снова.'
   if(code==='public_card.policy_changed')return 'Правила Public Card изменились. Повторите проверку и подтвердите поля.'
+  if(code==='api.http_410')return 'Доступ к заданию или отправленному снимку закрыт.'
   if(code==='api.http_403')return 'Правила этого файла запрещают публикацию.'
   if(code==='api.http_404'||code==='public_card.assignment_or_ttl')
     return 'Этот снимок пока недоступен для публикации. Если это ваше личное фото, проверьте синхронизацию через меню файла в Browser.'
@@ -213,13 +214,15 @@ async function checkPublication():Promise<void>{
     if(!active)return
     const file=await readPublicPolicyDraft(props.sourceKind,props.sourceId)
     if(!active)return
-    const assignment=source.assignmentId?await readPublicPolicyDraft('assignment',source.assignmentId):null
+    const assignment=source.assignmentId&&!source.submittedPhoto
+      ?await readPublicPolicyDraft('assignment',source.assignmentId):null
     if(!active)return
     if(file.pending||assignment?.pending){
       sourceError.value='Дождитесь синхронизации правил Public Card.'
       return
     }
     policy.value=source
+    if(source.submittedPhoto)allowDownload.value=false
     if(source.enabled&&source.assignmentId&&appliedPolicyHash!==source.hash){
       appliedPolicyHash=source.hash
       description.value=source.fields.description?props.sourceDescription.slice(0,2000):''
@@ -233,7 +236,8 @@ async function checkPublication():Promise<void>{
     }
     if(!source.enabled)
       sourceError.value=!source.assignmentReady
-        ?'Сохраните настройки Public Card во вкладке «Правила» задания.'
+        ?source.submittedPhoto?'Владелец задания ещё не сохранил правила Public Card.'
+          :'Сохраните настройки Public Card во вкладке «Правила» задания.'
         :source.ceilingEnabled?'Просмотр Public Card выключен в настройках фотографии.'
           :'Задание запрещает Public Card.'
   }catch(failure){
@@ -423,7 +427,7 @@ onUnmounted(()=>{
                 <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
                   <option :value="1">1 час</option><option :value="24">24 часа</option>
                 </select></label>
-                <label><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
+                <label v-if="!policy?.submittedPhoto"><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
                 <p>Проверьте JPEG. Видимые лица, текст и координаты внутри изображения сохраняются в копии.</p>
                 <label><input v-model="reviewed" type="checkbox" :disabled="!loaded||busy"
                     data-testid="public-card-publish-review">Я проверил(а) фото и выбранные данные и разрешаю их просмотр по ссылке</label>

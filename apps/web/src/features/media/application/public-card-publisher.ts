@@ -33,6 +33,7 @@ export async function readPublicationSource(kind:'photo'|'media',sourceId:string
   same(session)
   if(!/^[a-f0-9]{64}$/.test(source.sourceContractHash)
     ||!/^[a-f0-9]{64}$/.test(source.hash)||typeof source.enabled!=='boolean'
+    ||(source.submittedPhoto!==undefined&&typeof source.submittedPhoto!=='boolean')
     ||typeof source.ceilingEnabled!=='boolean'||typeof source.assignmentReady!=='boolean'
     ||!validPublicPolicyFields(source.fields)||!validPublicPolicyFields(source.ceilingFields)
     ||!validPublicPolicyFields(source.fileDefaults)||!Number.isSafeInteger(source.expiresAt)||source.expiresAt<=Date.now())
@@ -52,6 +53,7 @@ export async function preparePublication(input:{sourceKind:'photo'|'media';sourc
   const selected=publishedFieldNames(description,fields)
   if(!source.enabled||source.hash!==input.reviewedPolicyHash||selected.some(field=>!source.fields[field]))
     throw Error('public_card.policy_changed')
+  if(source.submittedPhoto&&input.allowDownload)throw Error('public_card.policy_changed')
   const expiresAt=Math.min(input.expiresAt,source.expiresAt)
   const id=crypto.randomUUID(),token=b64(random(32)),rawKey=random(32),iv=random(12)
   const context={cardId:id,sourceContractHash:source.sourceContractHash,expiresAt,allowDownload:input.allowDownload}

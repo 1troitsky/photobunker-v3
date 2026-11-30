@@ -185,6 +185,99 @@ final class PublicCardTest extends TestCase
             ->assertJsonPath('items.0.state','blocked');
     }
 
+    public function test_legacy_submitted_photo_needs_owner_policy_and_author_consent(): void
+    {
+        $coordinator = (string) Str::uuid();
+        $account = DB::table('identity_accounts')->where('id', $this->account)->first();
+        DB::table('identity_accounts')->insert([
+            'id'=>$coordinator,'operation_id'=>(string) Str::uuid(),
+            'prepare_hash'=>str_repeat('b',64),'status'=>'ready','account_spki'=>$account->account_spki,
+            'reserved_until'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $assignment = (string) Str::uuid();
+        DB::table('assignment_records_v1')->insert([
+            'id'=>$assignment,'owner_account_id'=>$coordinator,'operation_id'=>(string) Str::uuid(),
+            'contract_hash'=>str_repeat('a',64),'contract_json'=>'{}','owner_signature'=>'fixture',
+            'private_envelope_json'=>'{}','starts_at'=>now()->subDay()->getTimestampMs(),
+            'created_at'=>now()->subDay(),'updated_at'=>now()->subDay(),
+        ]);
+        $invite = (string) Str::uuid();
+        $membership = [
+            'id'=>$invite,'assignment_id'=>$assignment,'owner_account_id'=>$coordinator,
+            'recipient_account_id'=>$this->account,'role'=>'contributor','state'=>'accepted',
+            'recipient_key_digest'=>str_repeat('a',64),'contract_hash'=>str_repeat('b',64),
+            'contract_json'=>'{}','owner_signature'=>'fixture',
+            'expires_at'=>now()->addDay()->getTimestampMs(),'created_at'=>now(),'updated_at'=>now(),
+        ];
+        DB::table('assignment_invites_v1')->insert($membership);
+        $grant = (string) Str::uuid();
+        $grantExpires = $this->contract['expiresAt'] + 60_000;
+        $grantRaw = json_encode([
+            'version'=>1,'grantId'=>$grant,'photoId'=>$this->source,'ownerAccountId'=>$this->account,
+            'recipientAccountId'=>$coordinator,'scope'=>'read','expiresAt'=>$grantExpires,
+        ], JSON_THROW_ON_ERROR);
+        DB::table('photo_access_grants')->insert([
+            'id'=>$grant,'photo_id'=>$this->source,'owner_account_id'=>$this->account,
+            'recipient_account_id'=>$coordinator,'recipient_key_digest'=>str_repeat('a',64),
+            'expires_at'=>$grantExpires,'state'=>'active','contract_hash'=>hash('sha256',$grantRaw),
+            'contract_json'=>$grantRaw,'account_signature'=>$this->signature("pb3.photo-grant.v1\n".$grantRaw),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $submission = (string) Str::uuid();
+        $operation = (string) Str::uuid();
+        $raw = json_encode([
+            'version'=>1,'submissionId'=>$submission,'operationId'=>$operation,'assignmentId'=>$assignment,
+            'contributorAccountId'=>$this->account,'photoId'=>$this->source,'photoGrantId'=>$grant,
+            'policyRevision'=>1,'kind'=>'photo',
+        ], JSON_THROW_ON_ERROR);
+        DB::table('assignment_submissions_v1')->insert([
+            'id'=>$submission,'assignment_id'=>$assignment,'contributor_account_id'=>$this->account,
+            'photo_id'=>$this->source,'photo_grant_id'=>$grant,'operation_id'=>$operation,
+            'contract_hash'=>hash('sha256',$raw),'contract_json'=>$raw,
+            'contributor_signature'=>$this->signature("pb3.assignment-submit.v1\n".$raw),
+            'policy_revision'=>1,'created_at'=>now(),
+        ]);
+        $source = '/public-cards/v1/source/photo/'.$this->source;
+        $this->getJson($source)->assertOk()->assertJsonPath('submittedPhoto', true)
+            ->assertJsonPath('assignmentReady', false)->assertJsonPath('enabled', false);
+        $this->reserve()->assertForbidden();
+
+        $policy = json_encode([
+            'version'=>1,'kind'=>'assignment','subjectId'=>$assignment,'accountId'=>$coordinator,
+            'revision'=>1,'previousHash'=>str_repeat('0',64),'enabled'=>true,
+            'fields'=>array_replace(array_fill_keys(PublicationPolicy::FIELDS,false), ['description'=>true]),
+        ], JSON_THROW_ON_ERROR);
+        app(PublicationPolicy::class)->write('assignment', $assignment,
+            (object) ['id'=>$coordinator,'account_spki'=>$account->account_spki],
+            $policy, $this->signature(PublicationPolicy::DOMAIN.$policy));
+        $this->contract = array_replace($this->contract, [
+            'version'=>2,'policyHash'=>$this->getJson($source)->assertOk()->json('hash'),'fields'=>['description'],
+        ]);
+        $this->reserve(array_replace($this->contract, ['allowDownload'=>true]))->assertForbidden();
+        $this->reserve(array_replace($this->contract, ['fields'=>['gps']]))->assertForbidden();
+        $this->reserve(array_replace($this->contract, ['expiresAt'=>$grantExpires+1]))->assertForbidden();
+        $this->reserve()->assertCreated();
+        $this->upload()->assertOk();
+        $url = '/public-cards/v1/'.$this->token;
+        $this->getJson($url)->assertOk();
+
+        $removalId = (string) Str::uuid();
+        $removal = json_encode([
+            'version'=>1,'action'=>'remove','operationId'=>$removalId,'assignmentId'=>$assignment,
+            'inviteId'=>$invite,'ownerAccountId'=>$coordinator,'recipientAccountId'=>$this->account,
+        ], JSON_THROW_ON_ERROR);
+        DB::table('assignment_member_removals_v1')->insert([
+            'operation_id'=>$removalId,'assignment_id'=>$assignment,'invite_id'=>$invite,
+            'owner_account_id'=>$coordinator,'recipient_account_id'=>$this->account,
+            'contract_hash'=>hash('sha256',$removal),'contract_json'=>$removal,
+            'owner_signature'=>$this->signature("pb3.assignment-member-remove.v1\n".$removal),
+            'created_at'=>now(),
+        ]);
+        // Even a stale accepted roster projection must not restore the link.
+        $this->getJson($source)->assertGone();
+        $this->getJson($url)->assertNotFound();
+    }
+
     public function test_file_policy_changes_also_close_existing_links():void
     {
         $id=$this->assignmentCapture();
