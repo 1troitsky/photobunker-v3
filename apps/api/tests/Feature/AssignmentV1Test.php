@@ -2073,6 +2073,11 @@ final class AssignmentV1Test extends TestCase
     private function signedP2PhotoGrantFixture():array
     {
         $media=$this->mediaAndGrant('photo');
+        $manifest=json_encode(['version'=>1,'mediaId'=>$media['id']],JSON_THROW_ON_ERROR);
+        $media['hash']=hash('sha256',$manifest);
+        DB::table('media_files_v1')->where('id',$media['id'])->update([
+            'contract_json'=>$manifest,'contract_hash'=>$media['hash'],
+        ]);
         $row=DB::table('media_recipient_grants_v1')
             ->where('id',$media['grantId'])->first();
         $fields=[
@@ -2094,6 +2099,7 @@ final class AssignmentV1Test extends TestCase
         DB::table('media_recipient_grants_v1')->where('id',$row->id)
             ->update([
                 'assignment_id'=>$this->assignmentId,
+                'media_contract_hash'=>$media['hash'],
                 'contract_json'=>$signed['contract'],
                 'contract_hash'=>hash('sha256',$signed['contract']),
                 'account_signature'=>$signed['signature'],
@@ -2180,6 +2186,30 @@ final class AssignmentV1Test extends TestCase
             'media_id'=>$media['id'],
             'capture_contract_json'=>json_decode($input['contract'],true)['captureContract'],
         ]);
+        $source='/public-cards/v1/source/media/'.$media['id'];
+        $this->getJson($source)->assertNotFound();
+        $fields=array_fill_keys(\App\PublicCard\PublicationPolicy::FIELDS,false);
+        $fields['description']=true;
+        $policy=$this->signed('owner','pb3.public-card-policy.v1',[
+            'version'=>1,'kind'=>'assignment','subjectId'=>$this->assignmentId,
+            'accountId'=>$this->people['owner']['account'],'revision'=>1,'previousHash'=>str_repeat('0',64),
+            'enabled'=>true,'fields'=>$fields,
+        ]);
+        $this->postJson('/public-cards/v1/policy/assignment/'.$this->assignmentId,$policy)->assertOk();
+        $this->as('recipient');
+        $scope=$this->getJson($source)->assertOk()->assertJsonPath('submittedPhoto',true)
+            ->assertJsonPath('fields.description',true)->assertJsonPath('fields.gps',false);
+        $card=$this->signed('recipient','pb3.public-card.v1',[
+            'version'=>2,'cardId'=>(string)Str::uuid(),'accountId'=>$this->people['recipient']['account'],
+            'sourceKind'=>'media','sourceId'=>$media['id'],'sourceContractHash'=>$media['hash'],
+            'tokenHash'=>hash('sha256',random_bytes(32)),'expiresAt'=>now()->addMinute()->getTimestampMs(),
+            'bytes'=>128,'sha256'=>hash('sha256',random_bytes(128)),'iv'=>P::encode(random_bytes(12)),
+            'width'=>32,'height'=>32,'allowDownload'=>false,
+            'ownerEnvelope'=>['iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(128))],
+            'policyHash'=>$scope->json('hash'),'fields'=>['description'],
+        ]);
+        $this->postJson('/public-cards/v1/reserve',$card)->assertCreated();
+        $this->as('owner');
         // Read ACL remains independently tied to a live, scoped grant.
         DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])
             ->update(['state'=>'revoked']);
@@ -2187,6 +2217,8 @@ final class AssignmentV1Test extends TestCase
         $this->getJson('/assignments/v1')
             ->assertJsonPath('items.0.confirmedPhotoCount',0);
         $this->as('recipient');
+        $this->getJson($source)->assertForbidden();
+        $this->postJson('/public-cards/v1/reserve',$card)->assertForbidden();
         $this->postJson($url,$input)->assertOk()
             ->assertJsonPath('unchanged',true);
         $this->assertDatabaseHas('media_files_v1',[
