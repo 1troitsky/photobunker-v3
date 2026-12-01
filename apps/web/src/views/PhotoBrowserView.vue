@@ -228,6 +228,9 @@ watch(uploadSheetOpen,(open,_previous,onCleanup)=>{
   onCleanup(()=>document.removeEventListener('keydown',closeOnEscape))
 })
 const importMounted=ref(false)
+const importPanel=ref<{hasPendingOperation:()=>boolean}|null>(null)
+const explicitSyncBusy=ref(false)
+const archivePreferenceMutation=ref(false)
 const maintenanceOpen=computed(()=>isBrowserActive()&&route.query.panel==='sync')
 watch([maintenanceOpen,activeSession],([open,session])=>{
   if(open&&session&&isBrowserActive()){
@@ -591,19 +594,21 @@ async function applyBrowserSettings():Promise<void>{
 async function acceptServerArchivePrefs():Promise<void>{
   if(archivePrefsBusy.value||!activeSession.value?.online
     ||!window.confirm('Заменить неподтверждённый локальный вариант настройками с сервера? Файлы и архивные записи не удаляются.'))return
-  const identity=activeSession.value
+  const identity=activeSession.value,activation=activationEpoch
+  archivePreferenceMutation.value=true
   archivePrefsBusy.value=true
   try{
     const current=await discardArchivePreferenceDraft()
-    if(identity!==activeSession.value)return
+    if(!isBrowserActive()||activation!==activationEpoch||identity!==activeSession.value)return
     archivePrefs.value=current
     archivePrefsConflict.value=false
     archivePrefsNotice.value='Загружены подтверждённые серверные настройки.'
   }catch(e){
-    if(identity===activeSession.value)
+    if(isBrowserActive()&&activation===activationEpoch&&identity===activeSession.value)
       archivePrefsNotice.value='Не удалось принять серверные настройки: '+reason(e)
   }finally{
-    if(identity===activeSession.value)archivePrefsBusy.value=false
+    if(activation===activationEpoch)archivePreferenceMutation.value=false
+    if(isBrowserActive()&&activation===activationEpoch&&identity===activeSession.value)archivePrefsBusy.value=false
   }
 }
 async function refreshArchivePending():Promise<void>{
@@ -770,8 +775,8 @@ function selectSearchFolder(value:string):void{
     searchSelectedFolder.value=value
   }
 }
-watch(searchFolderOptions,folders=>{
-  if(isBrowserActive()&&folderReady.value&&!assignmentFoldersLoading.value&&searchSelectedFolder.value&&!folders.some(folder=>folder.id===searchSelectedFolder.value))
+watch([searchFolderOptions,folderReady,assignmentFoldersLoading],([folders,ready,loading])=>{
+  if(isBrowserActive()&&ready&&!loading&&searchSelectedFolder.value&&!folders.some(folder=>folder.id===searchSelectedFolder.value))
     selectSearchFolder('current')
 })
 
@@ -1920,16 +1925,19 @@ async function more():Promise<void>{
   }
 }
 async function sync():Promise<void>{
-  if(busy.value)return
-  const identity=activeSession.value
+  if(!isBrowserActive()||busy.value||explicitSyncBusy.value)return
+  const identity=activeSession.value,activation=activationEpoch
+  explicitSyncBusy.value=true
   busy.value=true;error.value='';syncFeedback.value=''
   try{
     if(!activeSession.value?.online)await reauthenticate()
+    if(!isBrowserActive()||activation!==activationEpoch||!sameSessionDevice(identity,activeSession.value))return
     await Promise.all([flushOutbox(),synchronizeMedia()])
+    if(!isBrowserActive()||activation!==activationEpoch||!sameSessionDevice(identity,activeSession.value))return
     await Promise.all([refresh(),loadAssignmentFolders()])
-    if(sameSessionDevice(identity,activeSession.value))syncFeedback.value='Статусы файлов обновлены.'
-  }catch(e){error.value=reason(e)}
-  finally{busy.value=false}
+    if(isBrowserActive()&&activation===activationEpoch&&sameSessionDevice(identity,activeSession.value))syncFeedback.value='Статусы файлов обновлены.'
+  }catch(e){if(activation===activationEpoch)error.value=reason(e)}
+  finally{if(activation===activationEpoch){explicitSyncBusy.value=false;busy.value=false}}
 }
 function preserveViewerOrigin(item:CatalogItem,event:MouseEvent):void{
   // A new tab has no shared JS memory; never capture a stale return context
@@ -2301,6 +2309,10 @@ watch([browserTabActive,activeSession,folderReady,folderError,folderBusy,visible
 let browserTabMounted=false
 let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave((_to,from)=>{
+  if(dockTabMemory.valid(tabMemoryLease)&&(folderBusy.value||folderSyncBusy.value||archiveBusy.value||settingsApplying.value||archivePreferenceMutation.value||explicitSyncBusy.value||importPanel.value?.hasPendingOperation())){
+    status.value='Дождитесь завершения текущей операции с файлами.'
+    return false
+  }
   dockTabMemory.save(tabMemoryLease,'browser',{
     route:from.fullPath,filter:filter.value,sort:sort.value,view:view.value,
     treeExpanded:[...treeExpanded.value],search:search.value,searchOpen:searchOpen.value,
@@ -2404,6 +2416,7 @@ function suspendBrowser():void{
   selectedKeys.value=[];selectionMode.value=false;bulkActionsOpen.value=false;bulkDestination.value=''
   treeExpanded.value=[];searchOpen.value=false;assignmentScope.value=null
   busy.value=false;folderBusy.value=false;folderSyncBusy.value=false;settingsApplying.value=false;archiveBusy.value=false;privateSearchBusy.value=false
+  explicitSyncBusy.value=false;archivePreferenceMutation.value=false
   folderError.value='';folderNotice.value='';folderSyncStatus.value='';archiveNotice.value='';archivePrefsNotice.value='';archivePrefsConflict.value=false
   status.value='';error.value='';syncFeedback.value='';settingsError.value='';privateSearchError.value='';archivePendingError.value='';archiveBatchNotice.value='';archiveBatchProgress.value=0
 }
@@ -3081,7 +3094,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             <button type="button" data-testid="browser-import-sheet-close"
               aria-label="Закрыть загрузчик" @click="closeUploadPanel">✕</button>
           </div>
-          <MediaImportPanel v-if="importMounted"
+          <MediaImportPanel v-if="importMounted" ref="importPanel"
             :open="uploadSheetOpen"
             root-label="Мои фото"
             :destination-folders="importFolderOptions"
