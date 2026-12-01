@@ -433,21 +433,23 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
 })
 
 test('Contributor report v6: three identities, signed curator decision and owner receipt',async({browser})=>{
-  test.setTimeout(240000)
-  const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
-  const [owner,contributor,curator]=await Promise.all(contexts.map(c=>c.newPage()))
+  test.setTimeout(360000)
+  const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext(),browser.newContext()])
+  const [owner,contributor,curator,recoveredContributor]=await Promise.all(contexts.map(c=>c.newPage()))
   async function enroll(page:Page){
     await page.goto('/settings')
     await page.getByRole('button',{name:'Создать ключ'}).click()
+    const key=await page.locator('#generated-key').inputValue()
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
-    return page.evaluate(async()=>{
+    const identity=await page.evaluate(async()=>{
       const s=await import('/src/features/identity/application/session.ts')
       await s.reauthenticate()
       const k=await import('/src/features/sharing/key-directory.ts')
       return {id:s.requireSession().accountId,fingerprint:(await k.ensureOwnExchangeKey()).directory.safetyFingerprint}
     })
+    return {...identity,key}
   }
   try{
     const O=await enroll(owner),C=await enroll(contributor),R=await enroll(curator)
@@ -512,15 +514,36 @@ test('Contributor report v6: three identities, signed curator decision and owner
       await a.flushAssignmentOutbox()
       return (await a.listAssignmentOperations()).some(x=>x.kind==='media-submit'&&x.state==='sent')
     }),{timeout:30000}).toBe(true)
-    const child=await contributor.evaluate(async({id,media,curator})=>{
+    await recoveredContributor.goto('/settings')
+    await recoveredContributor.locator('#recovery-key').fill(C.key)
+    await recoveredContributor.getByRole('button',{name:'Восстановить',exact:true}).click()
+    await expect(recoveredContributor.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await recoveredContributor.evaluate(async peers=>{
+      const s=await import('/src/features/identity/application/session.ts')
+      await s.reauthenticate()
+      const k=await import('/src/features/sharing/key-directory.ts')
+      for(const peer of peers)await k.confirmPeer(peer.id,peer.fingerprint)
+    },[O,R])
+    const empty=await recoveredContributor.evaluate(async()=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const g=await import('/src/features/media/application/media-grants.ts')
+      return [(await m.listLocalMedia()).length,(await a.listAssignmentOperations()).length,(await g.listOutgoingMediaGrants()).length]
+    })
+    expect(empty).toEqual([0,0,0])
+    let originalReads=0
+    await recoveredContributor.route('**/media/v1/'+media+'/chunks/**',route=>{originalReads++;return route.abort()})
+    const child=await recoveredContributor.evaluate(async({id,media,curator})=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       const grant=await g.queueContributorCuratorGrant(id,media,curator)
       await g.flushMediaGrants();return grant
     },{id:assignmentId,media,curator:R.id})
-    await expect.poll(()=>contributor.evaluate(async id=>{
+    await expect.poll(()=>recoveredContributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.flushMediaGrants();return (await g.listOutgoingMediaGrants()).find(x=>x.id===id)?.state
     },child),{timeout:30000}).toBe('sent')
+    expect(originalReads).toBe(0)
+    await recoveredContributor.unroute('**/media/v1/'+media+'/chunks/**')
     await curator.goto('/browser?assignmentId='+assignmentId)
     await curator.getByTestId('browser-received-'+child).click({timeout:30000})
     const review=curator.getByTestId('assignment-curator-review')
@@ -546,12 +569,12 @@ test('Contributor report v6: three identities, signed curator decision and owner
       return p.signedViewMode(await a.getServerAssignmentForEdit(id))
     },assignmentId),{timeout:30000}).toBe('preview')
     await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,child)).toBe(410)
-    const tiny=await contributor.evaluate(async({id,media,curator})=>{
+    const tiny=await recoveredContributor.evaluate(async({id,media,curator})=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       const grant=await g.queueContributorCuratorGrant(id,media,curator,true)
       await g.flushMediaGrants();return grant
     },{id:assignmentId,media,curator:R.id})
-    await expect.poll(()=>contributor.evaluate(async id=>{
+    await expect.poll(()=>recoveredContributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.flushMediaGrants()
       return (await g.listOutgoingMediaGrants()).find(x=>x.id===id)?.state
