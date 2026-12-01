@@ -412,14 +412,16 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
     },own)
     const id=await owner.evaluate(async()=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const id=await a.queueAssignmentCreation({title:'Encrypted 80px preview',instructions:'',photoGoal:1})
+      const id=await a.queueAssignmentCreation({title:'Encrypted 80px preview',instructions:'',photoGoal:1,
+        initialPolicy:{allowedMedia:['photo'],numberFiles:true,requiredCategory:false,
+          descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]}}})
       await a.flushAssignmentOutbox()
       return id
     })
     await expect.poll(()=>owner.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       await a.flushAssignmentOutbox()
-      return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id)
+      return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id&&x.policyRevision>=2)
     },id),{timeout:30000}).toBe(true)
     await owner.evaluate(async({id,peerId})=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
@@ -455,15 +457,28 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
       await m.flushMediaOutbox()
       return (await m.listLocalMedia()).find(x=>x.mediaId===original)?.ownerAssignmentState
     },original),{timeout:45000}).toBe('synced')
-    const grant=await owner.evaluate(async({id,original,peerId})=>{
+    // Exercise the actual Native Browser file menu and protected share sheet.
+    await owner.goto('/browser?assignmentId='+id)
+    const row=owner.getByTestId('browser-row-media:'+original)
+    await expect(row).toBeVisible({timeout:30000})
+    await row.getByTestId('browser-file-menu-toggle').click()
+    await owner.getByTestId('browser-media-share-action').click()
+    const sheet=owner.getByTestId('browser-media-share-sheet')
+    await expect(sheet).toBeVisible()
+    await sheet.locator('#media-share-peer-id').fill(peer.id)
+    await sheet.getByRole('button',{name:'Проверить получателя медиа'}).click()
+    const previewAction=sheet.getByTestId('media-send-assignment-preview')
+    await expect(previewAction).toBeEnabled({timeout:30000})
+    owner.once('dialog',d=>d.accept())
+    await previewAction.click()
+    await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
+    const grant=await owner.evaluate(async({original,peerId})=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       const m=await import('/src/features/media/application/media-outbox.ts')
-      const result=await g.queueAssignmentPhotoPreview(id,original,peerId)
-      await g.flushMediaGrants()
       const rows=await m.listLocalMedia()
-      const source=rows.find(x=>x.mediaId===original)!,preview=rows.find(x=>x.mediaId===result.mediaId)!
-      const outgoing=(await g.listOutgoingMediaGrants()).find(x=>x.id===result.grantId)!
-      return {...result,state:outgoing.state,contract:JSON.parse(outgoing.contract),
+      const outgoing=(await g.listOutgoingMediaGrants()).find(x=>x.recipientAccountId===peerId&&JSON.parse(x.contract).scope==='preview_read')!
+      const source=rows.find(x=>x.mediaId===original)!,preview=rows.find(x=>x.mediaId===outgoing.mediaId)!
+      return {mediaId:outgoing.mediaId,grantId:outgoing.id,state:outgoing.state,contract:JSON.parse(outgoing.contract),
         independent:source.contract.wrappedDEK.ciphertext!==preview.contract.wrappedDEK.ciphertext,
         ttlBounded:preview.expiresAt<=source.expiresAt,
         originalChunk:source.contract.chunks[0]!.chunkId}
