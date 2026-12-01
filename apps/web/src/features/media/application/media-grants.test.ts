@@ -58,6 +58,13 @@ describe('P1-11 immutable owner-signed media recipient scope',()=>{
       rawDEK:'never',
     })).toThrow()
   })
+  it('requires v5 member-original scope without a derivative source',()=>{
+    const c:MediaGrantContract={...fixture(),version:5,assignmentId:uuid(5)}
+    expect(parseMediaGrantContract(c)).toEqual(c)
+    for(const bad of [{...c,scope:'preview_read'},{...c,assignmentId:undefined},
+      {...c,sourceMediaId:uuid(8),sourceContractHash:'c'.repeat(64)}])
+      expect(()=>parseMediaGrantContract(bad)).toThrow()
+  })
   it('requires separate v4 preview scope with both assignment and source bindings',()=>{
     const c:MediaGrantContract={...fixture(),version:4,scope:'preview_read',
       assignmentId:uuid(5),sourceMediaId:uuid(8),sourceContractHash:'c'.repeat(64)}

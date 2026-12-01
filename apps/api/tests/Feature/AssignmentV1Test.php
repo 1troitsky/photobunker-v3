@@ -2291,7 +2291,38 @@ final class AssignmentV1Test extends TestCase
         $this->getJson($url.'/'.$grant['grantId'].'/chunks/'.$sourceChunk)->assertNotFound();
         $this->as('outsider');
         $this->getJson($url.'/'.$grant['grantId'])->assertNotFound();
+        $this->as('owner');
+        $full=[...$grant,'version'=>5,'grantId'=>(string)Str::uuid(),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'scope'=>'read'];
+        unset($full['sourceMediaId'],$full['sourceContractHash']);
+        $sendFull=fn(array $g)=>$this->postJson($url,$this->signed('owner','pb3.media-grant.v5',$g));
+        $sendFull($full)->assertCreated();
+        $policy=function(mixed $mode,int $from){
+            $v9=json_decode($this->signedEditPolicy(true,$from)['contract'],true,32,JSON_THROW_ON_ERROR);
+            $v9['version']=11;$v9['replaceOriginal']=false;$v9['viewMode']=$mode;
+            return $this->signed('owner','pb3.assignment-policy.v11',$v9);
+        };
+        $policyUrl='/assignments/v1/'.$this->assignmentId.'/policy';
+        $this->postJson($policyUrl,$policy('invalid',1))->assertUnprocessable();
+        $this->postJson($policyUrl,$policy('preview',1))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $personal=[...$full,'version'=>1,'grantId'=>(string)Str::uuid()];
+        unset($personal['assignmentId']);
+        $this->postJson($url,$this->signed('owner','pb3.media-grant.v1',$personal))->assertConflict();
         $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertGone();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('none',2))->assertOk();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$grant['grantId'])->assertGone();
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('full',3))->assertOk();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertOk();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
         DB::table('assignment_invites_v1')->where('id',$invite)->update(['state'=>'pending']);
         $this->getJson($url.'/'.$grant['grantId'])->assertGone();
         $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');

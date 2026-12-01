@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {t} from '../../../ui/fieldwork/ui-language'
+import {signedViewMode,type AssignmentViewMode} from '../../assignments/domain/assignment-file-access'
 import {assignmentEditScopes} from '../../assignments/application/assignment-edit-guard'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
@@ -9,7 +10,7 @@ import {
 import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
-  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,
+  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,
   readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,
 } from '../application/media-grants'
 import type {
@@ -55,6 +56,7 @@ const acknowledgedRecipient=ref(false)
 const acknowledgedOwner=ref(false)
 const outgoing=ref<OutgoingMediaGrant[]>([])
 const incoming=ref<ReceivedMediaGrant[]>([])
+const memberModes=ref<Record<string,AssignmentViewMode>>({})
 const safeCandidates=ref<SafeDerivativeCandidate[]>([])
 const scopedLocalMedia=computed(()=>props.selectedMediaId
   ?props.localMedia.filter(media=>media.mediaId===props.selectedMediaId)
@@ -135,6 +137,16 @@ async function hydrate():Promise<void>{
     outgoing.value=next
     safeCandidates.value=localSafe
     incoming.value=received
+    const modes:Record<string,AssignmentViewMode>={}
+    if(session.online){
+      const a=await import('../../assignments/application/assignment-outbox')
+      const ids=[...new Set(props.localMedia.map(ownedAssignmentId).filter((x):x is string=>!!x))]
+      for(const id of ids){
+        try{modes[id]=signedViewMode(await a.getServerAssignmentForEdit(id))}
+        catch{modes[id]='none'}
+      }
+    }
+    if(latest())memberModes.value=modes
   }catch(e){
     if(latest())error.value=e instanceof Error?e.message:'media_grant.load_failed'
   }
@@ -176,7 +188,10 @@ function send(mediaId:string):void{
       &&!window.confirm('Выбран ПОЛНЫЙ исходный файл, а не закрытая копия. Получатель сможет расшифровать его без масок. Для адресной Safe-передачи используйте специальную кнопку ниже. Всё равно передать оригинал?'))
       return
     const session=activeSession.value,epoch=identityEpoch
-    const grantId=await queueMediaRecipientGrant(mediaId,peer.id)
+    const row=props.localMedia.find(x=>x.mediaId===mediaId)
+    const id=row?ownedAssignmentId(row):null
+    const grantId=id?await queueAssignmentMemberMediaGrant(id,mediaId,peer.id)
+      :await queueMediaRecipientGrant(mediaId,peer.id)
     if(!currentIdentity(session,epoch))return
     const pending=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
@@ -186,11 +201,12 @@ function send(mediaId:string):void{
     const settled=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
     outgoing.value=settled
+    if(settled.find(x=>x.id===grantId)?.state==='conflict')throw Error('assignment.view_restricted')
     status.value='Разрешение сохранено: '+grantId.slice(0,8)
   })
 }
-function previewAssignmentId(media:StoredMedia):string|null{
-  if(media.mediaType!=='photo'||media.state!=='synced')return null
+function ownedAssignmentId(media:StoredMedia):string|null{
+  if(media.state!=='synced')return null
   const session=activeSession.value
   if(!session||media.accountId!==session.accountId)return null
   const scopes=assignmentEditScopes(media)
@@ -202,6 +218,17 @@ function previewAssignmentId(media:StoredMedia):string|null{
     if(proof&&JSON.parse(proof.contract).ownerAccountId!==session.accountId)return null
   }catch{return null}
   return scopes[0]!
+}
+function previewAssignmentId(media:StoredMedia):string|null{
+  return media.mediaType==='photo'?ownedAssignmentId(media):null
+}
+function fullAllowed(media:StoredMedia):boolean{
+  const id=ownedAssignmentId(media)
+  return id===null||memberModes.value[id]==='full'
+}
+function previewAllowed(media:StoredMedia):boolean{
+  const id=previewAssignmentId(media)
+  return id!==null&&['full','preview'].includes(memberModes.value[id]??'none')
 }
 function sendAssignmentPreview(media:StoredMedia):void{
   void action(async()=>{
@@ -511,7 +538,7 @@ watch(activeSession,(next,previous)=>{
   acknowledgedRecipient.value=false
   acknowledgedOwner.value=false
   recipientPeer.value=null;ownerPeer.value=null
-  outgoing.value=[];incoming.value=[];safeCandidates.value=[]
+  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={}
   busy.value=false
   error.value=''
   status.value=''
@@ -580,10 +607,10 @@ onUnmounted(()=>{
       <div v-for="media in scopedLocalMedia.filter(x=>x.state==='synced')"
         :key="media.key" class="photo-row">
         <code>{{ media.mediaType }} · {{ media.mediaId.slice(0,8) }}</code>
-        <button type="button" :disabled="busy"
+        <button type="button" :disabled="busy||!fullAllowed(media)"
           @click="send(media.mediaId)">Передать медиа</button>
         <button v-if="previewAssignmentId(media)" type="button"
-          :disabled="busy||!activeSession?.online" data-testid="media-send-assignment-preview"
+          :disabled="busy||!activeSession?.online||!previewAllowed(media)" data-testid="media-send-assignment-preview"
           @click="sendAssignmentPreview(media)">{{ t('Передать только превью 80×80') }}</button>
       </div>
     </template>
