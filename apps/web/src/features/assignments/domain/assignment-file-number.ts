@@ -5,7 +5,7 @@ export function signedNumberFiles(item:{policyRevision:number;policyAmendmentCon
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const c=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
   if([1,2,3,4,5,6,7].includes(c.version as number))return false
-  if((c.version!==8&&c.version!==9&&c.version!==10&&c.version!==11)||typeof c.numberFiles!=='boolean')throw Error('assignment.invalid_numbering_policy')
+  if((c.version!==8&&c.version!==9&&c.version!==10&&c.version!==11&&c.version!==12)||typeof c.numberFiles!=='boolean')throw Error('assignment.invalid_numbering_policy')
   return c.numberFiles
 }
 export type AssignmentCatalogBinding={assignmentId:string;fileNumber?:number}
