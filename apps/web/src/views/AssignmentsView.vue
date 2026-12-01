@@ -637,6 +637,11 @@ function openAssignmentMenu(id:string,opener?:EventTarget|null):void{
   choose(id)
   menuOpen.value=true
 }
+function onAssignmentCardClick(event:MouseEvent,id:string):void{
+  if(!(event.target instanceof Element)||event.target.closest('button,a,input,select,textarea'))return
+  const card=event.currentTarget
+  openAssignmentMenu(id,card instanceof Element?card.querySelector('.task-title'):null)
+}
 function assignmentFilesAvailable(assignment:VisibleAssignment):boolean{
   const now=Date.now()
   return !['queued','retry','conflict'].includes(assignment.localState??'')
@@ -1132,7 +1137,7 @@ onBeforeUnmount(suspendAssignments)
 <label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" :aria-label="t('Поиск заданий')" :placeholder="t('Поиск по заданиям')" autocomplete="off"></label>
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
-<article v-for="assignment in visible" :key="assignment.id" class="task-card" :class="{'task-compact':listMode==='compact'}" :data-testid="'assignment-card-'+assignment.id">
+<article v-for="assignment in visible" :key="assignment.id" class="task-card" @click="onAssignmentCardClick($event,assignment.id)" :class="{'task-compact':listMode==='compact'}" :data-testid="'assignment-card-'+assignment.id">
 <div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):t('Исполнитель')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
