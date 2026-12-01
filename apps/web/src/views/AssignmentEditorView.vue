@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import type {AssignmentEditDraft} from '../ui/fieldwork/dock-tab-memory'
 import { onBeforeRouteLeave, useRoute,useRouter } from 'vue-router'
 import { activeSession } from '../features/identity/application/session'
 import {
@@ -41,8 +43,12 @@ const tabs:ReadonlyArray<{id:Tab;label:string}>=[
 const router=useRouter()
 const route=useRoute()
 const assignmentId=computed(()=>String(route.params.assignmentId??''))
+const tabLease=dockTabMemory.lease()
+const suspended=dockTabMemory.take(tabLease,'assignmentEdit')
+let suspendedEdit=suspended?.route===route.fullPath&&suspended.assignmentId===assignmentId.value?suspended:undefined
+const restoringDraft=ref(!!suspendedEdit)
 function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
-const activeTab=ref<Tab>(requestedTab())
+const activeTab=ref<Tab>(suspendedEdit?'main':requestedTab())
 const draft=reactive<EditorDraft>(blankEditorDraft())
 const scheduleDraft=reactive<ScheduleEditorDraft>({
   startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
@@ -131,8 +137,9 @@ const dirty=computed(()=>dirtyPolicy.value||dirtyText.value
   ||dirtySchedule.value||dirtyRetention.value)
 const owner=computed(()=>!!activeSession.value&&listing.value?.ownerAccountId===activeSession.value.accountId)
 const editable=computed(()=>owner.value&&listing.value?.state==='active'
-  &&!pending.value&&!busy.value)
+  &&!pending.value&&!busy.value&&!restoringDraft.value)
 const editorStatus=computed(()=>{
+  if(restoringDraft.value)return 'Проверяем актуальность сохранённого черновика…'
   if(!listing.value){
     return loadState.value==='loading'?'Загружаем сохранённое задание…'
       :'Задание недоступно. Проверьте аккаунт и обновите.'
@@ -303,6 +310,47 @@ async function refreshRoster(
     rosterStatus.value='error';rosterError.value=fail(e)
   }
 }
+function captureDraft():AssignmentEditDraft{
+  return {route:route.fullPath,assignmentId:assignmentId.value,tab:activeTab.value,
+    policy:{...draft},schedule:{...scheduleDraft},retention:{...retentionDraft},
+    privateForm:{...privateForm(),title:title.value},publicPolicy:{...publicPolicy.value,fields:{...publicPolicy.value.fields}},
+    policyRevision:baselineRevision.value,privateRevision:baselinePrivateRevision.value,
+    scheduleRevision:baselineScheduleRevision.value,retentionRevision:baselineRetentionRevision.value,
+    previewBaseline:previewBaseline.value,previewRevision:previewRevision.value,previewHash:previewHash.value,
+    hasFinish:hasFinish.value,categoriesEnabled:categoriesEnabled.value,tagsEnabled:tagsEnabled.value,descriptionEnabled:descriptionEnabled.value,
+    scrollTop:dockScrollTop()}
+}
+async function restoreDraft(generation:number,session:typeof activeSession.value):Promise<void>{
+  const state=suspendedEdit
+  if(!state)return
+  const current=()=>run===generation&&sameIdentity(session,activeSession.value)&&dockTabMemory.valid(tabLease)&&route.fullPath===state.route
+  if(!current())return
+  if(state.previewBaseline)await loadPreview()
+  if(!current())return
+  suspendedEdit=undefined;restoringDraft.value=false
+  const matches=owner.value&&listing.value?.state==='active'&&!pending.value
+    &&baselineRevision.value===state.policyRevision&&baselinePrivateRevision.value===state.privateRevision
+    &&baselineScheduleRevision.value===state.scheduleRevision&&baselineRetentionRevision.value===state.retentionRevision
+    &&(!state.previewBaseline||(!previewPending.value&&previewBaseline.value===state.previewBaseline
+      &&previewRevision.value===state.previewRevision&&previewHash.value===state.previewHash))
+  if(!matches){
+    notice.value='Версия задания или правила доступа изменились. Несохранённый черновик не применён.'
+    activeTab.value=requestedTab()
+    return
+  }
+  Object.assign(draft,state.policy);Object.assign(scheduleDraft,state.schedule);Object.assign(retentionDraft,state.retention)
+  // applyPrivate establishes a baseline, so restore raw fields without changing
+  // the verified baseline used by the existing signed revision guards.
+  title.value=state.privateForm.title;instructions.value=state.privateForm.instructions
+  photoInstructions.value=state.privateForm.photoInstructions;videoInstructions.value=state.privateForm.videoInstructions
+  audioInstructions.value=state.privateForm.audioInstructions
+  teamInEnvelope.value=state.privateForm.version===3;teamId.value=state.privateForm.version===3?state.privateForm.teamId:null
+  hasFinish.value=state.hasFinish;categoriesEnabled.value=state.categoriesEnabled;tagsEnabled.value=state.tagsEnabled;descriptionEnabled.value=state.descriptionEnabled
+  if(state.previewBaseline)publicPolicy.value=state.publicPolicy
+  activeTab.value=state.tab
+  await nextTick()
+  if(current())restoreDockScroll(state.scrollTop)
+}
 async function refresh():Promise<void>{
   const generation=++run
   const session=activeSession.value
@@ -323,6 +371,7 @@ async function refresh():Promise<void>{
     rosterStatus.value='offline'
     if(cached&&activeTab.value==='rules')void loadPreview()
     if(!cached)loadState.value='missing'
+    await restoreDraft(generation,session)
     return
   }
   try{
@@ -331,6 +380,8 @@ async function refresh():Promise<void>{
     await fromRow(latest,session,generation)
     if(run===generation){
       loadState.value='fresh'
+      await restoreDraft(generation,session)
+      if(run!==generation)return
       if(activeTab.value==='rules')void loadPreview()
       if(activeTab.value==='people'){
         void refreshRoster(id,session,generation)
@@ -345,6 +396,11 @@ async function refresh():Promise<void>{
       }
       if(!listing.value)loadState.value='missing'
       error.value=fail(e)
+      // Keep the pending snapshot in this active editor for a retry when
+      // the server is temporarily unavailable; do not apply unverified edits.
+      if(suspendedEdit&&(fail(e)==='api.http_404'||fail(e)==='api.http_403')){
+        suspendedEdit=undefined;restoringDraft.value=false
+      }
     }
   }
 }
@@ -572,13 +628,22 @@ function keyTab(e:KeyboardEvent):void{
   const buttons=document.querySelectorAll<HTMLButtonElement>('.fieldwork-editor-tabs [role="tab"]')
   buttons[next]?.focus()
 }
-onBeforeRouteLeave(()=>{
+onBeforeRouteLeave((to,from)=>{
+  if(busy.value||previewLoading.value&&dirtyPreview.value)return false
+  if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    if(suspendedEdit)dockTabMemory.save(tabLease,'assignmentEdit',suspendedEdit)
+    else if(listing.value&&!pending.value)dockTabMemory.save(tabLease,'assignmentEdit',captureDraft())
+    return true
+  }
+  dockTabMemory.take(tabLease,'assignmentEdit')
+  if(suspendedEdit)return window.confirm('Отменить несохранённые изменения задания?')
   if((dirty.value||dirtyPreview.value)&&!pending.value)
     return window.confirm('Отменить несохранённые изменения задания?')
 })
 watch(activeSession,(next,previous)=>{
   if(!sameIdentity(next,previous)){
     ++run
+    suspendedEdit=undefined;restoringDraft.value=false
     listing.value=null;clearPrivate()
     pending.value=false;pendingSaveIds.value=[]
     baseline.value='';baselineRevision.value=null
@@ -605,6 +670,7 @@ watch(activeSession,(next,previous)=>{
   }
 })
 watch(assignmentId,()=>{
+  suspendedEdit=undefined;restoringDraft.value=false
   clearPrivate();listing.value=null
   pending.value=false;pendingSaveIds.value=[]
   baseline.value='';baselineRevision.value=null
@@ -652,7 +718,7 @@ watch(()=>scheduleDraft.endsAt,(value)=>{
   if(!value)scheduleDraft.blockAfterEnd=false
 })
 onUnmounted(()=>{
-  ++run;clearPrivate();confirmedContacts.value=[]
+  ++run;suspendedEdit=undefined;restoringDraft.value=false;clearPrivate();confirmedContacts.value=[]
   baseline.value='';baselineText.value=''
   baselineSchedule.value='';baselineRetention.value=''
   resetPreview()
@@ -716,7 +782,7 @@ async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.
 <div class="editor-heading"><h1>Редактирование задания</h1><span v-if="busy||dirty||dirtyPreview" id="draft-state">{{busy?'Сохранение…':'Есть изменения'}}</span></div>
 <div v-if="editorStatus" class="form-section" role="status">
   <p>{{editorStatus}}</p>
-  <button v-if="pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">Обновить задание</button>
+  <button v-if="restoringDraft||pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">Обновить задание</button>
 </div>
 <template v-if="listing">
 <nav class="editor-tabs fieldwork-editor-tabs" @keydown="keyTab" role="tablist" aria-label="Разделы задания"><button type="button" role="tab" :class="{selected:activeTab==='main'}" :aria-selected="activeTab==='main'" @click="activeTab='main'">Основное</button><button type="button" role="tab" :class="{selected:activeTab==='files'}" :aria-selected="activeTab==='files'" @click="activeTab='files'">Файлы</button><button type="button" role="tab" :class="{selected:activeTab==='people'}" :aria-selected="activeTab==='people'" @click="activeTab='people'">Участники</button><button type="button" role="tab" :class="{selected:activeTab==='rules'}" :aria-selected="activeTab==='rules'" @click="activeTab='rules'">Правила</button></nav>
