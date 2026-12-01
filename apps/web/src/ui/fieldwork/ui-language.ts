@@ -388,7 +388,30 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Прямые ссылки на файлы и задания сохраняются.": "Direct links to files and assignments are preserved.",
   "Поднять:": "Move up:",
   "Опустить:": "Move down:",
-  "Убрать:": "Remove:"
+  "Убрать:": "Remove:",
+  "Не удалось проверить незавершённую регистрацию на устройстве.": "Could not check pending registration on this device.",
+  "Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. Если ключ сохранён отдельно, вы сможете продолжить регистрацию позже. Выйти?": "Registration is unfinished. The Recovery Key will disappear from this screen. If you saved it separately, you can resume registration later. Leave?",
+  "Сохраните ключ в надёжном месте перед завершением регистрации.": "Store the key securely before finishing registration.",
+  "Сначала подтвердите сохранение ключа": "Confirm that you have saved the key first",
+  "Аккаунт создан; доступ подтверждён.": "Account created; access verified.",
+  "Незавершённая регистрация успешно завершена.": "Pending registration completed.",
+  "Доступ восстановлен на этом устройстве.": "Access restored on this device.",
+  "Сессия подтверждена.": "Session verified.",
+  "Доступ закрыт на этом устройстве.": "Access closed on this device.",
+  "Recovery Key скопирован. Сохраните его отдельно от устройства.": "Recovery Key copied. Store it separately from this device.",
+  "Буфер обмена недоступен. Используйте системное сохранение.": "Clipboard unavailable. Use the system save option.",
+  "Файл Recovery Key сохранён в выбранном месте. Проверьте его.": "Recovery Key file saved to the selected location. Verify it.",
+  "Системное меню закрыто. Проверьте сохранение в «Файлы»; не передавайте ключ другим людям.": "System menu closed. Check that the key was saved in Files; do not share it with others.",
+  "Этот браузер не поддерживает выбор места. Скопируйте Recovery Key и сохраните отдельно.": "This browser cannot choose a save location. Copy the Recovery Key and store it separately.",
+  "Не удалось сохранить Recovery Key. Ключ остаётся на экране.": "Could not save the Recovery Key. It remains on screen.",
+  "Не удалось открыть системное сохранение Recovery Key.": "Could not open the system Recovery Key save dialog.",
+  "Подтверждённая сессия": "Verified session",
+  "Локальный режим; сервер недоступен": "Local mode; server unavailable",
+  "Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.": "Your profile is stored locally in encrypted form. Set a PIN in Security and privacy. Emergency deletion is not available yet.",
+  "Синхронизированная E2EE-коллекция Избранное ещё не реализована": "The synchronized E2EE Favorites collection is not implemented yet.",
+  "Скачать исходный расшифрованный файл после подтверждения": "Download the original decrypted file after confirmation",
+  "Удаление требует принятой серверной политики архива, TTL и прав": "Deletion requires an approved server archive, TTL and permissions policy",
+  "Локально заблокированные контакты — не отзыв серверных прав": "Locally blocked contacts — does not revoke server permissions"
 })
 export function englishText(source:string):string{return english[source]??source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
