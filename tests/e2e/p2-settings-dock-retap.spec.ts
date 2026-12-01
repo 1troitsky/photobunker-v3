@@ -578,6 +578,10 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   },id),{timeout:45000}).toEqual({count:2,state:'synced',hasCapture:false,source:'import'})
   await page.reload()
   await expect(page.getByText(id+'-0002.webm',{exact:true})).toBeVisible({timeout:30000})
+  await expect.poll(async()=>page.evaluate(async()=>{
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    return (await m.listLocalMedia()).find(row=>row.assignmentImport)?.assignmentCatalogBinding
+  })).toEqual({assignmentId:id,fileNumber:2})
   await page.goto('/assignments/'+id+'/edit')
   await edit.getByRole('tab',{name:'Правила',exact:true}).click()
   await expect(edit.locator('[name="numberFiles"]')).toBeChecked()
