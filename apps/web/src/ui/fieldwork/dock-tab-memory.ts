@@ -29,7 +29,9 @@ export function createDockTabMemory(){
   const stacks=new Map<DockRoot,TabRoute[]>()
   const views:Partial<ViewState>={}
   let enabled=false
+  let generation=0
   function clear():void{
+    generation++
     stacks.clear()
     for(const key of Object.keys(views) as (keyof ViewState)[])delete views[key]
   }
@@ -68,13 +70,15 @@ export function createDockTabMemory(){
     if(!stack||stack.at(-1)?.fullPath!==route.fullPath)return null
     return stack.at(-2)?.fullPath??null
   }
-  function save<K extends keyof ViewState>(key:K,state:ViewState[K]):void{
-    if(enabled)views[key]=state
+  function lease():number{return generation}
+  function valid(token:number):boolean{return enabled&&token===generation}
+  function save<K extends keyof ViewState>(token:number,key:K,state:ViewState[K]):void{
+    if(valid(token))views[key]=state
   }
-  function read<K extends keyof ViewState>(key:K):ViewState[K]|undefined{
-    return enabled?views[key]:undefined
+  function read<K extends keyof ViewState>(token:number,key:K):ViewState[K]|undefined{
+    return valid(token)?views[key]:undefined
   }
-  return {clear,setEnabled,record,destination,parent,save,read}
+  return {clear,setEnabled,record,destination,parent,lease,valid,save,read}
 }
 export const dockTabMemory=createDockTabMemory()
 
