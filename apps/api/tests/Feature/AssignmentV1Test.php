@@ -2173,12 +2173,27 @@ final class AssignmentV1Test extends TestCase
         $this->as('outsider');
         $this->postJson($url.'/owned-media',$proof)->assertUnauthorized();
         $this->as('owner');
+        // A source with an independently signed publication policy is not
+        // eligible for implicit deletion, even with a valid new receipt.
+        DB::table('public_card_policies_v1')->insert([
+            'kind'=>'media','subject_id'=>$source['id'],'account_id'=>$owner,
+            'revision'=>1,'contract_hash'=>str_repeat('c',64),'contract_json'=>'{}','signature'=>'fixture',
+        ]);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        DB::table('public_card_policies_v1')->where('kind','media')->where('subject_id',$source['id'])->delete();
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['expires_at'=>$expiry+1]);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['expires_at'=>$expiry]);
         $this->postJson($url.'/owned-media',$proof)->assertCreated()
             ->assertJsonPath('fileNumber',1)->assertJsonPath('originalLogicallyDeleted',true)
             ->assertJsonPath('sourceMediaId',$source['id']);
         $this->getJson($url.'/editor')->assertJsonPath('items.0.confirmedPhotoCount',1);
-        $this->getJson('/media/v1')->assertJsonMissing(['mediaId'=>$source['id']])
-            ->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+        $catalog=collect($this->getJson('/media/v1')->assertOk()
+            ->assertJsonMissing(['mediaId'=>$source['id']])->json('items'))->keyBy('mediaId');
+        $this->assertSame($this->assignmentId,$catalog[$next['id']]['assignmentId']);
+        $this->assertSame(1,$catalog[$next['id']]['assignmentFileNumber']);
+        $this->assertArrayNotHasKey('assignmentId',$catalog[$fork['id']]);
         $this->assertDatabaseHas('assignment_owned_media_v1',[
             'media_id'=>$next['id'],'file_number'=>1,'edited_from_media_id'=>null,
         ]);
@@ -2194,6 +2209,16 @@ final class AssignmentV1Test extends TestCase
         $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
         $this->assertDatabaseCount('assignment_owned_replacements_v1',1);
         $this->assertDatabaseCount('media_tombstones_v1',1);
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id'],$fork['id']]])
+            ->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.contract',$proof['contract'])
+            ->assertJsonPath('items.0.signature',$proof['signature'])
+            ->assertJsonPath('items.0.originalLogicallyDeleted',true);
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id'],$source['id']]])
+            ->assertUnprocessable();
+        $this->as('outsider');
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id']]])
+            ->assertOk()->assertJsonCount(0,'items');
     }
 
     public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void

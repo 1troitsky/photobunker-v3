@@ -96,6 +96,7 @@ Route::prefix('media/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::get('/',[MediaV1Controller::class,'index']);
     Route::post('/reserve',[MediaV1Controller::class,'reserve']);
     Route::post('/revisions',[MediaRevisionController::class,'create']);
+    Route::post('/replacement-receipts',[AssignmentMediaSubmissionController::class,'replacementReceipts']);
     Route::get('/{rootMediaId}/revisions',[MediaRevisionController::class,'index'])
         ->whereUuid('rootMediaId');
     Route::put('/{mediaId}/chunks/{chunkId}',[MediaV1Controller::class,'upload'])

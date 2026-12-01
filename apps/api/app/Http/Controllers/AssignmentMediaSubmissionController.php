@@ -363,6 +363,34 @@ final class AssignmentMediaSubmissionController extends Controller
         },3);
     }
 
+    /** Owner-authenticated positive replacement receipts for known local IDs.
+     * Absence from the paged catalog is never a deletion authorization. */
+    public function replacementReceipts(Request $r)
+    {
+        $this->sync->origin($r);
+        [$actor]=$this->sync->actor($r);
+        $body=P::exact($r->json()->all(),['mediaIds']);
+        $ids=$body['mediaIds'];
+        abort_unless(is_array($ids)&&array_is_list($ids)&&count($ids)>0&&count($ids)<=100,422);
+        foreach($ids as $id){
+            abort_unless(is_string($id),422);
+            P::uuid($id);
+        }
+        abort_unless(count(array_unique($ids))===count($ids),422);
+        $rows=DB::table('assignment_owned_replacements_v1 as e')
+            ->join('media_tombstones_v1 as t','t.media_id','=','e.source_media_id')
+            ->where('e.owner_account_id',$actor->id)->where('t.account_id',$actor->id)
+            ->whereIn('e.source_media_id',$ids)->orderBy('e.source_media_id')
+            ->get(['e.source_media_id','e.replacement_media_id','e.assignment_id','e.contract_hash',
+                'e.contract_json','e.account_signature']);
+        return $this->sync->json(['items'=>$rows->map(static fn($e)=>[
+            'sourceMediaId'=>$e->source_media_id,'mediaId'=>$e->replacement_media_id,
+            'assignmentId'=>$e->assignment_id,'contractHash'=>$e->contract_hash,
+            'contract'=>$e->contract_json,'signature'=>$e->account_signature,
+            'originalLogicallyDeleted'=>true,
+        ])->values()->all()]);
+    }
+
     public function index(Request $r,string $assignmentId)
     {
         [$actor]=$this->sync->actor($r);
