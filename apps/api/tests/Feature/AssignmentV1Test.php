@@ -1947,7 +1947,7 @@ final class AssignmentV1Test extends TestCase
             'rootPolicyHash'=>hash('sha256',$row->contract_json),
             'previousPolicyHash'=>hash('sha256',$row->latest_policy_contract??$row->contract_json),
             'fromPolicyRevision'=>$from,'toPolicyRevision'=>$from+1,
-            'photoGoal'=>30,'allowedMedia'=>$allowed,
+            'photoGoal'=>in_array('photo',$allowed,true)?30:null,'allowedMedia'=>$allowed,
             'requiredCategory'=>false,'descriptionMinLength'=>0,
             'requiredGps'=>false,'videoGoal'=>in_array('video',$allowed,true)?2:null,
             'audioGoal'=>in_array('audio',$allowed,true)?1:null,
@@ -1955,6 +1955,39 @@ final class AssignmentV1Test extends TestCase
             'photoAdvanced'=>$photoAdvanced,'videoAdvanced'=>$videoAdvanced,
             'audioAdvanced'=>$audioAdvanced,
         ]);
+    }
+
+    public function test_v6_independent_media_choices_reject_disabled_grants_and_submissions():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $photo=$this->signedP2PhotoGrantFixture();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId.'/policy';
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->postJson($url,$this->signedAdvancedPolicyV6([], $empty,$empty,$empty))->assertUnprocessable();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['video'], ['allowedCategories'=>['Report'],'requiredTags'=>[]],$empty,$empty))->assertUnprocessable();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['audio','video'],$empty,$empty,$empty))->assertUnprocessable();
+        $policy=$this->signedAdvancedPolicyV6(['video'],$empty,$empty,$empty);
+        $this->postJson($url,$policy)->assertOk()->assertJsonPath('policyRevision',2);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.photoGoal',null)
+            ->assertJsonPath('items.0.videoGoal',2);
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $this->assertFalse(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'photo'));
+        $this->assertTrue(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'video'));
+        $this->assertFalse(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'audio'));
+        $this->as('recipient');
+        $submit='/assignments/v1/'.$this->assignmentId.'/media-submissions';
+        $this->postJson($submit,$this->signedP2PhotoSubmit($photo))->assertConflict();
+        $video=$this->mediaAndGrant('video');
+        $this->postJson($submit,$this->signedMediaSubmit($video,'video'))->assertCreated();
+        $audio=$this->mediaAndGrant('audio');
+        $this->postJson($submit,$this->signedMediaSubmit($audio,'audio'))->assertConflict();
+        $this->assertDatabaseCount('assignment_media_submissions_v1',1);
+        $this->as('owner');
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['audio'],$empty,$empty,$empty,2))->assertOk();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['video','audio'],$empty,$empty,$empty,3))->assertOk();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['photo'],$empty,$empty,$empty,4))->assertOk();
     }
 
     public function test_v6_advanced_category_tags_are_signed_canonical_and_versioned():void

@@ -71,7 +71,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, dom, xml, openssl, pdo_pgsql, fileinfo, curl, zip
+          extensions: mbstring, dom, xml, openssl, pdo_pgsql, pdo_sqlite, fileinfo, curl, zip
           coverage: none
       - name: Check patched PHP and start single-node Garage
         shell: bash
@@ -124,6 +124,9 @@ jobs:
           composer install --no-interaction --no-progress --prefer-dist
           php artisan migrate --force
           php artisan route:list
+      - name: Signed assignment API regression (isolated SQLite memory)
+        working-directory: apps/api
+        run: vendor/bin/phpunit tests/Feature/AssignmentV1Test.php tests/Feature/AssignmentCaptureWindow206Test.php
       - uses: pnpm/action-setup@v4
         with:
           version: 10.20.0

@@ -122,6 +122,7 @@ const editedAudioGoal=ref<string|number>('')
 const editedRequiredCategory=ref(false)
 const editedDescriptionMin=ref<string|number>(0)
 const editedRequiredGps=ref(false)
+const editedAllowPhoto=ref(true)
 const editedAllowVideo=ref(false)
 const editedAllowAudio=ref(false)
 const editedVideoReqCategory=ref(false)
@@ -679,6 +680,7 @@ function populateOwnerPolicyForm(chosen:VisibleAssignment|undefined):void{
   editedRequiredCategory.value=chosen?.requirements.requiredCategory??false
   editedDescriptionMin.value=chosen?.requirements.descriptionMinLength??0
   editedRequiredGps.value=chosen?.requirements.requiredGps??false
+  editedAllowPhoto.value=chosen?.allowedMedia.includes('photo')??true
   editedAllowVideo.value=chosen?.allowedMedia.includes('video')??false
   editedAllowAudio.value=chosen?.allowedMedia.includes('audio')??false
   editedVideoReqCategory.value=chosen?.videoRequirements.requiredCategory??false
@@ -827,7 +829,7 @@ async function changeGoal():Promise<void>{
     const videoInput=String(editedVideoGoal.value).trim()
     const audioInput=String(editedAudioGoal.value).trim()
     await queueAssignmentPolicyChange(a.id,{
-      photoGoal:value,
+      photoGoal:editedAllowPhoto.value?value:null,
       videoGoal:editedAllowVideo.value&&videoInput!==''?Number(videoInput):null,
       audioGoal:editedAllowAudio.value&&audioInput!==''?Number(audioInput):null,
       videoRequirements:{
@@ -836,8 +838,8 @@ async function changeGoal():Promise<void>{
         requiredGps:editedAllowVideo.value&&editedVideoReqGps.value,
       },
       photoAdvanced:{
-        allowedCategories:parseRulesCsv(editedPhotoAllowed.value,16,64),
-        requiredTags:parseRulesCsv(editedPhotoTags.value,12,48),
+        allowedCategories:editedAllowPhoto.value?parseRulesCsv(editedPhotoAllowed.value,16,64):[],
+        requiredTags:editedAllowPhoto.value?parseRulesCsv(editedPhotoTags.value,12,48):[],
       },
       videoAdvanced:{
         allowedCategories:editedAllowVideo.value?parseRulesCsv(editedVideoAllowed.value,16,64):[],
@@ -852,11 +854,11 @@ async function changeGoal():Promise<void>{
         descriptionMinLength:editedAllowAudio.value?Number(editedAudioReqDescription.value):0,
         requiredGps:editedAllowAudio.value&&editedAudioReqGps.value,
       },
-      requiredCategory:editedRequiredCategory.value,
-      descriptionMinLength:Number(editedDescriptionMin.value),
-      requiredGps:editedRequiredGps.value,
+      requiredCategory:editedAllowPhoto.value&&editedRequiredCategory.value,
+      descriptionMinLength:editedAllowPhoto.value?Number(editedDescriptionMin.value):0,
+      requiredGps:editedAllowPhoto.value&&editedRequiredGps.value,
       allowedMedia:[
-        'photo',...(editedAllowVideo.value?['video']:[]),
+        ...(editedAllowPhoto.value?['photo']:[]),...(editedAllowVideo.value?['video']:[]),
         ...(editedAllowAudio.value?['audio']:[]),
       ] as AllowedAssignmentMedia,
     })
@@ -1300,6 +1302,8 @@ onBeforeUnmount(suspendAssignments)
           <div v-if="selected.state==='active'" class="dialog-note"
             @input="ownerFormTouched=true" @change="ownerFormTouched=true">
             <h3>{{ t('Подписанные правила съёмки') }}</h3>
+            <label class="checkline"><input id="assignment-allow-photo" v-model="editedAllowPhoto" type="checkbox">{{ t('Фото') }}</label>
+            <template v-if="editedAllowPhoto">
             <label for="assignment-edited-goal">{{ t('Цель по фото (пусто — без цели)') }}</label>
             <input id="assignment-edited-goal" v-model="editedGoal" type="number" min="1" max="9999" :placeholder="t('Без цели')">
             <label class="checkline">
@@ -1317,7 +1321,7 @@ onBeforeUnmount(suspendAssignments)
             <textarea id="assignment-photo-allowed" v-model="editedPhotoAllowed" rows="2" maxlength="1500"/>
             <label for="assignment-photo-required-tags">{{ t('Фото · обязательные теги (через запятую; пусто — нет)') }}</label>
             <textarea id="assignment-photo-required-tags" v-model="editedPhotoTags" rows="2" maxlength="600"/>
-            <p class="muted">{{ t('Дополнительные типы — отдельное добровольное расширение подписанной политики. Ранее созданные задания разрешают только фото.') }}</p>
+            </template>
             <label class="checkline">
               <input id="assignment-allow-video" v-model="editedAllowVideo" type="checkbox">
               Разрешить видео (E2EE)
