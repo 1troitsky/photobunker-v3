@@ -1,0 +1,86 @@
+import type {CatalogFilter,CatalogSort,CatalogView} from '../../features/browser/application/catalog'
+
+const roots=['/assignments','/browser','/camera','/contacts','/settings','/notifications','/messages'] as const
+export type DockRoot=typeof roots[number]
+export type TabRoute=Readonly<{path:string;fullPath:string}>
+
+export function dockRoot(path:string):DockRoot|null{
+  return roots.find(root=>path===root||
+    (root!=='/camera'&&root!=='/contacts'&&root!=='/messages'&&path.startsWith(root+'/')))??null
+}
+
+type BrowserTabState={
+  route:string;filter:CatalogFilter;sort:CatalogSort;view:CatalogView;treeExpanded:string[];
+  search:string;searchOpen:boolean;searchFolderScope:'current'|'selected'|'all';
+  searchSelectedFolder:string|null;folderId:string|null;archiveTab:'all'|'archive';
+  primarySection:'all'|'personal'|'assignments';scrollTop:number
+}
+type ViewState={
+  assignments:{filter:'all'|'active'|'finished';sorting:'created'|'files'|'deadline';search:string;showSearch:boolean;scrollTop:number}
+  browser:BrowserTabState
+  contacts:{query:string;scrollTop:number}
+  notifications:{tab:'all'|'unread';scrollTop:number}
+}
+
+/** Tab-local UI memory only. No DOM, decrypted files, ACL proof, draft
+ * operations, camera streams, or durable storage. Cleared at trust boundary. */
+export function createDockTabMemory(){
+  const stacks=new Map<DockRoot,TabRoute[]>()
+  const views:Partial<ViewState>={}
+  let enabled=false
+  function clear():void{
+    stacks.clear()
+    for(const key of Object.keys(views) as (keyof ViewState)[])delete views[key]
+  }
+  function setEnabled(value:boolean):void{
+    enabled=value
+    if(!value)clear()
+  }
+  function record(to:TabRoute,from?:TabRoute):void{
+    if(!enabled)return
+    const root=dockRoot(to.path)
+    if(!root)return
+    const stack=stacks.get(root)??[]
+    const last=stack.at(-1)
+    const entry={path:to.path,fullPath:to.fullPath}
+    if(last?.fullPath===entry.fullPath)return
+    if(last?.path===entry.path){stack[stack.length-1]=entry;stacks.set(root,stack);return}
+    const existing=stack.findIndex(item=>item.fullPath===entry.fullPath)
+    if(existing>=0){stacks.set(root,stack.slice(0,existing+1));return}
+    if(to.path===root){stacks.set(root,[entry]);return}
+    if(!from||dockRoot(from.path)!==root){stacks.set(root,[entry]);return}
+    // Viewer next/previous is a replace within a single logical level.
+    if(root==='/browser'&&last?.path.startsWith('/browser/file/')&&
+      !last.path.endsWith('/edit')&&entry.path.startsWith('/browser/file/')&&!entry.path.endsWith('/edit')){
+      stack[stack.length-1]=entry
+    }else stack.push(entry)
+    stacks.set(root,stack.slice(-16))
+  }
+  function destination(root:string):string|null{
+    const section=dockRoot(root)
+    return enabled&&section===root?stacks.get(section)?.at(-1)?.fullPath??null:null
+  }
+  function parent(route:TabRoute):string|null{
+    const root=dockRoot(route.path)
+    if(!enabled||!root||route.path===root)return null
+    const stack=stacks.get(root)
+    if(!stack||stack.at(-1)?.fullPath!==route.fullPath)return null
+    return stack.at(-2)?.fullPath??null
+  }
+  function save<K extends keyof ViewState>(key:K,state:ViewState[K]):void{
+    if(enabled)views[key]=state
+  }
+  function read<K extends keyof ViewState>(key:K):ViewState[K]|undefined{
+    return enabled?views[key]:undefined
+  }
+  return {clear,setEnabled,record,destination,parent,save,read}
+}
+export const dockTabMemory=createDockTabMemory()
+
+export function dockScrollTop():number{
+  return document.querySelector<HTMLElement>('.shell-main')?.scrollTop??0
+}
+export function restoreDockScroll(top:number):void{
+  const main=document.querySelector<HTMLElement>('.shell-main')
+  if(main)main.scrollTop=Math.max(0,top)
+}
