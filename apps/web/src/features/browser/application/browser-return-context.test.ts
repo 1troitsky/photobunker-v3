@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it} from 'vitest'
 import {
   armBrowserReturn,captureBrowserReturnContext,discardBrowserReturnContext,
-  takeBrowserReturn,peekOriginPager,peekOriginBreadcrumb,noteViewerPosition,
+  takeBrowserReturn,peekOriginPager,peekOriginBreadcrumb,peekOriginWindow,noteViewerPosition,
 } from './browser-return-context'
 
 const id=(n:number)=>'00000000-0000-4000-8000-'+n.toString().padStart(12,'0')
@@ -69,6 +69,14 @@ describe('P2 V-39 Browser/File Viewer volatile navigation context',()=>{
     })
     expect(peekOriginPager('account-b','device-1','media:'+id(2))).toBeNull()
     expect(peekOriginPager('account-a','device-1','media:'+id(80))).toBeNull()
+  })
+  it('bounds thumbnails to the same identity and original pager order',()=>{
+    const keys=Array.from({length:12},(_,i)=>'media:'+id(i+1))
+    captureBrowserReturnContext({...context,fileKeys:keys})
+    expect(peekOriginWindow('account-a','device-1','media:'+id(2))?.map(x=>x.id)).toEqual(keys.slice(0,7).map(x=>x.slice(6)))
+    expect(peekOriginWindow('account-a','device-1','media:'+id(12))?.map(x=>x.id)).toEqual(keys.slice(5).map(x=>x.slice(6)))
+    expect(peekOriginWindow('account-b','device-1','media:'+id(2))).toBeNull()
+    expect(peekOriginWindow('account-a','device-2','media:'+id(2))).toBeNull()
   })
   it('returns to the last navigated visible file and rejects invalid capture scope',()=>{
     captureBrowserReturnContext(context)

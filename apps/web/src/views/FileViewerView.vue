@@ -8,7 +8,7 @@ import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
   armBrowserReturn,discardBrowserReturnContext,
-  peekOriginPager,peekOriginBreadcrumb,noteViewerPosition,
+  peekOriginPager,peekOriginBreadcrumb,peekOriginWindow,noteViewerPosition,
 } from '../features/browser/application/browser-return-context'
 import {activeSession} from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
@@ -106,7 +106,10 @@ import {
 } from '../features/browser/application/photo-inline-placement'
 import type {WavClip} from '../features/browser/application/audio-wav'
 import type {VideoStill} from '../features/browser/application/video-still'
-import {buildCatalog} from '../features/browser/application/catalog'
+import {buildCatalog,filterCatalog} from '../features/browser/application/catalog'
+import {makeBrowserFolderThumbnail} from '../features/browser/application/browser-folder-thumbnail'
+import MediaSharePanel from '../features/media/ui/MediaSharePanel.vue'
+import SharePanel from '../features/sharing/SharePanel.vue'
 import {appendAuthenticatedCatalogPage}
   from '../features/browser/application/authenticated-catalog-page'
 import {findViewerTargetInBoundedIndex}
@@ -694,6 +697,67 @@ const adjacent=computed(()=>{
   // bounded index navigation from V-38.
   return adjacentFiles(files.value,target)
 })
+const stripEntries=computed(()=>{
+  const identity=activeSession.value,target=current.value
+  if(!identity||!target||editorMode.value||preview.value?.type!=='photo')return []
+  const scoped=peekOriginWindow(identity.accountId,identity.deviceId,viewerKey(target))
+  if(scoped)return scoped
+  const ordered=filterCatalog(files.value,{type:'all',query:'',sort:'newest'})
+  const index=ordered.findIndex(row=>row.key===viewerKey(target))
+  if(index<0)return []
+  const start=Math.max(0,Math.min(index-3,ordered.length-7))
+  return ordered.slice(start,start+7).map(row=>({source:row.source,id:row.id}))
+})
+const stripKey=(item:{source:'photo'|'media';id:string})=>item.source+':'+item.id
+const stripUrls=ref<Record<string,string>>({})
+let stripEpoch=0
+function clearStrip():void{
+  ++stripEpoch
+  for(const url of Object.values(stripUrls.value))URL.revokeObjectURL(url)
+  stripUrls.value={}
+}
+async function warmStrip():Promise<void>{
+  clearStrip()
+  const token=stripEpoch,session=activeSession.value,target=current.value
+  if(!session||!target||!fileBlob.value||editorMode.value)return
+  for(const entry of stripEntries.value){
+    if(token!==stripEpoch||!sameSessionDevice(session,activeSession.value))return
+    const key=stripKey(entry)
+    const row=files.value.find(x=>x.key===key)
+    if(row&&row.expiresAt<=Date.now())continue
+    try{
+      let blob:Blob
+      if(key===viewerKey(target))blob=fileBlob.value
+      // Do not pull unbounded cloud originals merely to populate a strip.
+      // Locally encrypted photos are decoded sequentially and immediately
+      // reduced to small, volatile thumbnails. Other files keep type glyphs.
+      else if(row?.local&&row.type==='photo')
+        blob=row.source==='photo'?await readLocalPhoto(row.id):(await readLocalMedia(row.id)).blob
+      else continue
+      const thumb=await makeBrowserFolderThumbnail(blob,96)
+      if(token!==stripEpoch||!sameSessionDevice(session,activeSession.value))return
+      stripUrls.value={...stripUrls.value,[key]:URL.createObjectURL(thumb)}
+    }catch{/* No fabricated preview or fallback to a different file. */}
+  }
+}
+watch([stripEntries,fileBlob,activeSession,editorMode],()=>{void warmStrip()})
+const shareDialog=ref<HTMLDialogElement|null>(null)
+const shareOpen=ref(false)
+const sharePhotoRows=computed(()=>current.value?.protocol==='photo'?photoLocal.value.filter(x=>x.photoId===current.value?.id&&x.state==='synced'):[])
+const shareMediaRows=computed(()=>current.value?.protocol==='media'?mediaLocal.value.filter(x=>x.mediaId===current.value?.id&&x.state==='synced'):[])
+const canShareFile=computed(()=>!!fileUrl.value&&!!activeSession.value?.online&&(sharePhotoRows.value.length+shareMediaRows.value.length===1))
+function closeShare():void{
+  const wasOpen=shareOpen.value
+  shareOpen.value=false
+  if(shareDialog.value?.open)shareDialog.value.close()
+  if(wasOpen)void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="viewer-action-share"]')?.focus())
+}
+async function openShare():Promise<void>{
+  if(!canShareFile.value)return
+  shareOpen.value=true
+  await nextTick()
+  if(shareOpen.value&&shareDialog.value&&!shareDialog.value.open)shareDialog.value.showModal()
+}
 let catalogEpoch=0
 let fileEpoch=0
 const photoSwipe=createPhotoSwipe()
@@ -1577,6 +1641,8 @@ function clearStill():void{
 }
 function clearBlob():void{
   photoSwipe.cancel()
+  clearStrip()
+  closeShare()
   photoDimensions.value=''
   downloadOpen.value=false;downloadIntent=null
   publicationOpen.value=false
@@ -1842,7 +1908,7 @@ async function navigate(item:CatalogItem|{source:'photo'|'media';id:string}|null
   })
 }
 function onKeyDown(event:KeyboardEvent):void{
-  if(event.defaultPrevented||event.altKey||publicationOpen.value)return
+  if(event.defaultPrevented||event.altKey||publicationOpen.value||shareOpen.value)return
   if(photoFullscreen.value){
     if(event.key==='Escape'){event.preventDefault();closePhotoFullscreen()}
     else if(!event.ctrlKey&&!event.metaKey&&!busy.value){
@@ -2480,11 +2546,11 @@ watch(editorMode,opened=>{
   }
 })
 watch(preview,value=>{if(value&&value.type!=='photo')closePhotoFullscreen()})
-watch([panel,publicationOpen,downloadOpen,photoFullscreen],()=>photoSwipe.cancel(),{flush:'sync'})
+watch([panel,publicationOpen,downloadOpen,photoFullscreen,shareOpen],()=>photoSwipe.cancel(),{flush:'sync'})
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
-watch([fileUrl,preview,activeSession,editorMode,editorReady,canEditFile,canCopyPhoto,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
+watch([fileUrl,preview,activeSession,editorMode,editorReady,canEditFile,canCopyPhoto,canShareFile,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
   if(editorMode.value){
     setViewerShellActions({download,editor:{
       cancel:()=>{void cancelEditor()},
@@ -2497,7 +2563,7 @@ watch([fileUrl,preview,activeSession,editorMode,editorReady,canEditFile,canCopyP
     }})
   }else{
     setViewerShellActions(activeSession.value&&fileUrl.value&&preview.value
-      ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined,
+      ?{download,share:canShareFile.value?()=>{void openShare()}:undefined,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined,
         photo:preview.value.type==='photo'?{
           edit:canEditFile.value?()=>{void openPanel('editor',true)}:undefined,editInfo:canEditFile.value?()=>{void openPanel('editor')}:undefined,
           info:()=>{void openPanel('info')},publish:()=>{if(fileUrl.value&&fileBlob.value)publicationOpen.value=true},
@@ -2693,7 +2759,18 @@ onUnmounted(()=>{
         <button type="button" data-action="edit" :disabled="!fileUrl||!canEditFile" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>{{ t('Редактировать') }}</span></button>
       </nav>
-      <div class="file-viewer-navigation pager">
+      <div class="file-viewer-navigation" :class="{'native-strip-navigation':preview?.type==='photo'&&stripEntries.length>1}">
+      <nav v-if="preview?.type==='photo'&&stripEntries.length>1" class="viewer-thumb-strip" data-testid="viewer-thumbnail-strip" :aria-label="t('Соседние файлы')">
+        <button v-for="entry in stripEntries" :key="stripKey(entry)" type="button"
+          :data-testid="'viewer-thumbnail-'+stripKey(entry)"
+          :aria-current="stripKey(entry)===viewerKey(current)?'true':undefined"
+          :aria-label="t('Открыть файл')+' '+entry.id.slice(0,8)"
+          :disabled="busy" @click="navigate(entry)">
+          <img v-if="stripUrls[stripKey(entry)]" :src="stripUrls[stripKey(entry)]" alt="" draggable="false">
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        </button>
+      </nav>
+      <div class="pager">
         <button type="button" :aria-label="t('Предыдущий файл')"
           :disabled="!adjacent.previous||busy"
           @click="navigate(adjacent.previous)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -2706,6 +2783,15 @@ onUnmounted(()=>{
           @click="navigate(adjacent.next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       </div>
       </div>
+      </div>
+      <dialog v-if="shareOpen" ref="shareDialog" class="viewer-share-dialog" data-testid="viewer-share-sheet"
+        :aria-label="t('Поделиться файлом')" @cancel.prevent="closeShare" @click.self="closeShare">
+        <header><strong>{{ t('Поделиться') }}</strong><button type="button" :aria-label="t('Закрыть обмен')" @click="closeShare">✕</button></header>
+        <p>{{ t('Выбран файл') }} {{ current.id.slice(0,8) }}</p>
+        <SharePanel v-if="current.protocol==='photo'" :local-photos="sharePhotoRows" :selected-photo-id="current.id"/>
+        <MediaSharePanel v-else :local-media="shareMediaRows" :selected-media-id="current.id"/>
+        <button type="button" class="viewer-share-public" v-if="preview?.type==='photo'" @click="closeShare();publicationOpen=true">{{ t('Публичная карточка') }}</button>
+      </dialog>
       <div v-show="panel!==null||editorMode" class="file-viewer-overlay"
         data-testid="file-viewer-sheet-layer" @click.self="closePanel">
         <section class="file-viewer-sheet" :class="{'approved-viewer-sheet':!editorMode,'approved-editor':editorMode}"

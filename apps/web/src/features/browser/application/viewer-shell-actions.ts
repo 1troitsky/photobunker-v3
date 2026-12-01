@@ -9,6 +9,7 @@ import {shallowRef} from 'vue'
  */
 export type ViewerShellActions={
   download:()=>void
+  share?:()=>void
   copyPhoto?:()=>void
   photo?:{edit?:()=>void;editInfo?:()=>void;info:()=>void;publish:()=>void;fullscreen:()=>void}
   // Editor actions are callbacks only. The Shell never receives photo/audio
