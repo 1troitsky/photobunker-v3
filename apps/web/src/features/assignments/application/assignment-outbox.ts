@@ -12,7 +12,7 @@ import { listOutgoingMediaGrants,parseMediaGrantContract } from '../../media/app
 import { listLocalMedia } from '../../media/application/media-outbox'
 import { listLocalTeams } from '../../people/application/team-book'
 import type { MediaCaptureIntent } from '../../media/application/media-outbox'
-import {signedEditAllowed} from '../domain/assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal} from '../domain/assignment-file-access'
 import {signedNumberFiles} from '../domain/assignment-file-number'
 import {signedImportAllowed} from '../domain/assignment-import-policy'
 import { sealAssignment, resealOwnerAssignment, openOwnerAssignment, wrapAssignmentForRecipient, validatePrivateAssignment, upgradePrivateAssignment } from '../infrastructure/assignment-crypto'
@@ -263,13 +263,13 @@ export function signedPolicyRequirements(item:AssignmentListing):CaptureRequirem
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const amend=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
   if(amend.version===1)return {...NO_CAPTURE_REQUIREMENTS}
-  if(![2,3,4,5,6,7,8,9].includes(amend.version as number)||typeof amend.requiredCategory!=='boolean'
+  if(![2,3,4,5,6,7,8,9,10].includes(amend.version as number)||typeof amend.requiredCategory!=='boolean'
     ||typeof amend.requiredGps!=='boolean'
     ||!Number.isInteger(amend.descriptionMinLength)
     ||(amend.descriptionMinLength as number)<0
     ||(amend.descriptionMinLength as number)>4000)
     throw Error('assignment.invalid_capture_requirements')
-  if((amend.version===6||amend.version===7||amend.version===8||amend.version===9)&&Array.isArray(amend.allowedMedia)&&!amend.allowedMedia.includes('photo')
+  if((amend.version===6||amend.version===7||amend.version===8||amend.version===9||amend.version===10)&&Array.isArray(amend.allowedMedia)&&!amend.allowedMedia.includes('photo')
     &&(amend.requiredCategory||amend.descriptionMinLength!==0||amend.requiredGps))
     throw Error('assignment.invalid_capture_requirements')
   return {
@@ -292,8 +292,8 @@ export function signedAllowedAssignmentMedia(item:AssignmentListing):AllowedAssi
   if(!item.policyAmendmentContract)
     throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version===3||edit.version===4||edit.version===5||edit.version===6||edit.version===7||edit.version===8||edit.version===9){
-    if(!validAllowedMedia(edit.allowedMedia,edit.version===6||edit.version===7||edit.version===8||edit.version===9))throw Error('assignment.invalid_allowed_media')
+  if(edit.version===3||edit.version===4||edit.version===5||edit.version===6||edit.version===7||edit.version===8||edit.version===9||edit.version===10){
+    if(!validAllowedMedia(edit.allowedMedia,edit.version===6||edit.version===7||edit.version===8||edit.version===9||edit.version===10))throw Error('assignment.invalid_allowed_media')
     return edit.allowedMedia
   }
   if(edit.version===1||edit.version===2)return ['photo']
@@ -307,7 +307,7 @@ export function signedMediaRequirements(
   if(item.policyRevision===1)return {...NO_CAPTURE_REQUIREMENTS}
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version!==5&&edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9)return {...NO_CAPTURE_REQUIREMENTS}
+  if(edit.version!==5&&edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9&&edit.version!==10)return {...NO_CAPTURE_REQUIREMENTS}
   const rules=edit[kind==='video'?'videoRequirements':'audioRequirements']
   if(!validCaptureRequirements(rules))throw Error('assignment.invalid_media_requirements')
   if(!signedAllowedAssignmentMedia(item).includes(kind)
@@ -322,7 +322,7 @@ export function signedAdvancedRequirements(
   if(item.policyRevision===1)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
+  if(edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9&&edit.version!==10)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
   const field=kind==='photo'?'photoAdvanced':kind==='video'?'videoAdvanced':'audioAdvanced'
   const result=normalizeAdvancedRules(edit[field],true)
   if(!signedAllowedAssignmentMedia(item).includes(kind)
@@ -362,12 +362,12 @@ export function signedPolicyGoals(item:AssignmentListing):AssignmentProgressGoal
   }
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const amendment=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(amendment.version!==4&&amendment.version!==5&&amendment.version!==6&&amendment.version!==7&&amendment.version!==8&&amendment.version!==9){
+  if(amendment.version!==4&&amendment.version!==5&&amendment.version!==6&&amendment.version!==7&&amendment.version!==8&&amendment.version!==9&&amendment.version!==10){
     if((item.videoGoal??null)!==null||(item.audioGoal??null)!==null)
       throw Error('assignment.unsigned_media_goal')
     return result
   }
-  if(!validAllowedMedia(amendment.allowedMedia,amendment.version===6||amendment.version===7||amendment.version===8||amendment.version===9)
+  if(!validAllowedMedia(amendment.allowedMedia,amendment.version===6||amendment.version===7||amendment.version===8||amendment.version===9||amendment.version===10)
     ||(item.photoGoal!==null&&!amendment.allowedMedia.includes('photo'))
     ||!progressGoal(amendment.videoGoal,999)
     ||!progressGoal(amendment.audioGoal,999)
@@ -821,11 +821,13 @@ async function signedOperation(
   const json=JSON.stringify(payload)
   // AssignmentContract::signed checks PHP json_encode bytes. Policy v6
   // includes category/tag labels, so match its Unicode escaping before signing.
-  const contract=kind==='policy'&&(payload.version===6||payload.version===7||payload.version===8||payload.version===9)
+  const contract=kind==='policy'&&(payload.version===6||payload.version===7||payload.version===8||payload.version===9||payload.version===10)
     ?json.replace(/[\u007f-\uffff]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'))
     :json
   const signingDomain=kind==='media-submit'
     ?mediaSubmissionSigningDomain(payload.version)
+    :kind==='policy'&&payload.version===10
+      ?'pb3.assignment-policy.v10\n'
     :kind==='policy'&&payload.version===9
       ?'pb3.assignment-policy.v9\n'
       :kind==='policy'&&payload.version===8
@@ -872,7 +874,7 @@ export async function queueAssignmentCreation(input:{
   initialPublicPolicy?:PublicPolicyDraft
   initialPolicy?:MixedCreationIntent&CaptureRequirements&{
     photoAdvanced:AdvancedRules
-    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean
+    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean;replaceOriginal?:boolean
     videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
     videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
   }
@@ -945,7 +947,10 @@ export async function queueAssignmentCreation(input:{
     if(policy.allowImport!==undefined&&typeof policy.allowImport!=='boolean')throw Error('assignment.invalid_import_policy')
     if(policy.numberFiles!==undefined&&typeof policy.numberFiles!=='boolean')throw Error('assignment.invalid_numbering_policy')
     if(policy.allowEdit!==undefined&&typeof policy.allowEdit!=='boolean')throw Error('assignment.invalid_edit_policy')
-    const version=policy.allowEdit===false?9:policy.numberFiles===true?8:policy.allowImport===false?7:6
+    if(policy.replaceOriginal!==undefined&&typeof policy.replaceOriginal!=='boolean'
+      ||policy.replaceOriginal&&(policy.allowEdit===false||!policy.allowedMedia.includes('photo')))
+      throw Error('assignment.invalid_replacement_policy')
+    const version=policy.replaceOriginal===true?10:policy.allowEdit===false?9:policy.numberFiles===true?8:policy.allowImport===false?7:6
     await addInitial('policy',version,{
       previousPolicyHash:rootPolicyHash,fromPolicyRevision:1,toPolicyRevision:2,
       photoGoal:input.photoGoal,allowedMedia:policy.allowedMedia,
@@ -958,7 +963,8 @@ export async function queueAssignmentCreation(input:{
       audioAdvanced:normalizeAdvancedRules(policy.audioAdvanced??EMPTY_ADVANCED_RULES),
       ...(version>=7?{allowImport:policy.allowImport??true}:{}),
       ...(version>=8?{numberFiles:policy.numberFiles??false}:{}),
-      ...(version===9?{allowEdit:false}:{}),
+      ...(version>=9?{allowEdit:policy.allowEdit??true}:{}),
+      ...(version===10?{replaceOriginal:policy.replaceOriginal??false}:{}),
     })
   }
   if(schedule&&(schedule.startsAt!==startsAt||schedule.endsAt!==endsAt||!schedule.blockBeforeStart))
@@ -1122,7 +1128,7 @@ export async function verifySignedAssignmentPolicy(
     try{edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>}
     catch{throw new Error('assignment.invalid_policy_revision')}
     const type=edit.version
-    if(type!==1&&type!==2&&type!==3&&type!==4&&type!==5&&type!==6&&type!==7&&type!==8&&type!==9)throw Error('assignment.invalid_policy_revision')
+    if(type!==1&&type!==2&&type!==3&&type!==4&&type!==5&&type!==6&&type!==7&&type!==8&&type!==9&&type!==10)throw Error('assignment.invalid_policy_revision')
     const expected=[
       'version','operationId','assignmentId','ownerAccountId',
       'rootPolicyHash','previousPolicyHash','fromPolicyRevision',
@@ -1133,11 +1139,12 @@ export async function verifySignedAssignmentPolicy(
       ...(type>=6?['photoAdvanced','videoAdvanced','audioAdvanced']:[]),
       ...(type>=7?['allowImport']:[]),
       ...(type>=8?['numberFiles']:[]),
-      ...(type===9?['allowEdit']:[]),
+      ...(type>=9?['allowEdit']:[]),
+      ...(type===10?['replaceOriginal']:[]),
     ]
     if(Object.keys(edit).sort().join('|')!==expected.sort().join('|')
       ||!await verify(await importSpki(trustedSpki),
-        (type===9?'pb3.assignment-policy.v9\n':type===8?'pb3.assignment-policy.v8\n':type===7?'pb3.assignment-policy.v7\n':type===6?'pb3.assignment-policy.v6\n'
+        (type===10?'pb3.assignment-policy.v10\n':type===9?'pb3.assignment-policy.v9\n':type===8?'pb3.assignment-policy.v8\n':type===7?'pb3.assignment-policy.v7\n':type===6?'pb3.assignment-policy.v6\n'
           :type===5?'pb3.assignment-policy.v5\n'
           :type===4?'pb3.assignment-policy.v4\n'
           :type===3?'pb3.assignment-policy.v3\n'
@@ -1159,6 +1166,7 @@ export async function verifySignedAssignmentPolicy(
     signedImportAllowed(item)
     signedNumberFiles(item)
     signedEditAllowed(item)
+    signedReplaceOriginal(item)
     signedPolicyRequirements(item) // hard-fail invalid signed v2-v4 flags
     signedAllowedAssignmentMedia(item)
     signedPolicyGoals(item) // reject spoofed per-kind server columns
@@ -1327,6 +1335,14 @@ export function assertSignedPolicyProgress(
  * local drafts are never discarded because the network or quota is unavailable.
  * Actual admission remains atomic on the backend under the account lock.
  */
+/** Runtime availability only; a server flag cannot authorize deletion. */
+export async function ownerPhotoReplacementAvailable():Promise<boolean>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return false
+  const value=await jsonApi<{ownerPhotoReplacement?:unknown}>('/assignments/v1/capabilities')
+  assertSame(s)
+  return value.ownerPhotoReplacement===true
+}
 export async function listServerAssignmentUsage():Promise<import('./monthly-usage').AssignmentMonthlyUsage>{
   const session=requireSession()
   if(!session.online)throw Error('assignment.offline')
@@ -1621,7 +1637,7 @@ export async function queueAssignmentPolicyChange(
   assignmentId:string,
   next:{photoGoal:number|null;videoGoal?:number|null;audioGoal?:number|null;
     allowedMedia?:AllowedAssignmentMedia
-    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean
+    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean;replaceOriginal?:boolean
     videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
     photoAdvanced?:AdvancedRules;videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
   }&CaptureRequirements,
@@ -1642,6 +1658,7 @@ export async function queueAssignmentPolicyChange(
   await verifySignedAssignmentPolicy(row.listing,true)
   const a=row.listing
   const previousEdit=signedEditAllowed(a)
+  const previousReplacement=signedReplaceOriginal(a)
   const allowEdit=next.allowEdit??previousEdit
   if(typeof allowEdit!=='boolean')throw Error('assignment.invalid_edit_policy')
   const previousNumbering=signedNumberFiles(a)
@@ -1680,8 +1697,11 @@ export async function queueAssignmentPolicyChange(
     ?next.videoAdvanced??previousVideoAdvanced:{allowedCategories:[],requiredTags:[]})
   const audioAdvanced=normalizeAdvancedRules(allowedMedia.includes('audio')
     ?next.audioAdvanced??previousAudioAdvanced:{allowedCategories:[],requiredTags:[]})
+  const requestedReplacement=next.replaceOriginal??previousReplacement
+  if(typeof requestedReplacement!=='boolean')throw Error('assignment.invalid_replacement_policy')
+  const replaceOriginal=allowEdit&&allowedMedia.includes('photo')&&requestedReplacement
   const mediaChanged=JSON.stringify(allowedMedia)!==JSON.stringify(previousMedia)
-  if(a.state!=='active'||(a.photoGoal===photoGoal&&!mediaChanged&&allowImport===previousImport&&numberFiles===previousNumbering&&allowEdit===previousEdit
+  if(a.state!=='active'||(a.photoGoal===photoGoal&&!mediaChanged&&allowImport===previousImport&&numberFiles===previousNumbering&&allowEdit===previousEdit&&replaceOriginal===previousReplacement
     &&videoGoal===previousGoals.videoGoal
     &&audioGoal===previousGoals.audioGoal
     &&JSON.stringify(videoRequirements)===JSON.stringify(previousVideoRules)
@@ -1711,7 +1731,7 @@ export async function queueAssignmentPolicyChange(
   const previousPolicyHash=hex(await digest(enc.encode(previousContract)))
   // Upgrade to v7 only for the new restriction; never downgrade a signed v7.
   const oldVersion=JSON.parse(previousContract).version
-  const version=!allowEdit||oldVersion===9?9:numberFiles||oldVersion===8?8:allowImport===false||oldVersion===7?7:6
+  const version=replaceOriginal||oldVersion===10?10:!allowEdit||oldVersion===9?9:numberFiles||oldVersion===8?8:allowImport===false||oldVersion===7?7:6
   const payload={
     version,operationId:crypto.randomUUID(),assignmentId,
     ownerAccountId:s.accountId,rootPolicyHash,previousPolicyHash,
@@ -1722,7 +1742,8 @@ export async function queueAssignmentPolicyChange(
     photoAdvanced,videoAdvanced,audioAdvanced,
     ...(version>=7?{allowImport}:{}),
     ...(version>=8?{numberFiles}:{}),
-    ...(version===9?{allowEdit}:{}),
+    ...(version>=9?{allowEdit}:{}),
+    ...(version===10?{replaceOriginal}:{}),
   }
   const op=await signedOperation('policy',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/policy',payload)
@@ -2320,7 +2341,7 @@ export async function signedMediaCaptureIntent(
     ||!schedulePermitsAt(policy,startedAt))
     throw Error('assignment.media_recording_not_permitted')
   const latest=policy.policyAmendmentContract
-  if(!latest||![3,4,5,6,7,8,9].includes(
+  if(!latest||![3,4,5,6,7,8,9,10].includes(
     (JSON.parse(latest) as {version?:number}).version??0))
     throw Error('assignment.media_policy_v3_required')
   // Validate the exact user-supplied, private E2EE metadata before
@@ -2381,7 +2402,7 @@ export async function queueAssignmentMediaSubmission(
     isP2Photo?listing.policyContract:null)
   if(!policy)throw Error('assignment.media_policy_v3_required')
   const activePolicy=JSON.parse(policy) as {version?:number}
-  if(!isP2Photo&&![3,4,5,6,7,8,9].includes(activePolicy.version??0))
+  if(!isP2Photo&&![3,4,5,6,7,8,9,10].includes(activePolicy.version??0))
     throw Error('assignment.media_policy_v3_required')
   if(isP2Photo){
     const c=parseMediaGrantContract(JSON.parse(grant.contract))
