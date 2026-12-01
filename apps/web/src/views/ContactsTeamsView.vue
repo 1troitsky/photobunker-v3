@@ -805,7 +805,7 @@ onBeforeUnmount(suspendContacts)
       </div>
     </PeopleSheet>
 
-    <PeopleSheet v-if="tabActive&&contactSheet&&candidate" title="Добавить контакт" @close="contactSheet=false">
+    <PeopleSheet v-if="tabActive&&contactSheet&&candidate"  :title="t('Добавить контакт')" @close="contactSheet=false">
       <div class="sheet-body">
         <div class="profile-in-sheet">
           <span class="person-avatar avatar-gray">#</span><span class="person-text"><strong>#{{candidate.id}}</strong></span>
