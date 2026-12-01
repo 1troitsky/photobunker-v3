@@ -57,9 +57,11 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await expect(row).toHaveCount(1)
   // Approved Browser v3: moving a file is performed via its own Actions menu.
   await row.getByTestId('browser-file-menu-toggle').click()
-  await expect(row.getByTestId('browser-file-menu-panel')).toBeVisible()
-  await row.getByRole('combobox',{name:'Папка файла '+id})
-    .selectOption({label:'Encrypted covers'})
+  const menu=page.getByTestId('browser-file-menu-panel')
+  await expect(menu).toBeVisible()
+  await menu.getByRole('button',{name:'Переместить',exact:true}).click()
+  await page.locator('#browser-move-destination').selectOption({label:'Encrypted covers'})
+  await page.getByRole('dialog',{name:'Переместить'}).getByRole('button',{name:'Переместить',exact:true}).click()
   await expect(row).toHaveCount(0)
 
   const folder=page.locator('.browser-folder-item').filter({
