@@ -29,10 +29,13 @@ export type StoredMedia={
   state:MediaState;lastError?:string
   contract:MediaContract;signature:string
   capture?:SignedMediaCapture // signed opaque assignment scope, never raw GPS
+  ownerAssignmentState?:MediaState
+  ownerAssignmentError?:string
   chunks:StoredMediaChunk[] // each Blob is AES-GCM ciphertext, never raw media
 }
 export type CloudMedia={
   mediaId:string;mediaType:MediaType;plainBytes:number;expiresAt:number
+  assignmentId?:string
 }
 export type MediaReceipt={
   mediaId:string;operationId:string;mediaType:MediaType;expiresAt:number
@@ -139,6 +142,7 @@ export async function enqueueEncryptedMedia(
     createdAt,expiresAt,mediaType:contract.mediaType,
     plainBytes:contract.plainBytes,
     state:'queued',contract,signature,capture:proof,chunks,
+    ...(capture?.ownerAccountId===session.accountId?{ownerAssignmentState:'queued' as const}:{}),
   }
   assertCurrent()
   await db.transaction('rw',db.files,async()=>{
@@ -317,6 +321,38 @@ async function flushPass():Promise<void>{
     }catch(error){
       await db.files.update(row.key,classifyMediaSyncFailure(error))
       if(!navigator.onLine)return
+    }
+  }
+  // File upload and assignment registration have separate durable outcomes.
+  // A denied association must never invalidate an independently saved file.
+  const synced=await db.files.where('[accountId+state]').equals([session.accountId,'synced']).toArray()
+  for(const row of synced){
+    if(activeSession.value!==session||!navigator.onLine)return
+    if(!row.capture||row.expiresAt<=Date.now()
+      ||row.ownerAssignmentState==='synced'||row.ownerAssignmentState==='conflict')continue
+    let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string}
+    try{claim=JSON.parse(row.capture.contract)}catch{continue}
+    if(claim.ownerAccountId!==session.accountId||claim.contributorAccountId!==session.accountId)continue
+    const id=claim.assignmentId
+    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)){
+      await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.invalid_capture'})
+      continue
+    }
+    try{
+      same(session)
+      const ack=await jsonApi<{mediaId:string;assignmentId:string;unchanged:boolean}>(
+        '/assignments/v1/'+encodeURIComponent(id)+'/owned-media','POST',row.capture)
+      same(session)
+      if(ack.mediaId!==row.mediaId||ack.assignmentId!==id||typeof ack.unchanged!=='boolean')
+        throw Error('assignment.invalid_owned_receipt')
+      await db.files.update(row.key,{ownerAssignmentState:'synced',ownerAssignmentError:undefined})
+    }catch(e){
+      if(activeSession.value!==session)return
+      const reason=e instanceof Error?e.message:'assignment.owned_media_retry'
+      await db.files.update(row.key,{
+        ownerAssignmentState:/^api\.http_(403|404|409|410|422)$/.test(reason)?'conflict':'retry',
+        ownerAssignmentError:reason,
+      })
     }
   }
 }

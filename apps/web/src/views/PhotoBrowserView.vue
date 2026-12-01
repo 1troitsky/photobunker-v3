@@ -930,8 +930,12 @@ const catalogAssignmentIds=computed(()=>{
   for(const photo of localPhotos.value){
     if(photo.capture)scoped.set('photo:'+photo.photoId,photo.capture.assignmentId)
   }
+  for(const media of cloudMedia.value){
+    const id=readAssignmentScope(media.assignmentId)
+    if(id)scoped.set('media:'+media.mediaId,id)
+  }
   for(const media of localMedia.value){
-    if(!media.capture)continue
+    if(!media.capture||media.ownerAssignmentState==='conflict'||scoped.has('media:'+media.mediaId))continue
     try{
       // Display classification only; the file reader still verifies its proof.
       const capture=JSON.parse(media.capture.contract) as {assignmentId?:unknown}
@@ -2899,7 +2903,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   </small>
                   <small v-if="catalogMetadata[item.key]?.tags?.length" class="tags">{{catalogMetadata[item.key]?.tags?.map(tag=>'#'+tag).join(' ')}}</small>
                   <small v-if="catalogMetadata[item.key]?.category" class="entry-category">{{ t('Категория:') }} {{catalogMetadata[item.key]?.category}}</small>
-                  <small v-if="item.state==='queued'||item.state==='retry'||item.state==='conflict'" role="status">{{item.state==='conflict'?t('Нужна проверка'):item.state==='retry'?t('Не отправлено · повторим'):t('Сохранено на устройстве')}}</small>
+                  <small v-if="item.assignmentSync==='conflict'" role="status">{{t('Файл сохранён, но не принят в задание')}}</small><small v-else-if="item.assignmentSync==='queued'||item.assignmentSync==='retry'" role="status">{{t('Файл ожидает подтверждения задания')}}</small><small v-if="item.state==='queued'||item.state==='retry'||item.state==='conflict'" role="status">{{item.state==='conflict'?t('Нужна проверка'):item.state==='retry'?t('Не отправлено · повторим'):t('Сохранено на устройстве')}}</small>
                   <small v-if="searchOpen
                     &&(searchFolderScope==='all'||searchFolderScope==='selected')"
                     class="entry-location" data-testid="browser-search-result-folder">

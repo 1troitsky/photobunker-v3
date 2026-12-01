@@ -28,6 +28,7 @@ export type CatalogItem={
   expiresAt:number
   bytes:number|null
   source:'photo'|'media'
+  assignmentSync?:StoredMedia['ownerAssignmentState']
 }
 
 /**
@@ -64,6 +65,7 @@ export function buildCatalog(
       key,id:m.mediaId,type:m.mediaType,local:true,cloud:false,
       state:m.state,createdAt:m.createdAt,expiresAt:m.expiresAt,
       bytes:knownCatalogBytes(m.plainBytes),source:'media',
+      ...(m.ownerAssignmentState?{assignmentSync:m.ownerAssignmentState}:{}),
     })
   }
   for(const m of cloudMedia){

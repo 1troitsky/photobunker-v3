@@ -844,6 +844,23 @@ final class AssignmentV1Controller extends Controller
                     ->selectRaw('COUNT(*)');
             },'confirmed_'.$kind.'_count');
         }
+        foreach(['photo','video','audio'] as $kind){
+            $rows->selectSub(function($sub)use($now,$kind){
+                $sub->from('assignment_owned_media_v1 as own')
+                    ->join('media_files_v1 as m','m.id','=','own.media_id')
+                    ->whereColumn('own.assignment_id','a.id')
+                    ->whereColumn('own.owner_account_id','a.owner_account_id')
+                    ->whereColumn('m.account_id','own.owner_account_id')
+                    ->whereColumn('m.contract_hash','own.media_contract_hash')
+                    ->where('own.media_type',$kind)->where('m.media_type',$kind)
+                    ->where('m.state','active')->where('m.expires_at','>',$now)
+                    ->whereNotExists(static function($archive){
+                        $archive->selectRaw('1')->from('browser_archive_entries_v1 as ba')
+                            ->whereColumn('ba.asset_id','m.id')->where('ba.kind','media')
+                            ->whereIn('ba.state',['archived','deleting']);
+                    })->selectRaw('COUNT(*)');
+            },'own_p2_'.$kind.'_count');
+        }
         $rows=$rows->orderBy('a.id')->limit($assignmentId===null?51:1)->get();
         if($assignmentId!==null)abort_if($rows->isEmpty(),404);
         $more=$rows->count()>50;
@@ -864,13 +881,13 @@ final class AssignmentV1Controller extends Controller
             })(),
             'confirmedPhotoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->own_photo_count+(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count,
+                ?0:(int)$x->own_photo_count+(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count+(int)$x->own_p2_photo_count,
             'confirmedVideoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->confirmed_video_count,
+                ?0:(int)$x->confirmed_video_count+(int)$x->own_p2_video_count,
             'confirmedAudioCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->confirmed_audio_count,
+                ?0:(int)$x->confirmed_audio_count+(int)$x->own_p2_audio_count,
             'startsAt'=>(int)$x->starts_at,
             'endsAt'=>$x->ends_at===null?null:(int)$x->ends_at,
             'privateEnvelope'=>json_decode($x->private_envelope_json,true,16,JSON_THROW_ON_ERROR),

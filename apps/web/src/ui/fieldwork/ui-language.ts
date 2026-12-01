@@ -12,6 +12,8 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Импорт запрещён правилами задания.": "Imports are disabled by the assignment policy.",
   "Автоматическое удаление оригиналов и нумерация по заданию пока недоступны.": "Automatic original deletion and assignment numbering are not available yet.",
   "assignment.import_disabled": "Imports are disabled by the assignment policy.",
+  "Файл сохранён, но не принят в задание": "File saved but not accepted into the assignment",
+  "Файл ожидает подтверждения задания": "File awaiting assignment confirmation",
   "Оформление": "Appearance",
   "Внешний вид и поведение интерфейса": "Customize how the app looks and behaves",
   "Тема": "Theme",
