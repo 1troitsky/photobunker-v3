@@ -17,6 +17,10 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:5173',
     browserName: 'chromium',
     headless: true,
+    // Existing Russian-label regressions exercise the explicit RU device locale.
+    // English appearance tests override this using test.use.
+    locale:'ru-RU',
+    colorScheme:'dark',
     permissions: ['camera'],
     launchOptions: {
       args: ['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'],
