@@ -231,3 +231,11 @@
 .profile-discard .sheet-header strong{font-size:22px}
 .profile-discard .sheet-button{min-height:50px;border-radius:25px;font-size:17px}
 @media(max-width:375px){.settings-content{padding-inline:12px}}
+
+.search-tray{background:var(--ui-bg);border:0;padding:8px 16px}
+.search-tray input{height:50px;font-size:17px;border:0;border-radius:25px;background:var(--ui-control);color:var(--ui-text)}
+.search-tray .close-search{min-height:44px;font-size:16px;color:var(--ui-accent-text)}
+.search-tray .clear-button{width:44px;height:44px;top:3px}
+.search-result,.search-result:first-child,.search-result:last-child,.search-result:only-child{min-height:68px;background:transparent;border-radius:0;padding:13px 0}
+.search-result strong{font-size:17px}.search-result small{font-size:14px}
+.settings-content .row-icon{width:30px;height:30px}.settings-content .row-icon svg{width:25px;height:25px}
