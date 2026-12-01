@@ -268,7 +268,7 @@ const dock = computed(() => displayedDock.value
         <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
       </button>
       <div v-if="nativeMediaHeader" class="native-media-title">
-        <h1 class="native-title">{{ nativePhotoEditor?t('Редактировать фото'):t('Фото') }}</h1>
+        <h1 class="native-title">{{ nativePhotoEditor?t('Редактировать фото'):'#'+String(route.params.id).slice(0,8) }}</h1>
         <RouterLink to="/notifications" class="native-media-status shell-status-link" data-testid="shell-status-link"
           :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" :aria-label="t('Открыть локальные уведомления')">
           <span class="status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>{{ activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта') }}
@@ -334,7 +334,7 @@ const dock = computed(() => displayedDock.value
         </div>
       </div>
       <div v-else-if="nativePhotoEditor" class="shell-header-actions" data-testid="native-editor-actions">
-        <button type="button" data-testid="file-viewer-photo-undo" :disabled="!viewerShellActions?.editor?.canUndo" :aria-label="t('Отменить')" @click="viewerShellActions?.editor?.undo()"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3"/></svg></button>
+        <button type="button" data-testid="file-viewer-photo-undo" :disabled="!viewerShellActions?.editor?.canUndo" :aria-label="t('Отменить действие')" @click="viewerShellActions?.editor?.undo()"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3"/></svg></button>
         <button type="button" data-testid="file-viewer-photo-redo" :disabled="!viewerShellActions?.editor?.canRedo" :aria-label="t('Вперёд')" @click="viewerShellActions?.editor?.redo()"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3"/></svg></button>
         <button type="button" class="native-primary" data-testid="editor-shell-save" :disabled="!viewerShellActions?.editor?.canSave" :aria-label="t('Сохранить копию')" @click="viewerShellActions?.editor?.save()"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></button>
       </div>
