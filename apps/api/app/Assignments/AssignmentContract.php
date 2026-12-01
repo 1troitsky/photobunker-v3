@@ -83,7 +83,7 @@ final class AssignmentContract
      */
     public static function policyAmendment(array $d,string $owner,string $assignment):void
     {
-        abort_unless(in_array($d['version'],[1,2,3,4,5,6,7],true)
+        abort_unless(in_array($d['version'],[1,2,3,4,5,6,7,8],true)
             &&$d['assignmentId']===$assignment
             &&$d['ownerAccountId']===$owner
             &&is_int($d['fromPolicyRevision'])
@@ -142,7 +142,8 @@ final class AssignmentContract
                 }
             }
         }
-        if($d['version']===7)abort_unless(is_bool($d['allowImport']??null),422);
+        if($d['version']>=7)abort_unless(is_bool($d['allowImport']??null),422);
+        if($d['version']===8)abort_unless(is_bool($d['numberFiles']??null),422);
         if($d['version']>=6){
             $empty=['allowedCategories'=>[],'requiredTags'=>[]];
             foreach(['photo'=>'photoAdvanced','video'=>'videoAdvanced',

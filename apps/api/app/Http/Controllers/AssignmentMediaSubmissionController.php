@@ -87,7 +87,7 @@ final class AssignmentMediaSubmissionController extends Controller
             $p=json_decode($policy,true,32,JSON_THROW_ON_ERROR);
             $v=$p['version']??null;
             if($p2Photo){
-                abort_unless(in_array($v,[1,2,3,4,5,6,7],true)
+                abort_unless(in_array($v,[1,2,3,4,5,6,7,8],true)
                     &&hash_equals(hash('sha256',$policy),$d['policyHash']),409);
                 if((int)$a->policy_revision===1){
                     abort_unless($a->latest_policy_contract===null
@@ -114,7 +114,7 @@ final class AssignmentMediaSubmissionController extends Controller
                     &&in_array('photo',$p['allowedMedia'],true)),409);
             }else{
                 // Older signed AV versions still require explicit v3+ opt-in.
-                abort_unless(in_array($v,[3,4,5,6,7],true)
+                abort_unless(in_array($v,[3,4,5,6,7,8],true)
                     &&is_array($p['allowedMedia']??null)
                     &&C::allowedMedia($p['allowedMedia'],true,$v>=6)
                     &&in_array($d['kind'],$p['allowedMedia'],true)
@@ -237,7 +237,7 @@ final class AssignmentMediaSubmissionController extends Controller
                     ?$d['captureContract']:null,
                 'capture_signature'=>in_array($d['version'],[2,4],true)
                     ?$d['captureSignature']:null,
-                'created_at'=>now(),
+                'created_at'=>now(),'file_number'=>\App\Assignments\AssignmentFileNumber::allocate($a->id),
             ]);
             return $this->sync->json([
                 'submissionId'=>$d['submissionId'],'unchanged'=>false,
@@ -311,7 +311,7 @@ final class AssignmentMediaSubmissionController extends Controller
             abort_unless(is_string($policy)&&hash_equals(hash('sha256',$policy),$c['policyHash']),409);
             $p=json_decode($policy,true,32,JSON_THROW_ON_ERROR);
             $v=$p['version']??null;
-            abort_unless(in_array($v,[1,2,3,4,5,6,7],true)
+            abort_unless(in_array($v,[1,2,3,4,5,6,7,8],true)
                 &&($p['assignmentId']??null)===$assignmentId&&($p['ownerAccountId']??null)===$actor->id
                 &&C::allowedMedia($p['allowedMedia']??null,$v>=3,$v>=6)
                 &&in_array($c['mediaType'],$p['allowedMedia'],true),409);
@@ -329,7 +329,7 @@ final class AssignmentMediaSubmissionController extends Controller
                 'media_id'=>$media->id,'assignment_id'=>$assignmentId,'owner_account_id'=>$actor->id,
                 'media_type'=>$media->media_type,'media_contract_hash'=>$media->contract_hash,
                 'capture_hash'=>$hash,'capture_contract'=>$raw['contract'],'capture_signature'=>$raw['signature'],
-                'created_at'=>now(),
+                'created_at'=>now(),'file_number'=>\App\Assignments\AssignmentFileNumber::allocate($a->id),
             ]);
             return $this->sync->json(['mediaId'=>$media->id,'assignmentId'=>$assignmentId,'unchanged'=>false],201);
         },3);
@@ -387,8 +387,9 @@ final class AssignmentMediaSubmissionController extends Controller
             // Return the immutable signed consent evidence, never decrypted
             // file contents. The owner's device verifies it with its peer pin.
             's.contract_json','s.contributor_signature',
-            's.media_contract_hash','s.capture_contract_json',
+            's.media_contract_hash','s.capture_contract_json','s.file_number',
         ]);
+        $numbered=\App\Assignments\AssignmentFileNumber::enabled($a);
         $more=$rows->count()>50;
         $items=$rows->take(50)->map(static fn($row)=>[
             'submissionId'=>$row->id,'mediaId'=>$row->media_id,
@@ -399,6 +400,7 @@ final class AssignmentMediaSubmissionController extends Controller
             'signature'=>$row->contributor_signature,
             'mediaContractHash'=>$row->media_contract_hash,
             'capturedInAssignment'=>$row->capture_contract_json!==null,
+            ...($numbered&&$row->file_number!==null?['assignmentFileNumber'=>(int)$row->file_number]:[]),
         ])->values()->all();
         return $this->sync->json([
             'items'=>$items,'nextCursor'=>$more&&$items!==[]

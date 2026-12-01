@@ -315,10 +315,12 @@ final class MediaV1Controller extends Controller
                     ->select('own.assignment_id')->limit(1);
             },'assignment_id')->orderBy('id')->limit(51)->get();
         $hasMore=$page->count()>50;
+        $numbers=\App\Assignments\AssignmentFileNumber::forAssets('media',$account->id,$page->take(50)->pluck('id')->all());
         $items=$page->take(50)->map(static fn($m)=>[
             'mediaId'=>$m->id,'mediaType'=>$m->media_type,
             'expiresAt'=>(int)$m->expires_at,'plainBytes'=>(int)$m->plain_bytes,
             ...(is_string($m->assignment_id)?['assignmentId'=>$m->assignment_id]:[]),
+            ...($numbers[$m->id]??[]),
         ])->values()->all();
         return $this->identity->json([
             'items'=>$items,'nextCursor'=>$hasMore&&$items!==[]

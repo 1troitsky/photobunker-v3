@@ -113,6 +113,7 @@ final class Reservation
         $policyOpen=(int)$a->starts_at;
         $previousPolicyAt=0;
         $policyEligible=false;
+        $photoAllowed=true;
         foreach($policyEvents as $event){
             $at=(int)$event->occurred_at_ms;
             $second=\Carbon\CarbonImmutable::parse($event->created_at,'UTC')
@@ -124,7 +125,7 @@ final class Reservation
                 &&hash_equals(hash('sha256',$event->contract_json),
                     $event->contract_hash),409);
             $change=json_decode($event->contract_json,true,32,JSON_THROW_ON_ERROR);
-            abort_unless(in_array($change['version'],[1,2,3,4,5,6],true)
+            abort_unless(in_array($change['version'],[1,2,3,4,5,6,7,8],true)
                 &&$change['assignmentId']===$a->id
                 &&$change['ownerAccountId']===$a->owner_account_id
                 &&$change['rootPolicyHash']===$rootHash
@@ -133,7 +134,8 @@ final class Reservation
                 &&$change['toPolicyRevision']===$policyRevision+1,409);
             if($capture['policyRevision']===$policyRevision
                 &&hash_equals($policyHash,$capture['policyHash'])
-                &&$when>=$policyOpen&&$when<$at)$policyEligible=true;
+                &&$when>=$policyOpen&&$when<$at&&$photoAllowed)$policyEligible=true;
+            $photoAllowed=in_array('photo',$change['allowedMedia']??[],true);
             $policyRevision++;
             $policyHash=$event->contract_hash;
             $policyOpen=$at;
@@ -145,7 +147,7 @@ final class Reservation
                 :hash_equals(hash('sha256',$a->latest_policy_contract??''),$policyHash)),409);
         if($capture['policyRevision']===$policyRevision
             &&hash_equals($policyHash,$capture['policyHash'])
-            &&$when>=$policyOpen)$policyEligible=true;
+            &&$when>=$policyOpen&&$photoAllowed)$policyEligible=true;
         abort_unless($policyEligible,409);
         // The server retains signed finish/resume events with authoritative
         // receipt timestamps. An offline photograph captured before finish

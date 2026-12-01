@@ -129,7 +129,7 @@ final class AssignmentV1Controller extends Controller
         $raw=$r->json('contract');
         $shape=is_string($raw)?json_decode($raw,true,32):null;
         $policyVersion=is_array($shape)?($shape['version']??null):null;
-        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7],true);
+        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8],true);
         $keys=[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousPolicyHash',
@@ -138,11 +138,13 @@ final class AssignmentV1Controller extends Controller
         if($withRequirements)$keys=array_merge($keys,[
             'requiredCategory','descriptionMinLength','requiredGps',
         ]);
-        if(in_array($policyVersion,[4,5,6,7],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
-        if(in_array($policyVersion,[5,6,7],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
-        if(in_array($policyVersion,[6,7],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
-        if($policyVersion===7)$keys[]='allowImport';
+        if(in_array($policyVersion,[4,5,6,7,8],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
+        if(in_array($policyVersion,[5,6,7,8],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
+        if(in_array($policyVersion,[6,7,8],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[7,8],true))$keys[]='allowImport';
+        if($policyVersion===8)$keys[]='numberFiles';
         $domain=match($policyVersion){
+            8=>'pb3.assignment-policy.v8',
             7=>'pb3.assignment-policy.v7',
             6=>'pb3.assignment-policy.v6',
             5=>'pb3.assignment-policy.v5',
@@ -209,8 +211,9 @@ final class AssignmentV1Controller extends Controller
                 $c['photoAdvanced']!==($oldVersion>=6?$previousValues['photoAdvanced']:$emptyAdvanced)
                 ||$c['videoAdvanced']!==($oldVersion>=6?$previousValues['videoAdvanced']:$emptyAdvanced)
                 ||$c['audioAdvanced']!==($oldVersion>=6?$previousValues['audioAdvanced']:$emptyAdvanced));
-            $differentImport=$c['version']===7&&$c['allowImport']!==($previousValues['allowImport']??true);
-            abort_unless($differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
+            $differentImport=$c['version']>=7&&$c['allowImport']!==($previousValues['allowImport']??true);
+            $differentNumbering=$c['version']===8&&$c['numberFiles']!==($previousValues['numberFiles']??false);
+            abort_unless($differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
                 ||($a->photo_goal===null?null:(int)$a->photo_goal)!==$c['photoGoal'],409);
             $previous=hash('sha256',$a->latest_policy_contract??$a->contract_json);
             abort_unless(hash_equals($previous,$c['previousPolicyHash']),409);
@@ -1361,7 +1364,7 @@ final class AssignmentV1Controller extends Controller
                 'photo_grant_id'=>$grant->id,'operation_id'=>$c['operationId'],
                 'policy_revision'=>$c['policyRevision'],'contract_hash'=>$hash,
                 'contract_json'=>$r->json('contract'),'contributor_signature'=>$r->json('signature'),
-                'created_at'=>now(),
+                'created_at'=>now(),'file_number'=>\App\Assignments\AssignmentFileNumber::allocate($a->id),
             ]);
             return $this->sync->json(['submissionId'=>$c['submissionId'],
               'unchanged'=>false],201);
@@ -1407,7 +1410,8 @@ final class AssignmentV1Controller extends Controller
             ->get(['s.id','s.photo_id','s.photo_grant_id','s.contributor_account_id',
                 // Immutable account-signed consent evidence. Never plaintext media/DEK.
                 's.policy_revision','s.contract_json','s.contract_hash',
-                's.contributor_signature']);
+                's.contributor_signature','s.file_number']);
+        $numbered=\App\Assignments\AssignmentFileNumber::enabled($assignment);
         $more=$rows->count()>50;
         $items=$rows->take(50)->map(static fn($x)=>[
             'submissionId'=>$x->id,'photoId'=>$x->photo_id,
@@ -1417,6 +1421,7 @@ final class AssignmentV1Controller extends Controller
             'contract'=>$x->contract_json,
             'contractHash'=>$x->contract_hash,
             'signature'=>$x->contributor_signature,
+            ...($numbered&&$x->file_number!==null?['assignmentFileNumber'=>(int)$x->file_number]:[]),
         ])->values()->all();
         return $this->sync->json([
             'items'=>$items,
