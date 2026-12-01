@@ -1279,7 +1279,12 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Черновик зашифрован на этом устройстве": "Draft encrypted on this device",
   "Не удалось сохранить зашифрованный черновик. Текст остался в редакторе — повторите попытку.": "Could not save the encrypted draft. The text remains in the editor — retry.",
   "Переписка с ": "Conversation with ",
-  "Дополнительные действия": "More actions"
+  "Дополнительные действия": "More actions",
+  "Маски": "Mask",
+  "Защитные маски недоступны для этого файла.": "Privacy masks are unavailable for this file.",
+  "Редактирование информации": "Edit information",
+  "Сохранить копию": "Save copy",
+  "Отменить": "Undo"
 })
 export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
