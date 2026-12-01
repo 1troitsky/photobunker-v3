@@ -31,6 +31,7 @@ import {sameSessionDevice} from '../features/identity/application/session-device
 import {assignmentFileName} from '../features/assignments/domain/assignment-file-number'
 import MediaImportPanel from '../features/media/ui/MediaImportPanel.vue'
 import MediaSharePanel from '../features/media/ui/MediaSharePanel.vue'
+import BrowserReceivedFiles from '../features/browser/ui/BrowserReceivedFiles.vue'
 import {activeSession,reauthenticate} from '../features/identity/application/session'
 import {
   flushOutbox,listLocalPhotos,listCloudPhotos,
@@ -3073,6 +3074,9 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             &&!catalogRows.length" class="browser-empty">{{ t('Файлы не найдены') }}</div>
       </div>
       </div>
+      <BrowserReceivedFiles v-if="browserTabActive&&route.path==='/browser'&&archiveTab==='all'&&selectedFolder===null
+        &&(assignmentScope!==null||primarySection==='all')&&!selectionMode"
+        :key="assignmentScope??'all'" :assignment-id="assignmentScope" :filter="filter" :query="search" :view="view"/>
       <Teleport v-if="browserTabActive" to="body">
         <div v-if="menuFolder" class="approved-browser dialog-overlay" @click.self="folderMenuEscape">
           <section class="dialog-sheet" role="dialog" aria-modal="true"
