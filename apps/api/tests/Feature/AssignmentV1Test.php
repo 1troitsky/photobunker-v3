@@ -2061,6 +2061,12 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('media_revision_links_v1',1);
         $this->postJson($url.'/policy',$this->signedEditPolicy(true,2))->assertOk();
         $this->postJson('/media/v1/revisions',$blocked)->assertCreated();
+        $this->as('recipient');
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$submitted,$newPhoto))->assertCreated();
+        $extra=$media('recipient');
+        DB::table('assignment_invites_v1')->where('assignment_id',$this->assignmentId)->where('recipient_account_id',$this->people['recipient']['account'])->update(['state'=>'pending']);
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$newPhoto,$extra,2))->assertConflict();
+        $this->as('owner');
         // An accepted version shares the assignment's restrictions but not
         // its grants. Generic archive must not silently remove either version.
         config()->set('browser_archive.write_enabled',true);
@@ -2089,7 +2095,7 @@ final class AssignmentV1Test extends TestCase
         }catch(\Symfony\Component\HttpKernel\Exception\HttpException $error){
             $this->assertSame(409,$error->getStatusCode());
         }
-        $this->assertDatabaseCount('media_revision_links_v1',2);
+        $this->assertDatabaseCount('media_revision_links_v1',3);
         $this->assertDatabaseHas('media_files_v1',['id'=>$root['id'],'state'=>'active','contract_hash'=>$root['hash']]);
         $this->assertDatabaseHas('media_files_v1',['id'=>$submitted['id'],'state'=>'active','contract_hash'=>$submitted['hash']]);
     }

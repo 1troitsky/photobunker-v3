@@ -8,9 +8,36 @@ use Illuminate\Support\Facades\DB;
 /** Assignment-scoped editing controls, not DRM over independently owned bytes. */
 final class AssignmentFileAccess
 {
+    /** Authenticate the exact current signed policy before authorizing a
+     * destructive or version-link operation. A cached DB column alone is
+     * not authority. Legacy v1 root contracts remain supported. */
+    private static function authenticatedPolicy(object $assignment):?array
+    {
+        $raw=$assignment->latest_policy_contract??$assignment->contract_json;
+        try{$p=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+        catch(\Throwable){return null;}
+        if(!is_array($p)||!in_array($p['version']??null,[1,2,3,4,5,6,7,8,9,10,11,12],true)
+            ||($p['assignmentId']??null)!==$assignment->id
+            ||($p['ownerAccountId']??null)!==$assignment->owner_account_id)return null;
+        $key=DB::table('identity_accounts')->where('id',$assignment->owner_account_id)
+            ->where('status','ready')->value('account_spki');
+        if(!is_string($key))return null;
+        if($assignment->latest_policy_contract===null){
+            if((int)$assignment->policy_revision!==1||($p['version']??null)!==1
+                ||($p['policyRevision']??null)!==1)return null;
+            $domain="pb3.assignment-create.v1\n";$signature=$assignment->owner_signature;
+        }else{
+            if(($p['toPolicyRevision']??null)!==(int)$assignment->policy_revision
+                ||!hash_equals(hash('sha256',$assignment->contract_json),(string)($p['rootPolicyHash']??'')))return null;
+            $domain="pb3.assignment-policy.v".$p['version']."\n";$signature=$assignment->latest_policy_signature;
+        }
+        return is_string($signature)&&\App\Identity\Protocol::verify($key,$domain.$raw,$signature)?$p:null;
+    }
+
     public static function permitsEdit(object $assignment):bool
     {
-        $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $p=self::authenticatedPolicy($assignment);
+        if($p===null)return false;
         $v=$p['version']??null;
         return in_array($v,[1,2,3,4,5,6,7,8],true)
             ||(in_array($v,[9,10,11,12],true)&&($p['allowEdit']??null)===true);
@@ -18,8 +45,8 @@ final class AssignmentFileAccess
 
     public static function permitsReplacement(object $assignment):bool
     {
-        $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
-        return in_array($p['version']??null,[10,11,12],true)&&($p['replaceOriginal']??null)===true
+        $p=self::authenticatedPolicy($assignment);
+        return $p!==null&&in_array($p['version']??null,[10,11,12],true)&&($p['replaceOriginal']??null)===true
             &&self::permitsEdit($assignment)&&in_array('photo',$p['allowedMedia']??[],true);
     }
 
@@ -100,6 +127,16 @@ final class AssignmentFileAccess
         $assignments=DB::table('assignment_records_v1')->whereIn('id',$ids)
             ->orderBy('id')->lockForUpdate()->get();
         abort_unless($assignments->count()===count($ids),409);
-        foreach($assignments as $a)self::requireEdit($a);
+        foreach($assignments as $a){
+            self::requireEdit($a);
+            if($a->owner_account_id!==$accountId){
+                // A previously submitted file retains its assignment
+                // restrictions after a role change. It does not retain
+                // contributor mutation authority.
+                try{$role=AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$accountId);}
+                catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface){abort(409,'assignment.edit_disabled');}
+                abort_unless($role==='contributor',409,'assignment.edit_disabled');
+            }
+        }
     }
 }

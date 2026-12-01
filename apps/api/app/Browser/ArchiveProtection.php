@@ -35,7 +35,9 @@ final class ArchiveProtection
         if($kind!=='media')throw new \InvalidArgumentException('browser.archive_invalid_kind');
         // Keep the previous cross-account submission/grant checks unchanged.
         return DB::table('assignment_media_submissions_v1')->where('media_id',$id)->exists()
-            ||DB::table('media_recipient_grants_v1')->where('media_id',$id)->exists()
+            ||DB::table('media_recipient_grants_v1')->where(function($q)use($id){
+                $q->where('media_id',$id)->orWhere('source_media_id',$id);
+            })->exists()
             ||AssignmentFileAccess::mediaScopeIds($accountId,[$id])!==[];
     }
 }

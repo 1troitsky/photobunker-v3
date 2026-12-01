@@ -41,10 +41,20 @@ export async function requireAssignmentEditing(ids:readonly string[]):Promise<vo
   const online=session.online&&(typeof navigator==='undefined'||navigator.onLine!==false)
   const rows=online?await a.listAllServerAssignments():await a.listCachedAssignmentSnapshots()
   if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
+  const needsRole=rows.some(row=>ids.includes(row.assignmentId)&&row.ownerAccountId!==session.accountId)
+  const invites=needsRole?(online?await a.listAssignmentInvites():await a.listCachedAssignmentInvites()):[]
+  if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
   for(const id of ids){
     const item=rows.find(row=>row.assignmentId===id)
     if(!item||item.state!=='active'||!a.assignmentFilesOpenAt(item,Date.now())||!signedEditAllowed(item))
       throw Error('assignment.edit_disabled')
+    if(item.ownerAccountId!==session.accountId){
+      const invite=invites.find(x=>x.assignmentId===id&&x.ownerAccountId===item.ownerAccountId&&x.state==='accepted')
+      if(!invite)throw Error('assignment.edit_disabled')
+      await a.verifyAssignmentInvite(invite,!online)
+      if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
+      if(JSON.parse(invite.contract).role!=='contributor')throw Error('assignment.edit_disabled')
+    }
   }
 }
 
@@ -62,7 +72,7 @@ export async function ownerPhotoEditIntent(ids:readonly string[],sourceMediaId:s
   const item=rows.find(row=>row.assignmentId===ids[0])
   if(!item||item.state!=='active'||!a.assignmentFilesOpenAt(item,Date.now())||!signedEditAllowed(item))
     throw Error('assignment.edit_disabled')
-  if(item.ownerAccountId!==session.accountId)return
+  if(item.ownerAccountId!==session.accountId){await requireAssignmentEditing(ids);return}
   const policy=item.policyAmendmentContract??item.policyContract
   const policyHash=await sha(new TextEncoder().encode(policy))
   if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
