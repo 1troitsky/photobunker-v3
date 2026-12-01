@@ -897,8 +897,24 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Имя, формат и приватные поля расшифрованы из AES-GCM метаданных, не из серверного каталога.": "Name, format and private fields are decrypted from AES-GCM metadata, not from the server catalog.",
   "Выбрать папку для загрузки": "Choose upload folder",
   "Получено ": "Received ",
-  " КиБ": " KiB"
+  " КиБ": " KiB",
+  "кбит/с": "kbps",
+  "фрагментов": "fragments",
+  "КиБ": "KiB",
+  "Укажите прямую HTTPS-ссылку на файл.": "Enter a direct HTTPS link to a file.",
+  "Загрузка отменена.": "Download cancelled.",
+  "Не удалось загрузить файл. Проверьте ссылку и доступ к ней.": "Could not download file. Check the link and access permissions.",
+  "МиБ на файл. По ссылке —": "MiB per file. Link import —",
+  "МиБ.": "MiB.",
+  "На устройстве:": "On device:",
+  "В облаке:": "In cloud:",
+  "Объединение небезопасно:": "Merge is unsafe:",
+  "версия": "version",
+  "» вместе с файлами и подпапками?": "” along with files and subfolders?",
+  "Подтверждено": "Confirmed",
+  "операций.": "operations.",
+  "Выбран файл": "Selected file"
 })
-export function englishText(source:string):string{return english[source]??source}
+export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
 export function localText(ru:string,en:string):string{return displayedLanguage.value==='en'?en:ru}
