@@ -95,3 +95,9 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit}bu
 @media (prefers-reduced-motion:no-preference) {
   .entry-open { transition:background-color 120ms ease-out; }
 }
+
+.dialog-sheet { overscroll-behavior:contain; }
+@media (prefers-reduced-motion:no-preference) {
+  .dialog-overlay > .dialog-sheet { animation:browser-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes browser-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
+}
