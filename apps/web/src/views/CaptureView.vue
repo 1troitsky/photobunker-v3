@@ -1474,7 +1474,14 @@ watch(selectedAssignment,()=>{
   if(recording.value)discardRecording()
   void loadPrivateInstructions()
 },{flush:'sync'})
-watch(()=>route.query.settings,value=>{if(value==='1')openCameraSheet('settings')},{immediate:true,flush:'post'})
+watch([()=>route.query.settings,activeSession,captureControlsBusy],([value])=>{
+  if(value!=='1'||!activeSession.value||captureControlsBusy.value)return
+  openCameraSheet('settings')
+  if(cameraSheet.value==='settings'){
+    const query={...route.query};delete query.settings
+    void router.replace({path:route.path,query})
+  }
+},{immediate:true,flush:'post'})
 watch(()=>route.query.assignmentId,()=>{
   captureContextGeneration++
   gpsAttempt++
