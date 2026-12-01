@@ -487,6 +487,7 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await preset.selectOption('default')
   await expect(preset).toHaveValue('saved')
   await create.getByRole('tab',{name:'Правила',exact:true}).click()
+  await expect(create.locator('[name="numberFiles"]')).toBeChecked()
   await create.locator('[name="allowExternalUpload"]').uncheck()
   await page.getByTestId('assignment-editor-save').click()
   await expect(page).toHaveURL(/\/assignments$/)
@@ -501,11 +502,11 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
       const row=rows[0]
       if(!row||!activeSession.value||row.policyRevision<2)return null
       const data=await c.openOwnerAssignment(activeSession.value.pkg,row.assignmentId,row.privateEnvelope,a.effectiveAssignmentEnvelope(row))
-      return {id:row.assignmentId,media:a.signedAllowedAssignmentMedia(row),allowImport:JSON.parse(row.policyAmendmentContract!).allowImport,preset:data.version===4?data.cameraPreset:null}
+      return {id:row.assignmentId,media:a.signedAllowedAssignmentMedia(row),allowImport:JSON.parse(row.policyAmendmentContract!).allowImport,numberFiles:JSON.parse(row.policyAmendmentContract!).numberFiles,preset:data.version===4?data.cameraPreset:null}
     })
     id=result?.id??''
     return result
-  },{timeout:45000}).toMatchObject({media:['video'],allowImport:false,preset:{name:'По умолчанию'}})
+  },{timeout:45000}).toMatchObject({media:['video'],allowImport:false,numberFiles:true,preset:{name:'По умолчанию'}})
   await page.goto('/assignments/'+id+'/edit')
   const edit=page.getByTestId('fieldwork-assignment-editor')
   await expect(edit.locator('[name="name"]')).toHaveValue('Video-only preset')
@@ -575,4 +576,14 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
       state:own?.ownerAssignmentState,hasCapture:!!own?.capture,
       source:own?.assignmentImport?JSON.parse(own.assignmentImport.contract).source:null}
   },id),{timeout:45000}).toEqual({count:2,state:'synced',hasCapture:false,source:'import'})
+  await page.reload()
+  await expect(page.getByText(id+'-0002.webm',{exact:true})).toBeVisible({timeout:30000})
+  await page.goto('/assignments/'+id+'/edit')
+  await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+  await expect(edit.locator('[name="numberFiles"]')).toBeChecked()
+  await edit.locator('[name="numberFiles"]').uncheck()
+  await page.getByTestId('assignment-editor-save').click()
+  await expect(edit.getByText('Изменение подписано и принято сервером.',{exact:true})).toBeVisible({timeout:30000})
+  await page.goto('/browser?assignmentId='+id)
+  await expect(page.getByText('imported-assignment.webm',{exact:true})).toBeVisible({timeout:30000})
 })

@@ -1967,6 +1967,60 @@ final class AssignmentV1Test extends TestCase
         return $this->signed('owner','pb3.assignment-policy.v7',$body);
     }
 
+    private function signedNumberPolicy(bool $number,int $from=1):array
+    {
+        $v7=$this->signedImportPolicy(true,$from);
+        $body=json_decode($v7['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=8;$body['numberFiles']=$number;
+        return $this->signed('owner','pb3.assignment-policy.v8',$body);
+    }
+
+    public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $register=function(string $kind)use($owner,$url){
+            $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+            $media=$this->mediaAndGrant($kind);
+            DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$media['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+                'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>(int)$a->policy_revision,
+                'policyHash'=>hash('sha256',$a->latest_policy_contract),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>$kind];
+            $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+            $this->postJson($url.'/owned-media',$proof)->assertCreated();
+            $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+            return $media['id'];
+        };
+        $first=$register('video');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',1);
+        $this->as('recipient');
+        $photo=$this->signedP2PhotoGrantFixture();
+        $this->postJson($url.'/media-submissions',$this->signedP2PhotoSubmit($photo))->assertCreated();
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',2);
+        $this->as('owner');
+        $this->getJson($url.'/media-submissions')->assertJsonPath('items.0.assignmentFileNumber',2);
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(false,2))->assertOk();
+        $this->getJson('/media/v1')->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->getJson($url.'/media-submissions')->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true,3))->assertOk();
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',1);
+        $this->getJson($url.'/media-submissions')->assertJsonPath('items.0.assignmentFileNumber',2);
+        // Physical removal of the first media row must not recycle its number.
+        DB::table('media_files_v1')->where('id',$first)->delete();
+        $third=$register('audio');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.mediaId',$third)
+            ->assertJsonPath('items.0.assignmentFileNumber',3);
+        $this->assertDatabaseHas('assignment_records_v1',['id'=>$this->assignmentId,'last_file_number'=>3]);
+    }
+
     public function test_owned_import_has_separate_signature_and_rejects_disabled_or_stale_policy():void
     {
         $this->createAssignment();
