@@ -566,3 +566,84 @@ export async function revokeMediaGrant(grantId:string):Promise<void>{
     state:'conflict',lastError:'media_grant.revoked',
   })
 }
+
+export type MediaReviewDecision='approved'|'changes_requested'
+const REVIEW_DOMAIN='pb3.assignment-media-review.v1\n'
+type ReviewReceipt={contract:string;signature:string}
+export async function canReviewAssignmentGrant(row:ReceivedMediaGrant):Promise<boolean>{
+  if(!row.assignmentId||!activeSession.value?.online||!navigator.onLine)return false
+  const session=requireSession()
+  const a=await import('../../assignments/application/assignment-outbox')
+  const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===row.assignmentId
+    &&x.ownerAccountId===row.ownerAccountId&&x.state==='accepted')
+  if(!invite)return false
+  await a.verifyAssignmentInvite(invite)
+  same(session)
+  return JSON.parse(invite.contract).role==='curator'
+}
+async function verifyReviewReceipt(receipt:ReviewReceipt,rawGrant:string,spki:string):Promise<MediaReviewDecision>{
+  const grant=parseMediaGrantContract(JSON.parse(rawGrant))
+  const c=JSON.parse(receipt.contract)
+  if(![4,5].includes(grant.version)||c.version!==1||c.grantId!==grant.grantId
+    ||c.assignmentId!==grant.assignmentId||c.reviewerAccountId!==grant.recipientAccountId
+    ||c.grantContractHash!==await sha(enc.encode(rawGrant))
+    ||!['approved','changes_requested'].includes(c.decision)
+    ||Object.keys(c).sort().join('|')!==['assignmentId','decision','grantContractHash','grantId','reviewerAccountId','version'].sort().join('|')
+    ||!await verify(await importSpki(spki),REVIEW_DOMAIN+receipt.contract,receipt.signature))
+    throw Error('assignment.invalid_review')
+  return c.decision as MediaReviewDecision
+}
+export async function submitAssignmentMediaReview(row:ReceivedMediaGrant,decision:MediaReviewDecision):Promise<MediaReviewDecision>{
+  const session=requireSession()
+  if(!['approved','changes_requested'].includes(decision)||!await canReviewAssignmentGrant(row))
+    throw Error('assignment.review_role_required')
+  const path=URI+'/grants/'+encodeURIComponent(row.grantId)
+  const detail=await jsonApi<RecipientDetail>(path)
+  const grant=parseMediaGrantContract(JSON.parse(detail.contract))
+  const owner=await pinnedPeer(row.ownerAccountId)
+  if(![4,5].includes(grant.version)||grant.grantId!==row.grantId||grant.mediaId!==row.mediaId
+    ||grant.ownerAccountId!==row.ownerAccountId||grant.recipientAccountId!==session.accountId
+    ||grant.assignmentId!==row.assignmentId||grant.expiresAt!==row.expiresAt
+    ||grant.expiresAt<=Date.now()||grant.scope!==(row.scope??'read')
+    ||owner.accountSpki!==detail.ownerAccountSpki
+    ||!await verify(await importSpki(owner.accountSpki),
+      (grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
+    throw Error('assignment.invalid_review')
+  const contract=JSON.stringify({version:1,grantId:grant.grantId,assignmentId:grant.assignmentId,
+    reviewerAccountId:session.accountId,grantContractHash:await sha(enc.encode(detail.contract)),decision})
+  const signature=await sign(await importSigner(session.pkg.accountPkcs8),REVIEW_DOMAIN+contract)
+  same(session)
+  const receipt=await jsonApi<ReviewReceipt>(path+'/review','POST',{contract,signature})
+  same(session)
+  if(receipt.contract!==contract)throw Error('assignment.invalid_review')
+  return verifyReviewReceipt(receipt,detail.contract,session.pkg.accountSpki)
+}
+export async function readOutgoingMediaReview(row:OutgoingMediaGrant):Promise<MediaReviewDecision|null>{
+  const session=requireSession()
+  if(row.ownerAccountId!==session.accountId||!session.online)throw Error('assignment.invalid_review')
+  try{
+    const receipt=await jsonApi<ReviewReceipt>(URI+'/grants/'+encodeURIComponent(row.id)+'/review')
+    const peer=await pinnedPeer(row.recipientAccountId)
+    const result=await verifyReviewReceipt(receipt,row.contract,peer.accountSpki)
+    same(session)
+    return result
+  }catch(e){if(e instanceof Error&&e.message==='api.http_404')return null;throw e}
+}
+export async function readOwnMediaReview(row:ReceivedMediaGrant):Promise<MediaReviewDecision|null>{
+  const session=requireSession()
+  if(!await canReviewAssignmentGrant(row))return null
+  const path=URI+'/grants/'+encodeURIComponent(row.grantId)
+  try{
+    const detail=await jsonApi<RecipientDetail>(path)
+    const receipt=await jsonApi<ReviewReceipt>(path+'/review')
+    const grant=parseMediaGrantContract(JSON.parse(detail.contract))
+    const peer=await pinnedPeer(row.ownerAccountId)
+    if(grant.grantId!==row.grantId||grant.mediaId!==row.mediaId||grant.assignmentId!==row.assignmentId
+      ||grant.recipientAccountId!==session.accountId||grant.ownerAccountId!==row.ownerAccountId
+      ||!await verify(await importSpki(peer.accountSpki),(grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
+      throw Error('assignment.invalid_review')
+    const result=await verifyReviewReceipt(receipt,detail.contract,session.pkg.accountSpki)
+    same(session)
+    return result
+  }catch(e){if(e instanceof Error&&e.message==='api.http_404')return null;throw e}
+}

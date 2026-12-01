@@ -11,7 +11,7 @@ import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
   queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,queueCloudMediaRecipientGrant,
-  readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,
+  readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,readOutgoingMediaReview,type MediaReviewDecision,
 } from '../application/media-grants'
 import type {
   ReceivedMediaGrant,OutgoingMediaGrant,
@@ -103,6 +103,7 @@ const previewLabels:Record<PreviewField,string>={
   authorTeam:'Автор / команда',gps:'Геолокация',
   metadata:'Технические метаданные',
 }
+const reviews=ref<Record<string,MediaReviewDecision|'none'>>({})
 const busy=ref(false)
 const error=ref('')
 const status=ref('')
@@ -519,6 +520,16 @@ function openReceived(grant:ReceivedMediaGrant):void{
     status.value='Медиа расшифровано на устройстве'
   })
 }
+function checkReview(grant:OutgoingMediaGrant):void{
+  void action(async()=>{
+    const session=activeSession.value,epoch=identityEpoch
+    const result=await readOutgoingMediaReview(grant)
+    if(currentIdentity(session,epoch))reviews.value={...reviews.value,[grant.id]:result??'none'}
+  })
+}
+function supportsReview(grant:OutgoingMediaGrant):boolean{
+  try{return [4,5].includes(parseMediaGrantContract(JSON.parse(grant.contract)).version)}catch{return false}
+}
 function revoke(grantId:string):void{
   void action(async()=>{
     const session=activeSession.value,epoch=identityEpoch
@@ -560,7 +571,7 @@ watch(activeSession,(next,previous)=>{
   acknowledgedRecipient.value=false
   acknowledgedOwner.value=false
   recipientPeer.value=null;ownerPeer.value=null
-  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null
+  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null;reviews.value={}
   busy.value=false
   error.value=''
   status.value=''
@@ -758,7 +769,9 @@ onUnmounted(()=>{
         <code>{{ grant.id.slice(0,8) }} · {{ grant.state }}</code>
         <small>{{ grantScopeLabel(grant) }}</small>
         <small>{{ grant.recipientAccountId.slice(0,8) }}</small>
+        <small v-if="reviews[grant.id]">{{t(reviews[grant.id]==='approved'?'Принято куратором':reviews[grant.id]==='changes_requested'?'На доработку':'Решения пока нет')}}</small>
       </div>
+      <button v-if="supportsReview(grant)" type="button" :disabled="busy" @click="checkReview(grant)">{{t('Решение куратора')}}</button>
       <button v-if="grant.state==='sent'" type="button"
         :disabled="busy" @click="revoke(grant.id)">Отозвать медиа</button>
     </div>

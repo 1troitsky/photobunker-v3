@@ -4,7 +4,7 @@ import {activeSession} from '../../identity/application/session'
 import {sameSessionDevice} from '../../identity/application/session-device'
 import {jsonApi} from '../../identity/infrastructure/api'
 import {inspectPeer,confirmPeer} from '../../sharing/key-directory'
-import {listReceivedMediaGrantPage,readReceivedMediaGrant,type ReceivedMediaGrant} from '../../media/application/media-grants'
+import {listReceivedMediaGrantPage,readReceivedMediaGrant,canReviewAssignmentGrant,submitAssignmentMediaReview,readOwnMediaReview,type MediaReviewDecision,type ReceivedMediaGrant} from '../../media/application/media-grants'
 import {listReceivedPhotoGrantPage,readReceivedPhoto,readReceivedPhotoMetadata,type RecipientPhoto} from '../../sharing/grant-flow'
 import {appendReceivedPage,validMediaGrant,validPhotoGrant,receivedKey,filterReceivedFiles,type ReceivedFile} from '../application/received-files'
 import type {CatalogFilter,CatalogView} from '../application/catalog'
@@ -23,6 +23,7 @@ const more=computed(()=>photoCursor.value!==null||mediaCursor.value!==null)
 const selected=ref<ReceivedFile|null>(null),dialog=ref<HTMLDialogElement|null>(null)
 const url=ref(''),name=ref(''),description=ref(''),reading=ref(false),readError=ref('')
 const fingerprint=ref(''),agreed=ref(false)
+const reviewAllowed=ref(false),reviewBusy=ref(false),reviewError=ref(''),reviewDecision=ref<MediaReviewDecision|null>(null)
 let epoch=0,readEpoch=0,disposed=false,opener:HTMLElement|null=null
 function live(session:typeof activeSession.value,token:number):boolean{
   return !disposed&&token===epoch&&sameSessionDevice(session,activeSession.value)&&!!activeSession.value?.online&&navigator.onLine
@@ -32,7 +33,7 @@ function clearPlaintext():void{
     dialog.value?.querySelectorAll('video,audio').forEach(node=>(node as HTMLMediaElement).pause())
     URL.revokeObjectURL(url.value)
   }
-  url.value='';name.value='';description.value=''
+  url.value='';name.value='';description.value='';reviewAllowed.value=false;reviewBusy.value=false;reviewError.value='';reviewDecision.value=null
 }
 function close(restore=true):void{
   ++readEpoch;clearPlaintext()
@@ -103,6 +104,13 @@ async function read(row:ReceivedFile,confirm=false):Promise<void>{
     }
     if(!readingCurrent(row,session,token))return
     name.value=fileName;description.value=desc;url.value=URL.createObjectURL(blob)
+    if(row.protocol==='media'&&row.grant.assignmentId){
+      try{
+        const allowed=await canReviewAssignmentGrant(row.grant)
+        const decision=allowed?await readOwnMediaReview(row.grant):null
+        if(readingCurrent(row,session,token)){reviewAllowed.value=allowed;reviewDecision.value=decision}
+      }catch{/* no authenticated review authority */}
+    }
   }catch(e){if(readingCurrent(row,session,token))readError.value=e instanceof Error?e.message:'browser.received_unavailable'}
   finally{if(token===readEpoch)reading.value=false}
 }
@@ -112,6 +120,16 @@ async function open(row:ReceivedFile,event:MouseEvent):Promise<void>{
   await nextTick()
   if(dialog.value&&!dialog.value.open)dialog.value.showModal()
   await read(row)
+}
+async function decide(decision:MediaReviewDecision):Promise<void>{
+  const row=selected.value,session=activeSession.value,token=readEpoch
+  if(!row||row.protocol!=='media'||!reviewAllowed.value||reviewBusy.value||reviewDecision.value||!url.value)return
+  if(!window.confirm(t('Подписать окончательное решение по этому переданному файлу?')))return
+  reviewBusy.value=true;reviewError.value=''
+  try{const result=await submitAssignmentMediaReview(row.grant,decision)
+    if(readingCurrent(row,session,token))reviewDecision.value=result
+  }catch(e){if(readingCurrent(row,session,token))reviewError.value=e instanceof Error?e.message:'assignment.invalid_review'}
+  finally{if(readingCurrent(row,session,token))reviewBusy.value=false}
 }
 const previewOnly=computed(()=>selected.value?.protocol==='media'&&selected.value.grant.scope==='preview_read')
 async function recheck():Promise<void>{
@@ -185,7 +203,16 @@ const label=(row:ReceivedFile)=>row.protocol==='media'&&row.grant.scope==='previ
         <video v-else-if="selected.type==='video'" :src="url" controls playsinline preload="metadata" data-testid="received-video"/>
         <audio v-else :src="url" controls preload="metadata" data-testid="received-audio"/>
         <p v-if="description">{{description}}</p>
-        <small>{{ t('Полученный файл доступен только для просмотра в этом интерфейсе.') }}</small>
+        <section v-if="reviewAllowed" class="review-actions" data-testid="assignment-curator-review">
+          <strong>{{t('Решение куратора')}}</strong>
+          <p v-if="reviewDecision" role="status">{{t(reviewDecision==='approved'?'Принято куратором':'На доработку')}}</p>
+          <template v-else>
+            <button type="button" :disabled="reviewBusy" @click="decide('approved')">{{t('Принять материал')}}</button>
+            <button type="button" :disabled="reviewBusy" @click="decide('changes_requested')">{{t('На доработку')}}</button>
+          </template>
+          <p v-if="reviewError" role="alert">{{t(reviewError)}}</p>
+        </section>
+        <small v-else>{{ t('Полученный файл доступен только для просмотра в этом интерфейсе.') }}</small>
       </template>
     </dialog>
   </section>
@@ -206,6 +233,7 @@ const label=(row:ReceivedFile)=>row.protocol==='media'&&row.grant.scope==='previ
 .received-glyph{display:grid;place-items:center;background:var(--ui-control);width:48px;height:48px;border-radius:12px;flex:none}
 .received-rows.grid .received-row{flex-direction:column;align-items:flex-start;padding:12px}
 .received-dialog{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,560px);max-height:85dvh;max-width:100%;padding:18px 16px calc(20px + env(safe-area-inset-bottom,0px));background:var(--ui-bg);color:var(--ui-text);border:0;border-radius:24px 24px 0 0;overflow:auto}
+.review-actions{display:grid;gap:8px;margin:12px 0}
 .received-dialog::backdrop{background:#0009}
 .received-dialog img,.received-dialog video{display:block;max-width:100%;max-height:60dvh;margin:12px auto;object-fit:contain}
 .received-dialog img.tiny{width:80px;height:80px;image-rendering:auto}
