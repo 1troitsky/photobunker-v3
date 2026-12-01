@@ -58,3 +58,23 @@ a.sheet-button,a.assignment-row{text-decoration:none}
 @media (prefers-reduced-motion:no-preference) {
   .approved-contacts .item-main { transition:opacity 120ms ease-out; }
 }
+
+/* Native secondary people surfaces — existing team and contact operations. */
+.approved-contacts.content{padding:12px 16px 24px}
+.page-heading h1{font-size:24px}
+.page-heading p,.section-head small{font-size:14px}
+.heading-action{min-height:44px;border-radius:22px;font-size:15px}
+.main-tabs{border:0;gap:5px;margin-bottom:12px}
+.main-tabs button{min-height:44px;font-size:17px;border:0;border-radius:22px}
+.main-tabs button.active{background:var(--ui-control);color:var(--ui-text)}
+.section-head strong{font-size:18px}
+.item-list{gap:0}
+.team-card,.person-row{background:transparent;border:0;border-radius:0;border-bottom:1px solid var(--ui-border);padding:13px 0;min-height:68px}
+.person-row.selected-row{background:var(--ui-accent-soft)}
+.person-row .person-avatar,.team-card .team-avatar{width:52px;height:52px;flex:0 0 52px;border-radius:50%;font-size:18px}
+.item-main strong,.person-text strong{font-size:18px}
+.item-main small,.person-text small,.item-sub span:last-child{font-size:14px}
+.icon-more,.back-link{width:44px;height:44px;min-width:44px;border-radius:50%}
+.icon-more svg,.back-link svg{width:24px;height:24px}
+.dialog-sheet{border-radius:30px 30px 0 0}
+.dialog-heading strong{font-size:21px}
