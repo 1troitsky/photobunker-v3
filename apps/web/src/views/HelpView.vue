@@ -1,14 +1,43 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
+import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import HelpCenter from '../features/help/ui/HelpCenter.vue'
 import type { HelpLocale } from '../features/help/domain/help-content'
 import {brand} from '../config/brand'
 
 const router = useRouter()
 const route = useRoute()
-const helpPage = computed(() => route.query.section === 'terms' ? 'terms' : 'home')
-const locale = ref<HelpLocale>('ru')
+defineOptions({name:'HelpView'})
+const lease=dockTabMemory.lease()
+const requestedPage=(): 'terms'|'home' => route.query.section==='terms'?'terms':'home'
+const helpPage=ref<'terms'|'home'>(requestedPage())
+const locale=ref<HelpLocale>('ru')
+const childEpoch=ref(0)
+let retained=false
+let savedScroll=0
+let active=true
+watch(()=>[route.path,route.query.section],()=>{
+  if(active&&route.path==='/settings/help')helpPage.value=requestedPage()
+})
+onBeforeRouteLeave((to,from)=>{
+  retained=dockTabMemory.valid(lease)&&dockTabMemory.isSwitch(from,to)
+  savedScroll=retained?dockScrollTop():0
+})
+onDeactivated(()=>{
+  active=false
+  if(!retained){locale.value='ru';helpPage.value='home';childEpoch.value++}
+})
+onActivated(()=>{
+  active=true
+  if(route.path!=='/settings/help')return
+  if(!retained){helpPage.value=requestedPage();return}
+  // Reopening a suspended Help tab preserves its own internal FAQ stack,
+  // search and support form, independent of the global route query.
+  if(helpPage.value!==requestedPage())helpPage.value=requestedPage()
+  else void nextTick(()=>{if(active&&dockTabMemory.valid(lease)&&route.path==='/settings/help')restoreDockScroll(savedScroll)})
+  retained=false
+})
 function leaveHelp(): void { void router.push('/settings') }
 </script>
 
@@ -23,7 +52,7 @@ function leaveHelp(): void { void router.push('/settings') }
       <button type="button" :aria-pressed="locale==='en'"
         data-testid="help-language-en" @click="locale='en'">English</button>
     </nav>
-    <HelpCenter :key="locale+helpPage" :locale="locale" :initial-page="helpPage" @back="leaveHelp"/>
+    <HelpCenter :key="locale+helpPage+childEpoch" :locale="locale" :initial-page="helpPage" @back="leaveHelp"/>
   </section>
 </template>
 
