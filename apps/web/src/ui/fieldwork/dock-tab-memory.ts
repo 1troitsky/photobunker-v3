@@ -113,3 +113,41 @@ export function restoreDockScroll(top:number):void{
   const main=document.querySelector<HTMLElement>('.shell-main')
   if(main)main.scrollTop=Math.max(0,top)
 }
+
+/** Restore progressively as encrypted local data renders, not after all HTTP
+ * requests finish. User interaction cancels pending restoration immediately. */
+export function beginDockScrollRestore(top:number,isCurrent:()=>boolean){
+  const main=document.querySelector<HTMLElement>('.shell-main')
+  let stopped=false
+  let observer:ResizeObserver|undefined
+  const target=Number.isFinite(top)?Math.max(0,top):0
+  function stop():void{
+    if(stopped)return
+    stopped=true
+    observer?.disconnect()
+    main?.removeEventListener('pointerdown',stop,true)
+    main?.removeEventListener('touchstart',stop,true)
+    main?.removeEventListener('wheel',stop,true)
+    document.removeEventListener('keydown',stop,true)
+  }
+  function attempt():void{
+    if(stopped)return
+    if(!main?.isConnected||!isCurrent()){stop();return}
+    const max=Math.max(0,main.scrollHeight-main.clientHeight)
+    main.scrollTop=Math.min(target,max)
+    if(max>=target)stop()
+  }
+  if(main){
+    main.addEventListener('pointerdown',stop,true)
+    main.addEventListener('touchstart',stop,{capture:true,passive:true})
+    main.addEventListener('wheel',stop,{capture:true,passive:true})
+    document.addEventListener('keydown',stop,true)
+    if(typeof ResizeObserver!=='undefined'){
+      observer=new ResizeObserver(attempt)
+      observer.observe(main)
+      for(const child of Array.from(main.children))observer.observe(child)
+    }
+    attempt()
+  }
+  return {cancel:stop,finish:()=>{attempt();stop()}}
+}
