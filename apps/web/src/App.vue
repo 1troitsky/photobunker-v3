@@ -33,7 +33,7 @@ watch([tabMemoryAllowed,activeSession],([allowed,session],previous)=>{
     dockTabMemory.clear();discardBrowserReturnContext()
   }
   dockTabMemory.setEnabled(allowed)
-  if(allowed&&(!previous?.[0]||!sameSessionDevice(session,previous[1])))dockTabMemory.record({path:route.path,fullPath:route.fullPath})
+  if(allowed&&(!previous?.[0]||!sameSessionDevice(session,previous[1]??null)))dockTabMemory.record({path:route.path,fullPath:route.fullPath})
 },{immediate:true,flush:'sync'})
 watch(()=>({path:route.path,fullPath:route.fullPath}),(to,from)=>{
   dockTabMemory.record(to,from)
