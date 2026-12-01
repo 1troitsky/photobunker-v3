@@ -145,9 +145,7 @@ test('Dock suspends unsaved Appearance and Profile drafts without saving or losi
   await settings.click()
   await expect(page).toHaveURL(/\/settings$/)
 
-  await page.getByTestId('settings-own-profile').click()
-  // Existing real profile route, not a test-only component.
-  await page.locator('a[href="/settings/profile/edit"]').first().click()
+  await page.getByTestId('settings-nav-profile-edit').click()
   await page.getByTestId('profile-name').fill('Suspended profile')
   await assignments.click()
   await expect(page).toHaveURL(/\/assignments$/)
