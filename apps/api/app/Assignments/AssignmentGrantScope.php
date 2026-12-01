@@ -132,12 +132,12 @@ final class AssignmentGrantScope
 
     /** Viewing is not submission authority. Verify the signed invite role
      * before admitting a read-only member to an explicit owner grant. */
-    public static function requireViewingMember(string $assignmentId,string $ownerId,string $recipientId):void
+    public static function requireViewingMember(string $assignmentId,string $ownerId,string $recipientId):string
     {
         $invite=DB::table('assignment_invites_v1 as i')
             ->where('i.assignment_id',$assignmentId)->where('i.owner_account_id',$ownerId)
             ->where('i.recipient_account_id',$recipientId)->where('i.state','accepted')
-            ->whereIn('i.role',['contributor','viewer'])
+            ->whereIn('i.role',['contributor','viewer','curator'])
             ->whereNotExists(static function($rev){
                 $rev->selectRaw('1')->from('assignment_member_removals_v1 as rm')
                     ->whereColumn('rm.invite_id','i.id');
@@ -154,6 +154,7 @@ final class AssignmentGrantScope
             &&($signed['recipientAccountId']??null)===$recipientId
             &&hash_equals($invite->contract_hash,hash('sha256',$invite->contract_json))
             &&P::verify($spki,"pb3.assignment-invite.v1\n".$invite->contract_json,$invite->owner_signature),410);
+        return $invite->role;
     }
 
     public static function requireReadable(?string $assignmentId):void

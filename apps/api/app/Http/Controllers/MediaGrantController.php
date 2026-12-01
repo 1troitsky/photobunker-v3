@@ -335,6 +335,63 @@ final class MediaGrantController extends Controller
         ]);
     }
 
+    /** A decision is an immutable signed annotation of one explicitly
+     * shared asset, never a mutation of its bytes or assignment progress. */
+    public function review(Request $request,string $grantId)
+    {
+        $this->sync->origin($request);
+        P::uuid($grantId);
+        [$actor]=$this->sync->actor($request);
+        $body=P::exact($request->json()->all(),['contract','signature']);
+        abort_unless(is_string($body['contract'])&&strlen($body['contract'])<=2048
+            &&is_string($body['signature']),422);
+        try{$c=json_decode($body['contract'],true,8,JSON_THROW_ON_ERROR);}
+        catch(\Throwable){abort(422);}
+        abort_unless(is_array($c)&&!array_is_list($c),422);
+        P::exact($c,['version','grantId','assignmentId','reviewerAccountId','grantContractHash','decision']);
+        abort_unless($c['version']===1&&$c['grantId']===$grantId
+            &&$c['reviewerAccountId']===$actor->id
+            &&in_array($c['decision'],['approved','changes_requested'],true)
+            &&is_string($c['grantContractHash'])&&preg_match('/^[a-f0-9]{64}$/D',$c['grantContractHash'])===1
+            &&json_encode($c,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)===$body['contract'],422);
+        P::uuid($c['assignmentId']);
+        abort_unless(P::verify($actor->account_spki,"pb3.assignment-media-review.v1\n".$body['contract'],$body['signature']),401);
+        return DB::transaction(function()use($request,$grantId,$actor,$c,$body){
+            // Serialize with removal/policy changes and grant revocation.
+            $a=DB::table('assignment_records_v1')->where('id',$c['assignmentId'])->lockForUpdate()->first();
+            abort_unless($a,404);
+            $locked=DB::table('media_recipient_grants_v1')->where('id',$grantId)->lockForUpdate()->first();
+            abort_unless($locked&&$locked->recipient_account_id===$actor->id,404);
+            $g=$this->recipientGrant($request,$grantId);
+            abort_unless($g->assignment_id===$a->id&&$g->owner_account_id===$a->owner_account_id
+                &&in_array(json_decode($g->contract_json,true)['version']??null,[4,5],true)
+                &&hash_equals($g->contract_hash,$c['grantContractHash']),409);
+            abort_unless(AScope::requireViewingMember($a->id,$a->owner_account_id,$actor->id)==='curator',403);
+            $previous=DB::table('assignment_media_reviews_v1')->where('grant_id',$grantId)->first();
+            if($previous){
+                abort_unless($previous->contract_json===$body['contract'],409);
+                return $this->sync->json(['contract'=>$previous->contract_json,'signature'=>$previous->reviewer_signature]);
+            }
+            DB::table('assignment_media_reviews_v1')->insert([
+                'grant_id'=>$grantId,'assignment_id'=>$a->id,'reviewer_account_id'=>$actor->id,
+                'contract_json'=>$body['contract'],'reviewer_signature'=>$body['signature'],'created_at'=>now(),
+            ]);
+            return $this->sync->json($body,201);
+        },3);
+    }
+
+    public function showReview(Request $request,string $grantId)
+    {
+        P::uuid($grantId);
+        [$actor]=$this->sync->actor($request);
+        $g=DB::table('media_recipient_grants_v1')->where('id',$grantId)->first();
+        abort_unless($g&&in_array($actor->id,[$g->owner_account_id,$g->recipient_account_id],true),404);
+        $row=DB::table('assignment_media_reviews_v1')->where('grant_id',$grantId)->first();
+        abort_unless($row,404);
+        // Historical receipt only: does not restore expired/revoked media access.
+        return $this->sync->json(['contract'=>$row->contract_json,'signature'=>$row->reviewer_signature]);
+    }
+
     public function revoke(Request $request,string $grantId)
     {
         $this->sync->origin($request);

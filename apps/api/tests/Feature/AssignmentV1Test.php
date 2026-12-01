@@ -2253,13 +2253,18 @@ final class AssignmentV1Test extends TestCase
         $this->assertAssignmentStillPreview('photo','viewer');
     }
 
+    public function test_curator_can_review_explicit_grant_without_submission_authority():void
+    {
+        $this->assertAssignmentStillPreview('photo','curator');
+    }
+
     private function assertAssignmentStillPreview(string $sourceKind,string $role='contributor'):void
     {
         $this->createAssignment();$invite=$this->invite($role);$this->accept($invite);
-        if($role==='viewer'){
+        if($role!=='contributor'){
             $this->as('recipient');
             $this->getJson('/assignments/v1')->assertOk()->assertJsonPath('items.0.assignmentId',$this->assignmentId);
-            $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role','viewer');
+            $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role',$role);
             $asset=$this->mediaAndGrant('photo');
             $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',
                 $this->signedP2PhotoSubmit($asset))->assertForbidden();
@@ -2311,6 +2316,25 @@ final class AssignmentV1Test extends TestCase
         $send($grant)->assertCreated();
         $send($grant)->assertOk()->assertJsonPath('unchanged',true);
         $this->as('recipient');
+        $reviewUrl=$url.'/'.$grant['grantId'].'/review';
+        $decision=[
+            'version'=>1,'grantId'=>$grant['grantId'],'assignmentId'=>$a->id,
+            'reviewerAccountId'=>$recipient,
+            'grantContractHash'=>hash('sha256',$this->signed('owner','pb3.media-grant.v4',$grant)['contract']),
+            'decision'=>'approved',
+        ];
+        $review=$this->signed('recipient','pb3.assignment-media-review.v1',$decision);
+        if($role==='curator'){
+            $this->postJson($reviewUrl,$review)->assertCreated();
+            $this->postJson($reviewUrl,$review)->assertOk();
+            $this->postJson($reviewUrl,$this->signed('recipient','pb3.assignment-media-review.v1',
+                [...$decision,'decision'=>'changes_requested']))->assertConflict();
+            $this->as('owner');
+            $this->getJson($reviewUrl)->assertOk()->assertJsonPath('contract',$review['contract']);
+            $this->as('outsider');$this->getJson($reviewUrl)->assertNotFound();
+            $this->as('recipient');
+        }else{$this->postJson($reviewUrl,$review)->assertForbidden();}
+
         $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(1,'items')
             ->assertJsonPath('items.0.scope','preview_read')->assertJsonPath('items.0.mediaId',$preview['id']);
         $this->getJson($url.'/'.$grant['grantId'])->assertOk()->assertJsonPath('mediaId',$preview['id']);

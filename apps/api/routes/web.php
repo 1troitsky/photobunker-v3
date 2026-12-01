@@ -138,6 +138,8 @@ Route::prefix('media-shares/v1')->middleware('throttle:pb3-media')->group(functi
         ->whereUuid('grantId');
     Route::get('/grants/{grantId}/chunks/{chunkId}',[MediaGrantController::class,'read'])
         ->whereUuid('grantId')->whereUuid('chunkId');
+    Route::get('/grants/{grantId}/review',[MediaGrantController::class,'showReview'])->whereUuid('grantId');
+    Route::post('/grants/{grantId}/review',[MediaGrantController::class,'review'])->whereUuid('grantId');
     Route::post('/grants/{grantId}/revoke',[MediaGrantController::class,'revoke'])
         ->whereUuid('grantId');
 });
