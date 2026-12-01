@@ -431,3 +431,114 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     await expect(recipient.getByTestId('assignment-curator-review')).toHaveCount(0)
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
+
+test('Contributor report v6: three identities, signed curator decision and owner receipt',async({browser})=>{
+  test.setTimeout(240000)
+  const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
+  const [owner,contributor,curator]=await Promise.all(contexts.map(c=>c.newPage()))
+  async function enroll(page:Page){
+    await page.goto('/settings')
+    await page.getByRole('button',{name:'Создать ключ'}).click()
+    await page.getByLabel('Я сохранил ключ восстановления').check()
+    await page.getByRole('button',{name:'Завершить регистрацию'}).click()
+    await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    return page.evaluate(async()=>{
+      const s=await import('/src/features/identity/application/session.ts')
+      await s.reauthenticate()
+      const k=await import('/src/features/sharing/key-directory.ts')
+      return {id:s.requireSession().accountId,fingerprint:(await k.ensureOwnExchangeKey()).directory.safetyFingerprint}
+    })
+  }
+  try{
+    const O=await enroll(owner),C=await enroll(contributor),R=await enroll(curator)
+    for(const [page,peers] of [[owner,[C,R]],[contributor,[O,R]],[curator,[O,C]]] as const)
+      await page.evaluate(async peers=>{
+        const k=await import('/src/features/sharing/key-directory.ts')
+        for(const peer of peers)await k.confirmPeer(peer.id,peer.fingerprint)
+      },peers)
+    const assignmentId=await owner.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const id=await a.queueAssignmentCreation({title:'Three account report',instructions:'',photoGoal:1})
+      await a.flushAssignmentOutbox();return id
+    })
+    await expect.poll(()=>owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id)
+    },assignmentId)).toBe(true)
+    await owner.evaluate(async({id,c,r})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.queueAssignmentInvitation(id,c,'contributor')
+      await a.queueAssignmentInvitation(id,r,'curator')
+      await a.flushAssignmentOutbox()
+    },{id:assignmentId,c:C.id,r:R.id})
+    for(const page of [contributor,curator]){
+      await expect.poll(()=>page.evaluate(async id=>{
+        const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+        return (await a.listAssignmentInvites()).some(x=>x.assignmentId===id)
+      },assignmentId),{timeout:30000}).toBe(true)
+      await page.evaluate(async id=>{
+        const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+        await a.queueAssignmentAcceptance((await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!)
+        await a.flushAssignmentOutbox()
+      },assignmentId)
+    }
+    await expect.poll(()=>owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentParticipants(id)).filter(x=>x.state==='accepted').length
+    },assignmentId),{timeout:30000}).toBe(2)
+    const media=await contributor.evaluate(async()=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120
+      const ctx=canvas.getContext('2d')!;ctx.fillStyle='#124456';ctx.fillRect(0,0,160,120)
+      const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('jpeg_failed')),'image/jpeg'))
+      return m.enqueueEncryptedMedia(new File([blob],'REPORT.jpg',{type:'image/jpeg'}))
+    })
+    await expect.poll(()=>contributor.evaluate(async id=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      await m.flushMediaOutbox()
+      return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.state
+    },media),{timeout:45000}).toBe('synced')
+    const parent=await contributor.evaluate(async({id,media,owner})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const p=await import('/src/features/assignments/application/media-submission-preflight.ts')
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const checked=await p.preflightAssignmentMediaGrant(id,media,owner)
+      const grant=await g.queueMediaRecipientGrant(media,owner,id,checked.grantExpiresAtCap)
+      await a.queueAssignmentMediaSubmission(id,media,grant)
+      await g.flushMediaGrants();await a.flushAssignmentOutbox();return grant
+    },{id:assignmentId,media,owner:O.id})
+    await expect.poll(()=>contributor.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+      return (await a.listAssignmentOperations()).some(x=>x.kind==='media-submit'&&x.state==='sent')
+    }),{timeout:30000}).toBe(true)
+    const child=await contributor.evaluate(async({id,media,curator})=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const grant=await g.queueContributorCuratorGrant(id,media,curator)
+      await g.flushMediaGrants();return grant
+    },{id:assignmentId,media,curator:R.id})
+    await expect.poll(()=>contributor.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      await g.flushMediaGrants();return (await g.listOutgoingMediaGrants()).find(x=>x.id===id)?.state
+    },child),{timeout:30000}).toBe('sent')
+    await curator.goto('/browser?assignmentId='+assignmentId)
+    await curator.getByTestId('browser-received-'+child).click({timeout:30000})
+    const review=curator.getByTestId('assignment-curator-review')
+    await expect(review).toBeVisible({timeout:30000})
+    curator.once('dialog',d=>d.accept())
+    await review.getByRole('button',{name:'На доработку',exact:true}).click()
+    await expect(review.getByRole('status')).toHaveText('На доработку',{timeout:30000})
+    const result=await owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const page=await a.listAssignmentMediaSubmissions(id)
+      return {count:page.items.length,reviews:await g.listOwnerReportReviews(id,page.items[0]!)}
+    },assignmentId)
+    expect(result).toEqual({count:1,reviews:[{grantId:child,reviewerAccountId:R.id,decision:'changes_requested'}]})
+    await contributor.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      await g.revokeMediaGrant(id)
+    },parent)
+    await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,child)).toBe(410)
+  }finally{await Promise.all(contexts.map(c=>c.close()))}
+})
