@@ -1,4 +1,8 @@
 import type {CatalogFilter,CatalogSort,CatalogView} from '../../features/browser/application/catalog'
+import type {DockId} from './dock-preferences'
+import type {LaunchPage} from './appearance-preferences'
+import type {VisualPreferences} from './visual-preferences'
+import type {Profile} from '../../features/profile/application/local-profile'
 
 const roots=['/assignments','/browser','/camera','/contacts','/settings','/notifications','/messages'] as const
 export type DockRoot=typeof roots[number]
@@ -21,6 +25,8 @@ type ViewState={
   contacts:{route:string;query:string;teamId:string|null;contactId:string|null;scrollTop:number}
   notifications:{tab:'all'|'unread';expanded:string|null;scrollTop:number}
   camera:{route:string;mode:'photo'|'video'|'audio'}
+  appearance:{route:string;dock:DockId[];launch:LaunchPage;visual:VisualPreferences;baseline:string;scrollTop:number}
+  profileEdit:{draft:Profile;baseline:Profile;scrollTop:number}
 }
 
 /** Tab-local UI memory only. No DOM, decrypted files, ACL proof, draft
@@ -30,8 +36,10 @@ export function createDockTabMemory(){
   const views:Partial<ViewState>={}
   let enabled=false
   let generation=0
+  let switchIntent:{from:string;to:string;generation:number}|null=null
   function clear():void{
     generation++
+    switchIntent=null
     stacks.clear()
     for(const key of Object.keys(views) as (keyof ViewState)[])delete views[key]
   }
@@ -70,6 +78,16 @@ export function createDockTabMemory(){
     if(!stack||stack.at(-1)?.fullPath!==route.fullPath)return null
     return stack.at(-2)?.fullPath??null
   }
+  function beginSwitch(from:TabRoute,to:TabRoute):()=>void{
+    const source=dockRoot(from.path),target=dockRoot(to.path)
+    if(!enabled||!source||!target||source===target)return ()=>{}
+    const intent={from:from.fullPath,to:to.fullPath,generation}
+    switchIntent=intent
+    return ()=>{if(switchIntent===intent)switchIntent=null}
+  }
+  function isSwitch(from:TabRoute,to:TabRoute):boolean{
+    return enabled&&switchIntent?.generation===generation&&switchIntent.from===from.fullPath&&switchIntent.to===to.fullPath
+  }
   function lease():number{return generation}
   function valid(token:number):boolean{return enabled&&token===generation}
   function save<K extends keyof ViewState>(token:number,key:K,state:ViewState[K]):void{
@@ -78,7 +96,13 @@ export function createDockTabMemory(){
   function read<K extends keyof ViewState>(token:number,key:K):ViewState[K]|undefined{
     return valid(token)?views[key]:undefined
   }
-  return {clear,setEnabled,record,destination,parent,lease,valid,save,read}
+  function take<K extends keyof ViewState>(token:number,key:K):ViewState[K]|undefined{
+    if(!valid(token))return undefined
+    const state=views[key]
+    delete views[key]
+    return state
+  }
+  return {clear,setEnabled,record,destination,parent,lease,valid,save,read,take,beginSwitch,isSwitch}
 }
 export const dockTabMemory=createDockTabMemory()
 
