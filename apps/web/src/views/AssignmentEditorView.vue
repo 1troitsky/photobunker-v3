@@ -10,7 +10,7 @@ import { activeSession } from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
 import {
   flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
-  getCachedAssignmentForEdit, getServerAssignmentForEdit,ownerPhotoReplacementAvailable,
+  getCachedAssignmentForEdit, getServerAssignmentForEdit,ownerPhotoReplacementAvailable,ownerRetentionDeletionAvailable,
   queueAssignmentInvitation, queueAssignmentMemberRemoval, changeAssignmentMemberRole, queueAssignmentPolicyChange,
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
   queueAssignmentScheduleChange,signedAssignmentSchedule,
@@ -61,19 +61,19 @@ const restoringDraft=ref(!!suspendedEdit)
 function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
 const activeTab=ref<Tab>(suspendedEdit?'main':requestedTab())
 const draft=reactive<EditorDraft>(blankEditorDraft())
-const replacementAvailable=ref(false)
+const replacementAvailable=ref(false),retentionDeletionAvailable=ref(false)
 watch(activeSession,async(session,_,cleanup)=>{
   let canceled=false;cleanup(()=>{canceled=true})
-  replacementAvailable.value=false
+  replacementAvailable.value=false;retentionDeletionAvailable.value=false
   if(!session?.online)return
-  try{const value=await ownerPhotoReplacementAvailable();if(!canceled)replacementAvailable.value=value}catch{/* disabled until checked */}
+  try{const [value,deletion]=await Promise.all([ownerPhotoReplacementAvailable(),ownerRetentionDeletionAvailable()]);if(!canceled){replacementAvailable.value=value;retentionDeletionAvailable.value=deletion}}catch{/* disabled until checked */}
 },{immediate:true})
 watch([()=>draft.allowEdit,()=>draft.photo],([allowed,photo])=>{if(!allowed||!photo)draft.replaceOriginal=false})
 const scheduleDraft=reactive<ScheduleEditorDraft>({
   startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
 })
 const retentionDraft=reactive<RetentionDraft>({
-  filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+  filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
 })
 const publicPolicy=ref(defaultAssignmentPublicPolicy())
 const previewBaseline=ref('')
@@ -500,6 +500,10 @@ async function save():Promise<void>{
       ?buildEditorRetention(retentionDraft,previousRetention,
         (schedule??previousSchedule).endsAt)
       :null
+    if(retention?.deleteOriginals&&!previousRetention.deleteOriginals){
+      if(!retentionDeletionAvailable.value)throw Error('assignment.retention_deletion_disabled')
+      if(!window.confirm(t('После указанного срока собственные файлы без зависимостей будут необратимо удалены. Продолжить?')))return
+    }
     const effectiveRetention=retention??previousRetention
     const desiredEnd=(schedule??previousSchedule).endsAt
     if(desiredEnd!==null
@@ -696,7 +700,7 @@ watch(activeSession,(next,previous)=>{
       startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
     })
     Object.assign(retentionDraft,{
-      filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+      filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
     })
     peerReset()
     resetPreview()
@@ -724,7 +728,7 @@ watch(assignmentId,()=>{
     startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
   })
   Object.assign(retentionDraft,{
-    filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+    filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
   })
   peerReset()
   resetPreview()
@@ -893,7 +897,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="nested-block" v-show="filesEnabled"><label class="field">{{ t('Доступ к файлам до') }}<input type="datetime-local" name="removeFilesAt" v-model="retentionDraft.filesDate" :disabled="!editable||busy"><small class="hint">{{ t('Если окончание не задано, эта дата учитывается при расчёте срока завершения.') }}</small></label></div>
 <label class="rule-row"><span><strong>{{ t('Закрыть доступ к заданию') }}</strong><small>{{ t('По умолчанию — никогда') }}</small></span><input class="switch" type="checkbox" role="switch" name="autoAssignment" v-model="retentionDraft.assignmentEnabled" :disabled="!editable||busy"></label>
 <div class="nested-block" v-show="assignmentEnabled"><label class="field">{{ t('Доступ к заданию до') }}<input type="datetime-local" name="removeAssignmentAt" v-model="retentionDraft.assignmentDate" :disabled="!editable||busy"><small class="hint">{{ t('Если окончание не задано, эта дата учитывается при расчёте срока завершения.') }}</small></label>
-<p class="hint">{{ t('Окончание доступа не удаляет личные оригиналы участников.') }}</p>
+<label class="rule-row"><span><strong>{{t('Удалить собственные файлы после окончания доступа к заданию')}}</strong><small>{{t('Только собственные файлы P2 без других зависимостей. Файлы участников и защищённые оригиналы сохраняются.')}}</small></span><input class="switch" type="checkbox" role="switch" name="removeFiles" v-model="retentionDraft.deleteOriginals" :disabled="busy||(!retentionDeletionAvailable&&!retentionDraft.deleteOriginals)||!editable"></label><p v-if="!retentionDeletionAvailable" class="hint">{{t('Автоматическое удаление отключено на сервере.')}}</p><p class="hint">{{ t('Окончание доступа не удаляет личные оригиналы участников.') }}</p>
 </div></div>
 </section>
 <section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">

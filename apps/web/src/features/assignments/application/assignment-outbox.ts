@@ -627,12 +627,13 @@ async function verifyScheduleHistory(item:AssignmentListing,spki:string):Promise
 export type AssignmentRetention={
   filesAccessUntil:number|null
   assignmentAccessUntil:number|null
-  deleteOriginals:false
+  deleteOriginals:boolean
 }
 export function validAssignmentRetention(value:AssignmentRetention):boolean{
   return (value.filesAccessUntil===null||validScheduleTime(value.filesAccessUntil))
     &&(value.assignmentAccessUntil===null||validScheduleTime(value.assignmentAccessUntil))
-    &&value.deleteOriginals===false
+    &&typeof value.deleteOriginals==='boolean'
+    &&(!value.deleteOriginals||value.assignmentAccessUntil!==null)
     &&(value.filesAccessUntil===null||value.assignmentAccessUntil===null
       ||value.assignmentAccessUntil>=value.filesAccessUntil)
 }
@@ -684,6 +685,7 @@ function parseRetentionEvent(raw:string):Record<string,unknown>{
     ||JSON.stringify(e)!==raw
     ||typeof e.operationId!=='string'
     ||!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(e.operationId)
+    ||![1,2].includes(Number(e.version))||(e.version===1&&e.deleteOriginals!==false)
     ||!validAssignmentRetention(e as AssignmentRetention))
     throw Error('assignment.retention_not_authenticated')
   return e
@@ -694,14 +696,14 @@ async function verifyRetentionEvent(
 ):Promise<void>{
   const e=parseRetentionEvent(raw)
   const rootHash=hex(await digest(new TextEncoder().encode(item.policyContract)))
-  if(e.version!==1||e.assignmentId!==item.assignmentId
+  if((e.version!==1&&e.version!==2)||e.assignmentId!==item.assignmentId
     ||e.ownerAccountId!==item.ownerAccountId
     ||e.rootPolicyHash!==rootHash
     ||e.previousRetentionHash!==previousHash
     ||e.fromRetentionRevision!==from
     ||e.toRetentionRevision!==from+1
     ||!await verify(await importSpki(spki),
-      'pb3.assignment-retention.v1\n'+raw,signature))
+      'pb3.assignment-retention.v'+e.version+'\n'+raw,signature))
     throw Error('assignment.retention_not_authenticated')
 }
 async function verifyRetentionHistory(item:AssignmentListing,spki:string):Promise<void>{
@@ -829,6 +831,7 @@ async function signedOperation(
     :json
   const signingDomain=kind==='media-submit'
     ?mediaSubmissionSigningDomain(payload.version)
+    :kind==='retention'&&payload.version===2?'pb3.assignment-retention.v2\n'
     :kind==='accept'&&payload.version===2?'pb3.assignment-accept.v2\n'
     :kind==='policy'&&payload.version===12
       ?'pb3.assignment-policy.v12\n'
@@ -986,10 +989,10 @@ export async function queueAssignmentCreation(input:{
       blockBeforeStart:schedule.blockBeforeStart,blockAfterEnd:schedule.blockAfterEnd,
     })
   if(retention&&(retention.filesAccessUntil!==null||retention.assignmentAccessUntil!==null))
-    await addInitial('retention',1,{
+    await addInitial('retention',retention.deleteOriginals?2:1,{
       previousRetentionHash:rootPolicyHash,fromRetentionRevision:1,toRetentionRevision:2,
       filesAccessUntil:retention.filesAccessUntil,assignmentAccessUntil:retention.assignmentAccessUntil,
-      deleteOriginals:false,
+      deleteOriginals:retention.deleteOriginals,
     })
   if(input.initialPublicPolicy){
     const next=await signedPublicPolicy('assignment',id,input.initialPublicPolicy)
@@ -1352,6 +1355,13 @@ export function assertSignedPolicyProgress(
  * Actual admission remains atomic on the backend under the account lock.
  */
 /** Runtime availability only; a server flag cannot authorize deletion. */
+export async function ownerRetentionDeletionAvailable():Promise<boolean>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return false
+  const value=await jsonApi<{ownerRetentionDeletion?:unknown}>('/assignments/v1/capabilities')
+  assertSame(s)
+  return value.ownerRetentionDeletion===true
+}
 export async function ownerPhotoReplacementAvailable():Promise<boolean>{
   const s=requireSession()
   if(!s.online||!navigator.onLine)return false
@@ -1961,7 +1971,7 @@ export async function queueAssignmentRetentionChange(
     ?item.retentionAmendmentContract:item.policyContract
   if(!previous)throw Error('assignment.retention_not_authenticated')
   const payload={
-    version:1,operationId:crypto.randomUUID(),assignmentId,
+    version:next.deleteOriginals?2:1,operationId:crypto.randomUUID(),assignmentId,
     ownerAccountId:session.accountId,
     rootPolicyHash:hex(await digest(enc.encode(item.policyContract))),
     previousRetentionHash:hex(await digest(enc.encode(previous))),
@@ -1969,7 +1979,7 @@ export async function queueAssignmentRetentionChange(
     toRetentionRevision:(item.retentionRevision??1)+1,
     filesAccessUntil:next.filesAccessUntil,
     assignmentAccessUntil:next.assignmentAccessUntil,
-    deleteOriginals:false,
+    deleteOriginals:next.deleteOriginals,
   }
   const op=await signedOperation('retention',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/retention',payload)

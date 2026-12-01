@@ -6,6 +6,7 @@ export type RetentionDraft={
   filesDate:string
   assignmentEnabled:boolean
   assignmentDate:string
+  deleteOriginals?:boolean
 }
 function localDatetime(value:number):string{
   const d=new Date(value)
@@ -28,6 +29,7 @@ export function retentionDraftFromListing(item:AssignmentListing):RetentionDraft
   return {
     filesEnabled:value.filesAccessUntil!==null,
     filesDate:value.filesAccessUntil===null?'':localDatetime(value.filesAccessUntil),
+    deleteOriginals:value.deleteOriginals,
     assignmentEnabled:value.assignmentAccessUntil!==null,
     assignmentDate:value.assignmentAccessUntil===null
       ?'':localDatetime(value.assignmentAccessUntil),
@@ -42,7 +44,7 @@ export function buildEditorRetention(
   const assignmentAccessUntil=draft.assignmentEnabled
     ?parseLocal(draft.assignmentDate,baseline.assignmentAccessUntil):null
   const value={
-    filesAccessUntil,assignmentAccessUntil,deleteOriginals:false as const,
+    filesAccessUntil,assignmentAccessUntil,deleteOriginals:draft.assignmentEnabled&&draft.deleteOriginals===true,
   }
   if(!validAssignmentRetention(value)
     ||[filesAccessUntil,assignmentAccessUntil].some(date=>
