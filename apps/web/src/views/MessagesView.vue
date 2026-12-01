@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import {computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch} from 'vue'
 import {onBeforeRouteLeave,useRoute} from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
@@ -353,18 +354,18 @@ onBeforeUnmount(suspendMessages)
   <section class="messages-page" data-testid="messages-page">
     <div class="messages-heading">
       <div class="messages-title">
-        <h1>Сообщения</h1>
-        <span class="messages-local-tag">Локальные черновики</span>
+        <h1>{{ t('Сообщения') }}</h1>
+        <span class="messages-local-tag">{{ t('Локальные черновики') }}</span>
       </div>
       <div class="messages-tools">
-        <button type="button" aria-label="Поиск" title="Поиск"
-          @click="searchOpen=!searchOpen;pickerOpen=false">Поиск</button>
-        <button type="button" aria-label="Новое сообщение"
+        <button type="button" :aria-label="t('Поиск')" :title="t('Поиск')"
+          @click="searchOpen=!searchOpen;pickerOpen=false">{{ t('Поиск') }}</button>
+        <button type="button" :aria-label="t('Новое сообщение')"
           data-testid="messages-compose"
-          :disabled="!activeSession" @click="newConversation">Написать</button>
+          :disabled="!activeSession" @click="newConversation">{{ t('Написать') }}</button>
       </div>
     </div>
-    <nav class="messages-tabs" aria-label="Фильтр диалогов">
+    <nav class="messages-tabs" :aria-label="t('Фильтр диалогов')">
       <button v-for="item in (['all','unread','teams'] as const)" :key="item"
         type="button" :class="{selected:filter===item}"
         :aria-pressed="filter===item" @click="filter=item;pickerOpen=false">
@@ -372,16 +373,16 @@ onBeforeUnmount(suspendMessages)
       </button>
     </nav>
     <label v-if="searchOpen" class="messages-search">
-      <span class="messages-sr-only">Поиск диалога или контакта</span>
+      <span class="messages-sr-only">{{ t('Поиск диалога или контакта') }}</span>
       <input v-model="search" type="search" autocomplete="off"
-        placeholder="Контакт или черновик" data-testid="messages-search">
+        :placeholder="t('Контакт или черновик')" data-testid="messages-search">
     </label>
     <p class="messages-notice" role="status">
       Matrix пока не подключён. Здесь сохраняются только зашифрованные черновики.
       Отправка сообщений и статусы доставки недоступны.
     </p>
     <p v-if="error" class="messages-error" role="alert">{{ error }}</p>
-    <p v-else-if="loading" class="messages-muted" role="status">Чтение защищённых данных…</p>
+    <p v-else-if="loading" class="messages-muted" role="status">{{ t('Чтение защищённых данных…') }}</p>
     <p v-if="!activeSession" class="messages-empty">
       Для доступа к личным черновикам откройте аккаунт в настройках.
     </p>
@@ -389,9 +390,9 @@ onBeforeUnmount(suspendMessages)
     <div v-else-if="pickerOpen" class="messages-picker"
       ref="pickerRef" tabindex="-1" data-testid="messages-contact-picker">
       <div class="messages-section-title">
-        <strong>Выберите подтверждённый контакт</strong>
-        <button type="button" aria-label="Закрыть выбор"
-          @click="pickerOpen=false">Закрыть</button>
+        <strong>{{ t('Выберите подтверждённый контакт') }}</strong>
+        <button type="button" :aria-label="t('Закрыть выбор')"
+          @click="pickerOpen=false">{{ t('Закрыть') }}</button>
       </div>
       <p v-if="contactPickerRows.length===0" class="messages-empty">
         Подтверждённых контактов нет. Сначала добавьте контакт
@@ -403,7 +404,7 @@ onBeforeUnmount(suspendMessages)
         <span class="messages-avatar" aria-hidden="true">{{ (c.alias||c.peerAccountId).slice(0,1).toUpperCase() }}</span>
         <span class="messages-row-text">
           <strong>{{ c.alias||c.peerAccountId }}</strong>
-          <small>Подтверждённый локальный контакт</small>
+          <small>{{ t('Подтверждённый локальный контакт') }}</small>
         </span>
       </button>
     </div>
@@ -417,7 +418,7 @@ onBeforeUnmount(suspendMessages)
           <strong>{{ row.title }}</strong>
           <small class="messages-preview">Черновик: {{ row.draft.body }}</small>
         </span>
-        <span class="messages-draft-marker">Черновик</span>
+        <span class="messages-draft-marker">{{ t('Черновик') }}</span>
       </button>
       <p v-if="draftRows.length===0" class="messages-empty">
         {{ filter==='unread'?'Непрочитанные появятся после подключения Matrix.'
@@ -433,18 +434,18 @@ onBeforeUnmount(suspendMessages)
           :aria-label="'Переписка с '+(selected.alias||selected.peerAccountId)"
           data-testid="messages-thread">
           <header class="messages-thread-top">
-            <button type="button" aria-label="Назад к сообщениям"
+            <button type="button" :aria-label="t('Назад к сообщениям')"
               data-testid="messages-close" :disabled="closing" @click="close">←</button>
             <div class="messages-thread-identity">
               <strong>{{ selected.alias||selected.peerAccountId }}</strong>
-              <small>Матрица шифрования ещё не подключена</small>
+              <small>{{ t('Матрица шифрования ещё не подключена') }}</small>
             </div>
-            <button type="button" disabled aria-label="Действия переписки"
-              title="Доступно после подтверждённого E2EE-сеанса">⋯</button>
+            <button type="button" disabled :aria-label="t('Действия переписки')"
+              :title="t('Доступно после подтверждённого E2EE-сеанса')">⋯</button>
           </header>
           <div class="messages-thread-content" data-testid="messages-thread-body">
             <div class="messages-thread-placeholder">
-              <strong>Безопасная переписка</strong>
+              <strong>{{ t('Безопасная переписка') }}</strong>
               <p>История Matrix появится после защищённой привязки устройства
                 и проверки ключей собеседника.</p>
               <p>Ваш текст ниже сохраняется только как зашифрованный локальный черновик.
@@ -452,18 +453,18 @@ onBeforeUnmount(suspendMessages)
             </div>
           </div>
           <div class="messages-composer">
-            <label class="messages-sr-only" for="messages-input">Черновик сообщения</label>
+            <label class="messages-sr-only" for="messages-input">{{ t('Черновик сообщения') }}</label>
             <div class="messages-compose-line">
-              <button type="button" disabled aria-label="Добавить вложение"
-                title="Будет доступно после Matrix E2EE">+</button>
+              <button type="button" disabled :aria-label="t('Добавить вложение')"
+                :title="t('Будет доступно после Matrix E2EE')">+</button>
               <textarea id="messages-input" ref="editorRef" v-model="editor"
                 rows="2" :maxlength="MAX_MESSAGE_DRAFT_LENGTH"
-                placeholder="Зашифрованный черновик…"
+                :placeholder="t('Зашифрованный черновик…')"
                 autocomplete="off" autocorrect="off" spellcheck="false"
                 data-testid="messages-editor" @input="rememberInput"
                 @blur="rememberInput"/>
-              <button type="button" disabled aria-label="Отправить сообщение"
-                title="Matrix E2EE ещё не подключён">Отправить</button>
+              <button type="button" disabled :aria-label="t('Отправить сообщение')"
+                :title="t('Matrix E2EE ещё не подключён')">{{ t('Отправить') }}</button>
             </div>
             <small>{{ draftSaving?'Сохранение…':'Текст хранится только на этом устройстве' }}</small>
             <p v-if="error" role="alert" class="messages-error">{{ error }}</p>
