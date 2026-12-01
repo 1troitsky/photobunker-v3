@@ -2233,6 +2233,66 @@ final class AssignmentV1Test extends TestCase
             ->assertOk()->assertJsonCount(0,'items');
     }
 
+    public function test_owner_assignment_preview_grant_is_source_bound_and_never_exposes_original():void
+    {
+        $this->createAssignment();$invite=$this->invite();$this->accept($invite);
+        $this->as('owner');
+        $owner=$this->people['owner']['account'];
+        $recipient=$this->people['recipient']['account'];
+        $file=function()use($owner){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            return $m;
+        };
+        $source=$file();$preview=$file();$other=$file();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $this->postJson('/assignments/v1/'.$a->id.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
+            'policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>'photo',
+        ]))->assertCreated();
+        $grant=[
+            'version'=>4,'grantId'=>(string)Str::uuid(),'mediaId'=>$preview['id'],
+            'ownerAccountId'=>$owner,'recipientAccountId'=>$recipient,'assignmentId'=>$a->id,
+            'sourceMediaId'=>$source['id'],'sourceContractHash'=>$source['hash'],
+            'recipientKeyDigest'=>str_repeat('a',64),'mediaContractHash'=>$preview['hash'],
+            'scope'=>'preview_read','expiresAt'=>now()->addMinutes(10)->getTimestampMs(),
+            'envelope'=>['ephemeralSpki'=>$this->people['owner']['spki'],'salt'=>P::encode(random_bytes(16)),
+                'iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(48))],
+        ];
+        $url='/media-shares/v1/grants';
+        $send=fn(array $g)=>$this->postJson($url,$this->signed('owner','pb3.media-grant.v4',$g));
+        $send([...$grant,'scope'=>'read'])->assertUnprocessable();
+        $send([...$grant,'sourceMediaId'=>$preview['id'],'sourceContractHash'=>$preview['hash']])->assertUnprocessable();
+        $send([...$grant,'sourceMediaId'=>$other['id'],'sourceContractHash'=>$other['hash']])->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>65537]);
+        $send($grant)->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256]);
+        $send($grant)->assertCreated();
+        $send($grant)->assertOk()->assertJsonPath('unchanged',true);
+        $this->as('recipient');
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.scope','preview_read')->assertJsonPath('items.0.mediaId',$preview['id']);
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk()->assertJsonPath('mediaId',$preview['id']);
+        $this->getJson('/media/v1/'.$source['id'].'/manifests')->assertNotFound();
+        $sourceChunk=(string)Str::uuid();
+        DB::table('media_chunks_v1')->insert([
+            'id'=>$sourceChunk,'media_id'=>$source['id'],'chunk_index'=>0,'kind'=>'metadata',
+            'plain_bytes'=>32,'bytes'=>48,'sha256'=>str_repeat('a',64),'iv'=>str_repeat('a',16),
+            'state'=>'active','created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->getJson($url.'/'.$grant['grantId'].'/chunks/'.$sourceChunk)->assertNotFound();
+        $this->as('outsider');
+        $this->getJson($url.'/'.$grant['grantId'])->assertNotFound();
+        $this->as('recipient');
+        DB::table('assignment_invites_v1')->where('id',$invite)->update(['state'=>'pending']);
+        $this->getJson($url.'/'.$grant['grantId'])->assertGone();
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
+    }
+
     public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
     {
         $this->createAssignment();

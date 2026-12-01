@@ -48,7 +48,7 @@ final class MediaGrantEffectiveAccess
         catch(\Throwable){abort(410);}
         if(!is_array($signed)||array_is_list($signed))abort(410);
         $v=$signed['version']??null;
-        if(!in_array($v,[1,2,3],true)
+        if(!in_array($v,[1,2,3,4],true)
             ||json_encode($signed,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)!==$json
             ||($signed['grantId']??null)!==$g->id
             ||($signed['mediaId']??null)!==$g->media_id
@@ -57,7 +57,7 @@ final class MediaGrantEffectiveAccess
             ||($signed['recipientKeyDigest']??null)!==$g->recipient_key_digest
             ||($signed['mediaContractHash']??null)!==$g->media_contract_hash
             ||($signed['expiresAt']??null)!==(int)$g->expires_at
-            ||($signed['scope']??null)!==($v===3?'safe_read':'read')
+            ||($signed['scope']??null)!==($v===4?'preview_read':($v===3?'safe_read':'read'))
             ||!P::verify($owner->account_spki,
                 "pb3.media-grant.v".$v."\n".$json,
                 $g->account_signature))abort(410);
@@ -67,8 +67,9 @@ final class MediaGrantEffectiveAccess
             ->where('kind','media')->where('asset_id',$g->media_id)
             ->whereIn('state',['archived','deleting'])->exists(),410);
 
-        if($v===3){
-            if($g->assignment_id!==null
+        if($v===3||$v===4){
+            if(($v===3&&($g->assignment_id!==null||isset($signed['assignmentId'])))
+                ||($v===4&&(!is_string($g->assignment_id)||($signed['assignmentId']??null)!==$g->assignment_id))
                 ||!is_string($g->source_media_id)
                 ||!is_string($g->source_contract_hash)
                 ||($signed['sourceMediaId']??null)!==$g->source_media_id
@@ -88,6 +89,12 @@ final class MediaGrantEffectiveAccess
                     ->where('kind','media')
                     ->where('asset_id',$g->source_media_id)
                     ->whereIn('state',['archived','deleting'])->exists(),410);
+            if($v===4){
+                $media=DB::table('media_files_v1')->where('id',$g->media_id)
+                    ->where('account_id',$g->owner_account_id)->first();
+                abort_unless($media,410);
+                \App\Assignments\AssignmentPreviewGrant::requireEligible($signed,$media,$source,false);
+            }
         }else{
             if($g->source_media_id!==null
                 ||$g->source_contract_hash!==null

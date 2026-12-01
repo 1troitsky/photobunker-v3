@@ -34,26 +34,27 @@ final class MediaGrantController extends Controller
         abort_unless(is_array($c)&&!array_is_list($c),422);
         $v2=($c['version']??null)===2;
         $v3=($c['version']??null)===3;
+        $v4=($c['version']??null)===4;
         P::exact($c,['version','grantId','mediaId','ownerAccountId',
-            'recipientAccountId',...($v2?['assignmentId']:[]),
-            ...($v3?['sourceMediaId','sourceContractHash']:[]),
+            'recipientAccountId',...($v2||$v4?['assignmentId']:[]),
+            ...($v3||$v4?['sourceMediaId','sourceContractHash']:[]),
             'recipientKeyDigest','mediaContractHash',
             'scope','expiresAt','envelope']);
-        abort_unless(in_array($c['version'],[1,2,3],true)
-            &&$c['scope']===($v3?'safe_read':'read')
+        abort_unless(in_array($c['version'],[1,2,3,4],true)
+            &&$c['scope']===($v4?'preview_read':($v3?'safe_read':'read'))
             &&is_int($c['expiresAt'])
             &&$c['expiresAt']>PhotoSync::nowMs()
             &&$c['expiresAt']<=PhotoSync::nowMs()+86400000,422);
         foreach(['grantId','mediaId','ownerAccountId','recipientAccountId',
-            ...($v2?['assignmentId']:[]),
-            ...($v3?['sourceMediaId']:[])] as $field){
+            ...($v2||$v4?['assignmentId']:[]),
+            ...($v3||$v4?['sourceMediaId']:[])] as $field){
             abort_unless(is_string($c[$field]),422);
             P::uuid($c[$field]);
         }
         abort_unless($c['ownerAccountId']!==$c['recipientAccountId'],422);
-        if($v3)abort_unless($c['sourceMediaId']!==$c['mediaId'],422);
+        if($v3||$v4)abort_unless($c['sourceMediaId']!==$c['mediaId'],422);
         foreach(['recipientKeyDigest','mediaContractHash',
-            ...($v3?['sourceContractHash']:[])] as $field){
+            ...($v3||$v4?['sourceContractHash']:[])] as $field){
             abort_unless(is_string($c[$field])
                 &&preg_match('/^[a-f0-9]{64}$/D',$c[$field])===1,422);
         }
@@ -101,7 +102,7 @@ final class MediaGrantController extends Controller
             abort_unless(hash_equals($media->contract_hash,
                 $grant['mediaContractHash']),409);
 
-            if($grant['version']===3){
+            if(in_array($grant['version'],[3,4],true)){
                 abort_unless($media->media_type==='photo',422);
                 // No parent ciphertext/DEK is ever bound to this grant.
                 // A safe grant requires a DISTINCT active photo asset
@@ -140,6 +141,8 @@ final class MediaGrantController extends Controller
                     &&hash_equals($existing->contract_hash,$hash),409);
                 abort_if($existing->state!=='active'
                     ||$existing->expires_at<=PhotoSync::nowMs(),410);
+                if($grant['version']===4)
+                    \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,false);
                 return $this->sync->json([
                     'grantId'=>$existing->id,'state'=>'active','unchanged'=>true,
                 ]);
@@ -149,15 +152,17 @@ final class MediaGrantController extends Controller
                     $recipient->id,$grant['expiresAt'],$media->media_type);
                 AScope::requireMediaCapture($assignment,$media,$owner,$body);
             }
+            if($grant['version']===4)
+                \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,true);
             DB::table('media_recipient_grants_v1')->insert([
                 'id'=>$grant['grantId'],'media_id'=>$media->id,
                 'owner_account_id'=>$owner->id,
                 'recipient_account_id'=>$recipient->id,
                 'recipient_key_digest'=>$directory->descriptor_hash,
-                'assignment_id'=>$grant['version']===2?$grant['assignmentId']:null,
-                'source_media_id'=>$grant['version']===3
+                'assignment_id'=>in_array($grant['version'],[2,4],true)?$grant['assignmentId']:null,
+                'source_media_id'=>in_array($grant['version'],[3,4],true)
                     ?$grant['sourceMediaId']:null,
-                'source_contract_hash'=>$grant['version']===3
+                'source_contract_hash'=>in_array($grant['version'],[3,4],true)
                     ?$grant['sourceContractHash']:null,
                 'media_contract_hash'=>$media->contract_hash,
                 'expires_at'=>$grant['expiresAt'],
@@ -262,7 +267,7 @@ final class MediaGrantController extends Controller
                 'ownerAccountId'=>$g->owner_account_id,
                 'mediaType'=>$g->actual_media_type,
                 'expiresAt'=>(int)$g->expires_at,
-                'scope'=>$g->source_media_id===null?'read':'safe_read',
+                'scope'=>$g->source_media_id===null?'read':($g->assignment_id===null?'safe_read':'preview_read'),
             ];
         }
         return $this->sync->json([
