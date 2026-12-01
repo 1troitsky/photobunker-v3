@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave,useRouter } from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {icons} from '../ui/approved/notifications-icons'
@@ -15,7 +15,10 @@ import {
   syncServerNotifications, resolveNotificationTarget,
 } from '../features/notifications/application/server-event-sync'
 
+defineOptions({name:'NotificationsView'})
 const router=useRouter()
+const tabActive=ref(true)
+let activationEpoch=0
 const tabMemoryLease=dockTabMemory.lease()
 const headerOwner={}
 function openNotificationSettings():void{void router.push('/notifications/settings')}
@@ -58,7 +61,7 @@ function scope():string{
     s.pkg.accountSpki,s.pkg.revision].join('|'):''
 }
 function current(owner:string,token:number):boolean{
-  return run===token&&scope()===owner
+  return tabActive.value&&run===token&&scope()===owner
 }
 const shown=computed(()=>rows.value.filter(row=>notificationIsVisible(row.kind,preferences.value)))
 // Expanded events stay visible even after the local read acknowledgment. On
@@ -83,6 +86,7 @@ async function readLocal(token:number,owner:string):Promise<void>{
   if(current(owner,token))rows.value=items
 }
 async function reload():Promise<void>{
+  if(!tabActive.value)return
   const owner=scope(),token=++run
   fenceBusy(owner)
   rows.value=[];expanded.value=null;error.value=''
@@ -140,7 +144,7 @@ async function refresh(token=run,owner=scope()):Promise<void>{
       // not evidence that anything was marked read or lost.
       if(current(owner,token)&&canSync.value)
         error.value='Не удалось обновить уведомления. Показаны сохранённые уведомления.'
-    }finally{syncing.value=false}
+    }finally{if(current(owner,token))syncing.value=false}
   })()
   refreshTask=task
   try{await task}
@@ -219,7 +223,8 @@ function hasTargetAction(row:LocalNotification):boolean{
     ['new-file','assignment-invite','team-invite'].includes(row.kind)
 }
 // Header never operates on a stale notification view after it is unmounted.
-watch([unread,busy],()=>{
+watch([tabActive,unread,busy],()=>{
+  if(!tabActive.value){clearNotificationShellActions(headerOwner);return}
   notificationShellActions.value={
     owner:headerOwner,canMarkAll:unread.value>0&&!busy.value,
     markAll,settings:openNotificationSettings,
@@ -235,38 +240,51 @@ function browserOnlineAgain():void{
   ++connectivityGeneration
   if(browserOnline.value)wake()
 }
-watch(activeSession,()=>{void reload()})
+watch(activeSession,()=>{if(tabActive.value)void reload()})
 let notificationsTabMounted=false
 let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave(()=>{
   dockTabMemory.save(tabMemoryLease,'notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
 })
-onMounted(()=>{
+function resumeNotifications():void{
+  tabActive.value=true
   notificationsTabMounted=true
+  const epoch=activationEpoch
+  browserOnline.value=typeof navigator==='undefined'||navigator.onLine!==false
+  ++connectivityGeneration;tickClock()
   const saved=dockTabMemory.read(tabMemoryLease,'notifications'),owner=scope()
   if(saved)tab.value=saved.tab
   if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>notificationsTabMounted&&dockTabMemory.valid(tabMemoryLease)&&scope()===owner)
   void reload().then(async()=>{
-    if(!saved||!dockTabMemory.valid(tabMemoryLease)||!notificationsTabMounted||scope()!==owner)return
+    if(!saved||epoch!==activationEpoch||!dockTabMemory.valid(tabMemoryLease)||!notificationsTabMounted||scope()!==owner)return
     if(saved.expanded&&shown.value.some(row=>row.id===saved.expanded))expanded.value=saved.expanded
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)tabScrollRestore?.finish()
+    if(epoch===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)tabScrollRestore?.finish()
   })
   window.addEventListener('offline',browserOffline)
   window.addEventListener('online',browserOnlineAgain)
   window.addEventListener('focus',tickClock)
   clockTimer=setInterval(tickClock,60_000)
-})
-onUnmounted(()=>{
-  notificationsTabMounted=false;tabScrollRestore?.cancel()
+}
+function suspendNotifications():void{
+  if(!tabActive.value)return
+  tabActive.value=false;activationEpoch++;connectivityGeneration++
+  notificationsTabMounted=false;tabScrollRestore?.cancel();tabScrollRestore=undefined
   clearNotificationShellActions(headerOwner)
   ++run;rows.value=[];expanded.value=null
+  preferences.value={...defaultNotificationPreferences};error.value='';loading.value=false;syncing.value=false
+  // An old sync may finish its existing encrypted durable write, but may
+  // not publish rows or a navigation target to the inactive component.
   busyOwner='';busyGeneration++;busy.value=false
   window.removeEventListener('offline',browserOffline)
   window.removeEventListener('online',browserOnlineAgain)
   window.removeEventListener('focus',tickClock)
   if(clockTimer!==null){clearInterval(clockTimer);clockTimer=null}
-})
+}
+onMounted(resumeNotifications)
+onActivated(()=>{if(!tabActive.value)resumeNotifications()})
+onDeactivated(suspendNotifications)
+onBeforeUnmount(suspendNotifications)
 </script>
 
 <template>
