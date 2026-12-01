@@ -226,4 +226,11 @@ async function saveGeneratedKey():Promise<void>{
 <style scoped>
 .account-welcome-link{display:inline-block;margin:12px 0;color:#b6e8c4;font-size:12px;text-decoration:none}
 
+
+.foundation-content{padding:16px 18px 30px;font-size:17px}
+.foundation-card{border-radius:20px;padding:16px;background:var(--ui-surface)}
+.foundation-card h2{font-size:20px}
+.foundation-content button{min-height:50px;border:0;border-radius:25px;background:var(--ui-control);font-size:16px;color:var(--ui-text)}
+.foundation-card textarea{border-radius:15px;font-size:16px}
+.account-welcome-link{font-size:15px;color:var(--ui-accent-text)}
 </style>
