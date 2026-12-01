@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch} from 'vue'
 import {onBeforeRouteLeave,useRoute} from 'vue-router'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {activeSession} from '../features/identity/application/session'
 import {
   listConfirmedContacts,
@@ -16,7 +17,13 @@ import {
 import type {MessageDraft} from '../features/messages/application/message-drafts'
 
 type Filter='all'|'unread'|'teams'
+defineOptions({name:'MessagesView'})
 const route=useRoute()
+const lease=dockTabMemory.lease()
+const tabActive=ref(true)
+const isActive=()=>tabActive.value&&route.path==='/messages'
+let savedControls:{route:string;filter:Filter;searchOpen:boolean;search:string;pickerOpen:boolean;scrollTop:number}|null=null
+let scrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 const peerPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 function requestedPeer():string|null{
   const raw=route.query.peer
@@ -72,7 +79,7 @@ function identity():string{
   ].join('|'):''
 }
 function matches(owner:string,token:number):boolean{
-  return owner===identity()&&run===token
+  return isActive()&&owner===identity()&&run===token
 }
 const draftRows=computed(()=>{
   const query=search.value.trim().toLocaleLowerCase()
@@ -97,6 +104,7 @@ function message(errorValue:unknown):string{
   return errorValue instanceof Error?errorValue.message:'messages.unavailable'
 }
 async function reload():Promise<void>{
+  if(!isActive())return
   const owner=identity(),token=++run
   drafts.value=[];contacts.value=[];error.value=''
   if(!owner){loading.value=false;return}
@@ -125,7 +133,7 @@ async function reload():Promise<void>{
   finally{if(matches(owner,token))loading.value=false}
 }
 async function open(contact:ConfirmedContact):Promise<void>{
-  if(!activeSession.value||threadOpen.value)return
+  if(!isActive()||!activeSession.value||threadOpen.value)return
   const owner=identity(),token=run
   error.value='';status.value=''
   returnFocus=document.activeElement instanceof HTMLElement
@@ -143,7 +151,7 @@ async function open(contact:ConfirmedContact):Promise<void>{
     selected.value=contact;editor.value=body
     pickerOpen.value=false;threadOpen.value=true
     await nextTick()
-    editorRef.value?.focus()
+    if(matches(owner,token))editorRef.value?.focus()
   }catch(e){if(matches(owner,token))error.value=message(e)}
 }
 function rememberInput():void{
@@ -189,8 +197,10 @@ async function persist(
     return false
   }
   finally{
-    inFlightSaves=Math.max(0,inFlightSaves-1)
-    if(matches(owner,token))draftSaving.value=inFlightSaves>0
+    if(matches(owner,token)){
+      inFlightSaves=Math.max(0,inFlightSaves-1)
+      draftSaving.value=inFlightSaves>0
+    }
   }
 }
 async function close():Promise<void>{
@@ -279,20 +289,23 @@ function newConversation():void{
 // Wait for the encrypted IndexedDB write; cancel navigation if it fails or
 // if newer editor content supersedes the in-flight write. Browser hard
 // reload/OS process kill cannot be protected by a Vue Router guard.
-onBeforeRouteLeave(async()=>{
-  if(!threadOpen.value)return true
-  await close()
-  return !threadOpen.value
+onBeforeRouteLeave(async(to,from)=>{
+  if(threadOpen.value){await close();if(threadOpen.value)return false}
+  if(dockTabMemory.valid(lease)&&dockTabMemory.isSwitch(from,to))
+    savedControls={route:from.fullPath,filter:filter.value,searchOpen:searchOpen.value,search:search.value,pickerOpen:pickerOpen.value,scrollTop:dockScrollTop()}
+  else savedControls=null
+  return true
 })
-watch(threadOpen,open=>setModalBackground(open),{flush:'post'})
+watch(threadOpen,open=>setModalBackground(open&&isActive()),{flush:'post'})
 watch(()=>route.query.peer,()=>{
-  if(threadOpen.value)return
+  if(!isActive()||threadOpen.value)return
   const peer=requestedPeer()
   if(!peer)return
   const confirmed=contacts.value.find(c=>c.peerAccountId===peer)
   if(confirmed)void open(confirmed)
 })
 watch(activeSession,(_current,old)=>{
+  if(!isActive())return
   const prev=old?[
     old.accountId,old.deviceId,old.pkg.akek,old.pkg.accountSpki,old.pkg.revision,
   ].join('|'):''
@@ -302,12 +315,21 @@ watch(activeSession,(_current,old)=>{
     void reload()
   }
 })
-onMounted(()=>{
-  void reload()
+function resumeMessages():void{
+  tabActive.value=true
+  const state=dockTabMemory.valid(lease)&&savedControls?.route===route.fullPath?savedControls:null
+  savedControls=null
+  if(state){filter.value=state.filter;searchOpen.value=state.searchOpen;search.value=state.search;pickerOpen.value=state.pickerOpen}
+  const owner=identity()
+  if(state)scrollRestore=beginDockScrollRestore(state.scrollTop,()=>isActive()&&dockTabMemory.valid(lease)&&identity()===owner&&route.fullPath===state.route)
+  const loaded=reload(),token=run
+  void loaded.then(async()=>{await nextTick();if(matches(owner,token))scrollRestore?.finish()})
   window.addEventListener('keydown',keyboard)
   window.addEventListener('beforeunload',warnBeforeHardExit)
-})
-onUnmounted(()=>{
+}
+function suspendMessages():void{
+  if(!tabActive.value)return
+  tabActive.value=false;scrollRestore?.cancel();scrollRestore=undefined
   // An unmounted component never retains decrypted text. The most recent
   // input is committed without network; key/account mismatch fails closed.
   if(saveTimer!==null&&selected.value){
@@ -315,10 +337,16 @@ onUnmounted(()=>{
     void saveMessageDraft(selected.value,editor.value).catch(()=>{})
   }
   ++run;dismissWithoutSave();contacts.value=[];drafts.value=[]
+  filter.value='all';searchOpen.value=false;search.value='';loading.value=false;error.value=''
+  if(!dockTabMemory.valid(lease))savedControls=null
   setModalBackground(false)
   window.removeEventListener('keydown',keyboard)
   window.removeEventListener('beforeunload',warnBeforeHardExit)
-})
+}
+onMounted(resumeMessages)
+onActivated(()=>{if(!tabActive.value)resumeMessages()})
+onDeactivated(suspendMessages)
+onBeforeUnmount(suspendMessages)
 </script>
 
 <template>
@@ -398,7 +426,7 @@ onUnmounted(()=>{
       </p>
     </div>
 
-    <Teleport to="body">
+    <Teleport v-if="tabActive" to="body">
       <Transition name="messages-overlay">
         <section v-if="threadOpen&&selected" ref="threadRef"
           class="messages-thread" role="dialog" aria-modal="true"
