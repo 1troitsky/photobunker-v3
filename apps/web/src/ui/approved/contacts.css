@@ -50,3 +50,11 @@ a.sheet-button,a.assignment-row{text-decoration:none}
 .search-box .search-submit svg{position:static}
 .contact-fingerprint{display:grid;gap:6px;overflow-wrap:anywhere}
 .optional-label{font-weight:400;color:#aaa}
+
+.approved-contacts .page-heading h1 { font-weight:700; letter-spacing:-.035em; }
+.approved-contacts .item-main strong { font-weight:650; line-height:1.3; }
+.approved-contacts .person-text strong { font-size:14px; font-weight:600; line-height:1.3; }
+.approved-contacts .item-main:active { opacity:.8; }
+@media (prefers-reduced-motion:no-preference) {
+  .approved-contacts .item-main { transition:opacity 120ms ease-out; }
+}
