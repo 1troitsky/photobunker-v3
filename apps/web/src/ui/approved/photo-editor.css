@@ -160,3 +160,19 @@
 @media (prefers-reduced-motion:reduce) {
   .approved-editor.editor-modal[open] { animation:none }
 }
+
+/* UI polish only: never animate canvas, crop coordinates or media pixels. */
+.approved-editor .title h1 { font-weight:650; letter-spacing:-.025em; }
+.approved-editor .tabs button { min-height:44px; font-size:13px; font-weight:600; }
+.approved-editor .panel-title { font-size:15px; font-weight:650; }
+.approved-editor .photo-actions button { min-height:44px; border-radius:8px; font-weight:550; }
+.approved-editor .icon-tools button { border-radius:9px; }
+.approved-editor .photo-actions button:enabled:active,
+.approved-editor .icon-tools button:enabled:active { opacity:.75; }
+.approved-editor.editor-modal { border-radius:20px 20px 0 0; }
+.approved-editor.editor-modal .sheet { padding-bottom:calc(24px + env(safe-area-inset-bottom,0px)); }
+.approved-editor .sheetbody .sheetbutton { min-height:44px; }
+@media (prefers-reduced-motion:no-preference) {
+  .approved-editor.editor-modal[open] { animation:editor-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes editor-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
+}
