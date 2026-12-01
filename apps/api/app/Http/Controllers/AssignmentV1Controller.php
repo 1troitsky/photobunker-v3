@@ -1249,6 +1249,13 @@ final class AssignmentV1Controller extends Controller
             DB::table('media_recipient_grants_v1')->where('assignment_id',$assignmentId)
                 ->where('owner_account_id',$actor->id)->where('recipient_account_id',$i->recipient_account_id)
                 ->where('state','active')->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
+            // Scoped contributor-to-curator grants are also invalidated by
+            // either participant's role replacement, without revoking reports to the owner.
+            DB::table('media_recipient_grants_v1')->where('assignment_id',$assignmentId)
+                ->where('recipient_account_id','!=',$actor->id)
+                ->where(function($q)use($i){$q->where('owner_account_id',$i->recipient_account_id)
+                    ->orWhere('recipient_account_id',$i->recipient_account_id);})
+                ->where('state','active')->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
             DB::table('assignment_invites_v1')->where('id',$inviteId)->update([
                 'role'=>$next['role'],'state'=>'pending','recipient_key_digest'=>$next['recipientKeyDigest'],
                 'contract_hash'=>$nextHash,'contract_json'=>$c['inviteContract'],'owner_signature'=>$c['inviteSignature'],

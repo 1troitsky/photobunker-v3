@@ -36,18 +36,19 @@ final class MediaGrantController extends Controller
         $v3=($c['version']??null)===3;
         $v4=($c['version']??null)===4;
         $v5=($c['version']??null)===5;
+        $v6=($c['version']??null)===6;
         P::exact($c,['version','grantId','mediaId','ownerAccountId',
-            'recipientAccountId',...($v2||$v4||$v5?['assignmentId']:[]),
+            'recipientAccountId',...($v2||$v4||$v5||$v6?['assignmentId']:[]),
             ...($v3||$v4?['sourceMediaId','sourceContractHash']:[]),
             'recipientKeyDigest','mediaContractHash',
             'scope','expiresAt','envelope']);
-        abort_unless(in_array($c['version'],[1,2,3,4,5],true)
+        abort_unless(in_array($c['version'],[1,2,3,4,5,6],true)
             &&$c['scope']===($v4?'preview_read':($v3?'safe_read':'read'))
             &&is_int($c['expiresAt'])
             &&$c['expiresAt']>PhotoSync::nowMs()
             &&$c['expiresAt']<=PhotoSync::nowMs()+86400000,422);
         foreach(['grantId','mediaId','ownerAccountId','recipientAccountId',
-            ...($v2||$v4||$v5?['assignmentId']:[]),
+            ...($v2||$v4||$v5||$v6?['assignmentId']:[]),
             ...($v3||$v4?['sourceMediaId']:[])] as $field){
             abort_unless(is_string($c[$field]),422);
             P::uuid($c[$field]);
@@ -147,6 +148,7 @@ final class MediaGrantController extends Controller
                     \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,false);
                 if($grant['version']===5)
                     \App\Assignments\AssignmentMemberMediaGrant::requireEligible($grant,$media,false);
+                if($grant['version']===6)\App\Assignments\AssignmentCuratorGrant::requireEligible($grant,$media,false);
                 return $this->sync->json([
                     'grantId'=>$existing->id,'state'=>'active','unchanged'=>true,
                 ]);
@@ -160,6 +162,7 @@ final class MediaGrantController extends Controller
                 \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,true);
             if($grant['version']===5)
                 \App\Assignments\AssignmentMemberMediaGrant::requireEligible($grant,$media,true);
+            if($grant['version']===6)\App\Assignments\AssignmentCuratorGrant::requireEligible($grant,$media,true);
             if(in_array($grant['version'],[1,3],true))
                 \App\Assignments\AssignmentMemberMediaGrant::requireUnscopedCreation($owner->id,
                     $grant['version']===3?[$media->id,$source->id]:[$media->id]);
@@ -168,7 +171,7 @@ final class MediaGrantController extends Controller
                 'owner_account_id'=>$owner->id,
                 'recipient_account_id'=>$recipient->id,
                 'recipient_key_digest'=>$directory->descriptor_hash,
-                'assignment_id'=>in_array($grant['version'],[2,4,5],true)?$grant['assignmentId']:null,
+                'assignment_id'=>in_array($grant['version'],[2,4,5,6],true)?$grant['assignmentId']:null,
                 'source_media_id'=>in_array($grant['version'],[3,4],true)
                     ?$grant['sourceMediaId']:null,
                 'source_contract_hash'=>in_array($grant['version'],[3,4],true)
@@ -363,8 +366,9 @@ final class MediaGrantController extends Controller
             $locked=DB::table('media_recipient_grants_v1')->where('id',$grantId)->lockForUpdate()->first();
             abort_unless($locked&&$locked->recipient_account_id===$actor->id,404);
             $g=$this->recipientGrant($request,$grantId);
-            abort_unless($g->assignment_id===$a->id&&$g->owner_account_id===$a->owner_account_id
-                &&in_array(json_decode($g->contract_json,true)['version']??null,[4,5],true)
+            $v=json_decode($g->contract_json,true)['version']??null;
+            abort_unless($g->assignment_id===$a->id&&in_array($v,[4,5,6],true)
+                &&($v===6||$g->owner_account_id===$a->owner_account_id)
                 &&hash_equals($g->contract_hash,$c['grantContractHash']),409);
             abort_unless(AScope::requireViewingMember($a->id,$a->owner_account_id,$actor->id)==='curator',403);
             $previous=DB::table('assignment_media_reviews_v1')->where('grant_id',$grantId)->first();

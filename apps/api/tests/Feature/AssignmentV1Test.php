@@ -100,10 +100,10 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('assignment_records_v1',$expectedTotal);
     }
 
-    private function invite(string $role='contributor'):string
+    private function invite(string $role='contributor',string $who='recipient'):string
     {
         $this->as('owner');
-        $recipient=$this->people['recipient'];
+        $recipient=$this->people[$who];
         $directoryHash=str_repeat('a',64);
         DB::table('account_exchange_keys')->insertOrIgnore([
             'account_id'=>$recipient['account'],
@@ -133,16 +133,16 @@ final class AssignmentV1Test extends TestCase
         return $id;
     }
 
-    private function accept(string $inviteId):void
+    private function accept(string $inviteId,string $who='recipient'):void
     {
-        $this->as('recipient');
+        $this->as($who);
         $payload=[
             'version'=>1,'action'=>'accept','inviteId'=>$inviteId,
             'assignmentId'=>$this->assignmentId,
-            'recipientAccountId'=>$this->people['recipient']['account'],
+            'recipientAccountId'=>$this->people[$who]['account'],
             'operationId'=>(string)Str::uuid(),
         ];
-        $input=$this->signed('recipient','pb3.assignment-accept.v1',$payload);
+        $input=$this->signed($who,'pb3.assignment-accept.v1',$payload);
         $url='/assignments/v1/'.$this->assignmentId.'/invites/'.$inviteId.'/accept';
         $this->postJson($url,$input)->assertOk()->assertJsonPath('state','accepted');
         $this->postJson($url,$input)->assertOk()->assertJsonPath('unchanged',true);
@@ -3006,6 +3006,38 @@ final class AssignmentV1Test extends TestCase
         $this->as('recipient');
         $this->postJson($url,$submission)->assertOk()
             ->assertJsonPath('unchanged',true); // Lost ACK cannot restore grant
+    }
+
+    public function test_contributor_curator_grant_requires_accepted_report_and_live_curator():void
+    {
+        $this->createAssignment();$this->accept($this->invite());
+        $this->accept($this->invite('curator','outsider'),'outsider');
+        $this->as('recipient');
+        $media=$this->signedP2PhotoGrantFixture();
+        $parent=DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->first();
+        $g=json_decode($parent->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $g['version']=6;$g['grantId']=(string)Str::uuid();
+        $g['recipientAccountId']=$this->people['outsider']['account'];
+        $g['recipientKeyDigest']=DB::table('account_exchange_keys')->where('account_id',$g['recipientAccountId'])->value('descriptor_hash');
+        $g['expiresAt']=min($g['expiresAt'],now()->addHour()->getTimestampMs());
+        $grant=$this->signed('recipient','pb3.media-grant.v6',$g);
+        $url='/media-shares/v1/grants';
+        $this->postJson($url,$grant)->assertConflict();
+        $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',$this->signedP2PhotoSubmit($media))->assertCreated();
+        $this->postJson($url,$grant)->assertCreated();
+        $this->as('outsider');
+        $this->getJson($url.'/'.$g['grantId'])->assertOk();
+        $review=$this->signed('outsider','pb3.assignment-media-review.v1',[
+            'version'=>1,'grantId'=>$g['grantId'],'assignmentId'=>$this->assignmentId,
+            'reviewerAccountId'=>$g['recipientAccountId'],'grantContractHash'=>hash('sha256',$grant['contract']),
+            'decision'=>'changes_requested',
+        ]);
+        $this->postJson($url.'/'.$g['grantId'].'/review',$review)->assertCreated();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$g['grantId'].'/review')->assertOk()->assertJsonPath('contract',$review['contract']);
+        DB::table('media_recipient_grants_v1')->where('id',$parent->id)->update(['state'=>'revoked']);
+        $this->as('outsider');
+        $this->getJson($url.'/'.$g['grantId'])->assertStatus(410);
     }
 
     public function test_p2_photo_receipt_rejects_personal_grant_stale_policy_and_forgery():void
