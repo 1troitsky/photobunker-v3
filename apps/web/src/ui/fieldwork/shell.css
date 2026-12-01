@@ -127,3 +127,17 @@
   .brand-copy strong { font-size: 14px; }
   .shell-dock small { font-size: 10px; }
 }
+
+/* Incoming list screens only: no transition wrapper, snapshots, delayed leave,
+   route keys or KeepAlive. The private shell still unmounts synchronously
+   through the existing PIN gate; camera, viewer and editor are not animated. */
+@media (prefers-reduced-motion:no-preference) {
+  .shell-main > :deep(.approved-assignments),
+  .shell-main > :deep(.approved-browser),
+  .shell-main > :deep(.approved-contacts),
+  .shell-main > :deep(.approved-notifications),
+  .shell-main > :deep(.settings-content) {
+    animation:polish-screen-enter 150ms ease-out;
+  }
+  @keyframes polish-screen-enter { from { opacity:.9; } to { opacity:1; } }
+}
