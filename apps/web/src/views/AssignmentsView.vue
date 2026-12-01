@@ -615,9 +615,20 @@ function refresh():Promise<void>{
 // The global outbox lifecycle owns transport retries. The active list also
 // refreshes on reconnection, visibility and a bounded foreground interval.
 let assignmentRefreshTimer:ReturnType<typeof setInterval>|undefined
+let automaticRefreshRunning=false
 function refreshVisibleAssignments():void{
-  if(!assignmentTabActive||!activeSession.value||!navigator.onLine||document.hidden||busy.value||syncing.value)return
-  void refresh()
+  const session=activeSession.value
+  if(!assignmentTabActive||!session||!navigator.onLine||document.hidden||busy.value||syncing.value||automaticRefreshRunning)return
+  const epoch=activationEpoch
+  automaticRefreshRunning=true
+  void (async()=>{
+    try{
+      if(session.online)await flushAssignmentOutbox()
+      if(assignmentTabActive&&activationEpoch===epoch&&sameSessionDevice(session,activeSession.value))await refresh()
+    }catch(e){
+      if(assignmentTabActive&&activationEpoch===epoch&&sameSessionDevice(session,activeSession.value))error.value=explain(e)
+    }finally{automaticRefreshRunning=false}
+  })()
 }
 function startAssignmentRefresh():void{
   if(assignmentRefreshTimer!==undefined)return
@@ -790,12 +801,17 @@ async function changeState(action:'finish'|'resume'):Promise<void>{
     const assignment=selected.value
     if(!assignment?.isOwner||assignment.localState==='queued')
       throw new Error('assignment.owner_required')
-    await queueAssignmentStateTransition(assignment.id,action)
+    const session=activeSession.value
+    const operationId=await queueAssignmentStateTransition(assignment.id,action)
     if(activeSession.value?.online&&navigator.onLine)await flushAssignmentOutbox()
+    if(!sameSessionDevice(session,activeSession.value))return
     await refresh()
-    notice.value=action==='finish'
-      ?'Завершение задания подписано и поставлено в очередь. Личные файлы участников сохраняются.'
-      :'Возобновление задания подписано и поставлено в очередь.'
+    if(!sameSessionDevice(session,activeSession.value))return
+    const result=(await listAssignmentOperations()).find(op=>op.id===operationId)
+    if(result?.state==='conflict')throw Error(result.lastError??'assignment.state_conflict')
+    notice.value=result?.state==='sent'
+      ?(action==='finish'?'Задание перемещено в архив.':'Задание возобновлено.')
+      :t('Изменение состояния ожидает подтверждения сервера.')
   })
 }
 
@@ -1177,8 +1193,8 @@ onBeforeUnmount(suspendAssignments)
       <RouterLink v-if="selected.isOwner&&selected.state==='active'&&!['queued','retry','conflict'].includes(selected.localState??'')&&!pendingStateChange" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">{{ t('Редактировать') }}</RouterLink>
       <button v-else type="button" disabled>{{ t('Редактировать') }}</button>
       <button type="button" data-testid="assignment-menu-archive" :disabled="!canChangeSelectedState()" @click="archiveFromMenu">{{selected.state==='finished'?t('Возобновить'):t('В архив')}}</button>
-      <button type="button" @click="menuOpen=false">{{ t('Открыть задание') }}</button>
-      <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">{{ t('Дублировать') }}</button>
+      <button class="assignment-menu-details" type="button" @click="menuOpen=false">{{ t('Открыть задание') }}</button>
+      <p v-if="pendingStateChange" role="status" class="dialog-note">{{ t('Изменение состояния ожидает подтверждения сервера.') }}</p>
       <p v-if="error" role="alert" class="dialog-note">{{ t(error) }}</p>
     </div>
   </section>
@@ -1201,6 +1217,7 @@ onBeforeUnmount(suspendAssignments)
       <RouterLink v-if="canOpenBrowser(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}">{{ t('Открыть Browser') }}</RouterLink>
       <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">{{ t('Редактировать задание') }}</RouterLink>
       <button type="button" @click="workOpen=true">{{ t('Участники и материалы') }}</button>
+      <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">{{ t('Дублировать') }}</button>
     </div>
   </section>
 </div>
