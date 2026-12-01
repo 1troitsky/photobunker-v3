@@ -151,6 +151,9 @@ jobs:
         env:
           # Disposable PostgreSQL/Garage ONLY. Real deployments default OFF.
           PB3_ENABLE_BROWSER_ARCHIVE: 'true'
+          # Disposable real Chromium/DB/S3 only; production defaults remain off.
+          PB3_ENABLE_MEDIA_CLEANUP: 'true'
+          PB3_ENABLE_ASSIGNMENT_REPLACEMENT: 'true'
           APP_URL: http://127.0.0.1:5173
           SESSION_DRIVER: file
           SESSION_SECURE_COOKIE: 'false'

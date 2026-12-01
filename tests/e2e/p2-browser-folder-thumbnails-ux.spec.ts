@@ -274,3 +274,109 @@ test('Assignment owner photo edit stays in encrypted assignment after offline re
   await expect(page.getByText(assignmentId+'-0001.jpg',{exact:true})).toBeVisible({timeout:30000})
   await expect(page.getByText(assignmentId+'-0002.jpg',{exact:true})).toBeVisible({timeout:30000})
 })
+
+
+test('Native assignment replacement rule signs v10 and replaces only after real encrypted ACK',async({page,context})=>{
+  test.setTimeout(180000)
+  await page.goto('/settings')
+  await page.getByRole('button',{name:'Создать ключ'}).click()
+  await page.getByLabel('Я сохранил ключ восстановления').check()
+  await page.getByRole('button',{name:'Завершить регистрацию'}).click()
+  await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+  await page.goto('/assignments')
+  await page.getByRole('button',{name:'Новое задание',exact:true}).click()
+  const create=page.getByTestId('assignment-create')
+  await create.locator('[name="name"]').fill('Replace original')
+  await create.getByRole('tab',{name:'Правила',exact:true}).click()
+  const toggle=create.locator('[name="replaceOriginal"]')
+  await expect(toggle).toBeEnabled({timeout:30000})
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await page.getByTestId('assignment-editor-save').click()
+  await expect(page).toHaveURL(/\/assignments$/)
+  let id=''
+  await expect.poll(async()=>{
+    const found=await page.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+      const row=(await a.listAllServerAssignments())[0]
+      if(!row?.policyAmendmentContract)return null
+      const p=JSON.parse(row.policyAmendmentContract)
+      return {id:row.assignmentId,version:p.version,replaceOriginal:p.replaceOriginal}
+    })
+    id=found?.id??''
+    return found
+  },{timeout:45000}).toMatchObject({version:10,replaceOriginal:true})
+  await page.goto('/assignments/'+id+'/edit')
+  const edit=page.getByTestId('fieldwork-assignment-editor')
+  await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+  await expect(edit.locator('[name="replaceOriginal"]')).toBeChecked()
+  const source=await page.evaluate(async(assignmentId)=>{
+    const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    const canvas=document.createElement('canvas')
+    canvas.width=160;canvas.height=100
+    const ctx=canvas.getContext('2d')!
+    ctx.fillStyle='#ba4422';ctx.fillRect(0,0,80,100)
+    ctx.fillStyle='#1144aa';ctx.fillRect(80,0,80,100)
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('jpeg_failed')),'image/jpeg',.92))
+    const start=Date.now()
+    const capture=await a.signedMediaCaptureIntent(assignmentId,'photo',start)
+    return m.enqueueEncryptedMedia(new File([blob],'REPLACE-ORIGINAL.jpg',{type:'image/jpeg'}),
+      {...capture,finishedAt:Math.max(Date.now(),start+1)})
+  },id)
+  await expect.poll(async()=>page.evaluate(async(sourceId)=>{
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    await m.flushMediaOutbox()
+    return (await m.listLocalMedia()).find(x=>x.mediaId===sourceId)?.ownerAssignmentState
+  },source),{timeout:45000}).toBe('synced')
+  await page.goto('/browser/file/media/'+source)
+  await expect(page.getByTestId('file-viewer-image')).toBeVisible()
+  await expect(page.getByTestId('viewer-action-edit')).toBeEnabled()
+  await page.getByTestId('viewer-action-edit').click()
+  await expect(page).toHaveURL(/\/edit\?tab=media$/)
+  await expect(page.getByTestId('file-viewer-photo-live-preview')).toBeVisible()
+  await context.setOffline(true)
+  await page.getByTestId('file-viewer-rotate-right').click()
+  await expect(page.getByTestId('editor-shell-save')).toBeEnabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('editor-shell-save').click()
+  await expect(page).toHaveURL(/\/browser\/file\/media\/[a-f0-9-]{36}$/,{timeout:30000})
+  const pending=await page.evaluate(async(sourceId)=>{
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    const rows=await m.listLocalMedia()
+    const old=rows.find(x=>x.mediaId===sourceId)!
+    const next=rows.find(x=>x.mediaId!==sourceId)!
+    const original=await createImageBitmap((await m.readLocalMedia(sourceId)).blob)
+    const derived=await createImageBitmap((await m.readLocalMedia(next.mediaId)).blob)
+    const result={id:next.mediaId,state:next.ownerAssignmentState,proof:JSON.parse(next.assignmentEdit!.contract),
+      original:[original.width,original.height],copy:[derived.width,derived.height],ttlPreserved:next.expiresAt<=old.expiresAt}
+    original.close();derived.close()
+    return result
+  },source)
+  expect(pending).toMatchObject({state:'queued',proof:{source:'replace',sourceMediaId:source,assignmentId:id},
+    original:[160,100],copy:[100,160],ttlPreserved:true})
+  expect(pending.id).not.toBe(source)
+  await context.setOffline(false)
+  // No manual sync/second Save: app lifecycle must deliver signed work.
+  await expect.poll(async()=>page.evaluate(async({source,next})=>{
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    const rows=await m.listLocalMedia()
+    return {old:rows.some(x=>x.mediaId===source),state:rows.find(x=>x.mediaId===next)?.ownerAssignmentState}
+  },{source,next:pending.id}),{timeout:45000}).toEqual({old:false,state:'synced'})
+  const result=await page.evaluate(async({assignmentId,source,next})=>{
+    const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    const {jsonApi}=await import('/src/features/identity/infrastructure/api.ts')
+    const cloud=(await m.listCloudMedia()).items
+    let gone=false
+    try{await jsonApi('/media/v1/'+source+'/manifests')}catch(e){gone=e instanceof Error&&e.message==='api.http_410'}
+    return {count:(await a.listAllServerAssignments()).find(x=>x.assignmentId===assignmentId)?.confirmedPhotoCount,
+      gone,old:cloud.some(x=>x.mediaId===source),number:cloud.find(x=>x.mediaId===next)?.assignmentFileNumber,
+      assignment:cloud.find(x=>x.mediaId===next)?.assignmentId}
+  },{assignmentId:id,source,next:pending.id})
+  expect(result).toEqual({count:1,gone:true,old:false,number:1,assignment:id})
+  await page.goto('/browser?assignmentId='+id)
+  await expect(page.getByText(id+'-0001.jpg',{exact:true})).toHaveCount(1)
+  await expect(page.getByText(id+'-0002.jpg',{exact:true})).toHaveCount(0)
+})

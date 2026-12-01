@@ -4,7 +4,7 @@ import type { Session } from '../../identity/application/session'
 import { attachMediaRetryCoordinator, mediaRetryDelayMs, MEDIA_RETRY_IDLE_MS } from './media-retry-coordinator'
 
 const fake = vi.hoisted(() => ({
-  rows: [] as Array<{ state: 'queued' | 'retry' | 'synced' }>,
+  rows: [] as Array<{state:'queued'|'retry'|'synced';ownerAssignmentState?:'queued'|'retry'|'synced';assignmentEdit?:object}>,
   flushes: 0,
   recover: false,
 }))
@@ -102,6 +102,20 @@ describe('P1 #390 Camera MediaFile bounded retry coordination', () => {
     await vi.advanceTimersByTimeAsync(MEDIA_RETRY_IDLE_MS)
     expect(fake.flushes).toBe(1)
     expect(fake.rows).toEqual([{ state: 'synced' }])
+  })
+
+  it('retries a signed edit association in Viewer even after the encrypted upload is synced',async()=>{
+    account('A')
+    fake.rows=[{state:'synced',ownerAssignmentState:'retry',assignmentEdit:{}}]
+    Object.defineProperty(window,'location',{value:{pathname:'/browser/file/media/example'},configurable:true})
+    detach=attachMediaRetryCoordinator()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fake.flushes).toBe(1)
+    fake.recover=true
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fake.flushes).toBe(2)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fake.flushes).toBe(2)
   })
 
   it('requires real navigator connectivity before flushing queued media', async () => {
