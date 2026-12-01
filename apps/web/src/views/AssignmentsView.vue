@@ -15,7 +15,7 @@ import {listLocalTeams} from '../features/people/application/team-book'
 import {
   listLocalAssignmentDrafts, listPendingMixedCreations,
   assignmentCreationStatusVersion,
-  listServerAssignmentUsage,
+  listServerAssignmentUsage,ownerPhotoReplacementAvailable,
   listAllServerAssignments, listCachedAssignmentSnapshots, listAssignmentInvites,
   listAssignmentRemovalNotices, listLocallyRevokedAssignmentIds,
   listCachedVerifiedAssignmentRemovals,
@@ -63,14 +63,14 @@ import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
 import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant} from '../features/media/application/media-grants'
 
-import {signedEditAllowed} from '../features/assignments/domain/assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal} from '../features/assignments/domain/assignment-file-access'
 import {signedNumberFiles,assignmentFileName} from '../features/assignments/domain/assignment-file-number'
 import {signedImportAllowed} from '../features/assignments/domain/assignment-import-policy'
 
 type VisibleAssignment={
   id:string;ownerAccountId:string;data:PrivateAssignment|null
   state:string;revision:number;policyRevision:number;privateRevision:number
-  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean;numberFiles:boolean;allowEdit:boolean
+  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean;numberFiles:boolean;allowEdit:boolean;replaceOriginal:boolean
   videoRequirements:CaptureRequirements;audioRequirements:CaptureRequirements
   photoAdvanced:AdvancedRules;videoAdvanced:AdvancedRules;audioAdvanced:AdvancedRules
   localState?:string;goal:number|null;videoGoal:number|null;audioGoal:number|null
@@ -260,7 +260,7 @@ function canOpenBrowser(assignment:VisibleAssignment):boolean{
     &&(assignment.isOwner||((verifiedFileCount(assignment)??0)>0
       ||localAssignmentPhotos.value.has(assignment.id)
       ||mediaFiles.value.some(file=>{
-        const proof=file.assignmentImport??file.capture
+        const proof=file.assignmentEdit??file.assignmentImport??file.capture
         if(!proof||file.expiresAt<=now||file.ownerAssignmentState==='conflict')return false
         try{return (JSON.parse(proof.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
         catch{return false}
@@ -273,6 +273,8 @@ async function duplicateAssignment():Promise<void>{
   const suffix=' — копия'
   const title=data.title.slice(0,80-suffix.length).trimEnd()+suffix
   await operate(async()=>{
+    if(assignment.replaceOriginal&&activeSession.value?.online&&navigator.onLine&&!await ownerPhotoReplacementAvailable())
+      throw Error('assignment.replacement_disabled')
     await queueAssignmentCreation({
       title,instructions:data.instructions,photoGoal:assignment.goal,
       photoInstructions:data.version===1?'':data.photoInstructions,
@@ -281,7 +283,7 @@ async function duplicateAssignment():Promise<void>{
       teamId:data.version===3||data.version===4?data.teamId??undefined:undefined,
       cameraPreset:data.version===4?data.cameraPreset:null,
       initialPolicy:{
-        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,numberFiles:assignment.numberFiles,allowEdit:assignment.allowEdit,
+        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,numberFiles:assignment.numberFiles,allowEdit:assignment.allowEdit,replaceOriginal:assignment.replaceOriginal,
         videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,
         photoAdvanced:assignment.photoAdvanced,
         videoRequirements:assignment.videoRequirements,audioRequirements:assignment.audioRequirements,
@@ -437,7 +439,7 @@ async function hydrate():Promise<void>{
       audioRequirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false},
       photoAdvanced:EMPTY_ADVANCED_RULES,videoAdvanced:EMPTY_ADVANCED_RULES,
       audioAdvanced:EMPTY_ADVANCED_RULES,
-      allowedMedia:['photo'],allowImport:true,numberFiles:false,allowEdit:true,
+      allowedMedia:['photo'],allowImport:true,numberFiles:false,allowEdit:true,replaceOriginal:false,
       localState:item.state,goal:item.photoGoal,videoGoal:null,audioGoal:null,
       confirmedPhotos:null,confirmedVideos:null,confirmedAudio:null,
       createdAt:item.createdAt,isOwner:true,startsAt:item.startsAt,endsAt:item.endsAt,
@@ -577,7 +579,7 @@ async function hydrate():Promise<void>{
         ?(item.confirmedVideoCount??null):0,
       confirmedAudio:offline?null:assignmentFilesOpenAt(item,Date.now())
         ?(item.confirmedAudioCount??null):0,
-      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),numberFiles:signedNumberFiles(item),allowEdit:signedEditAllowed(item),
+      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),numberFiles:signedNumberFiles(item),allowEdit:signedEditAllowed(item),replaceOriginal:signedReplaceOriginal(item),
       createdAt:previous?.createdAt??item.startsAt,
       filesAccessUntil:item.filesAccessUntil??null,
       assignmentAccessUntil:item.assignmentAccessUntil??null,

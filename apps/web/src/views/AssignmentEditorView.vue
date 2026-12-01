@@ -10,7 +10,7 @@ import { activeSession } from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
 import {
   flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
-  getCachedAssignmentForEdit, getServerAssignmentForEdit,
+  getCachedAssignmentForEdit, getServerAssignmentForEdit,ownerPhotoReplacementAvailable,
   queueAssignmentInvitation, queueAssignmentMemberRemoval, queueAssignmentPolicyChange,
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
   queueAssignmentScheduleChange,signedAssignmentSchedule,
@@ -61,6 +61,14 @@ const restoringDraft=ref(!!suspendedEdit)
 function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
 const activeTab=ref<Tab>(suspendedEdit?'main':requestedTab())
 const draft=reactive<EditorDraft>(blankEditorDraft())
+const replacementAvailable=ref(false)
+watch(activeSession,async(session,_,cleanup)=>{
+  let canceled=false;cleanup(()=>{canceled=true})
+  replacementAvailable.value=false
+  if(!session?.online)return
+  try{const value=await ownerPhotoReplacementAvailable();if(!canceled)replacementAvailable.value=value}catch{/* disabled until checked */}
+},{immediate:true})
+watch([()=>draft.allowEdit,()=>draft.photo],([allowed,photo])=>{if(!allowed||!photo)draft.replaceOriginal=false})
 const scheduleDraft=reactive<ScheduleEditorDraft>({
   startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
 })
@@ -477,7 +485,10 @@ async function save():Promise<void>{
       ||(listing.value.retentionRevision??1)!==baselineRetentionRevision.value)
       throw Error('assignment.editor_revision_changed')
     if(!sameIdentity(session,activeSession.value))throw Error('identity.changed')
-    const policy=dirtyPolicy.value?buildEditorPolicy(draft,editorDraftFromListing(listing.value)):null
+    const oldPolicy=editorDraftFromListing(listing.value)
+    const policy=dirtyPolicy.value?buildEditorPolicy(draft,oldPolicy):null
+    if(policy?.replaceOriginal&&!oldPolicy.replaceOriginal&&activeSession.value?.online&&navigator.onLine
+      &&!replacementAvailable.value)throw Error('assignment.replacement_disabled')
     const text=dirtyText.value?privateForm():null
     // Validate all changed representations before persisting signed operations.
     const previousSchedule=signedAssignmentSchedule(listing.value)
@@ -889,7 +900,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group"><h2>{{ t('Категории') }}</h2><label class="rule-row"><span><strong>{{ t('Категория обязательна') }}</strong><small>{{ t('Без категории файл считается незаполненным') }}</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Ограничить список категорий') }}</strong><small>{{ t('Разрешить только категории из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">{{ t('Разрешённые категории') }}<textarea name="categories" rows="3" :placeholder="t('По одной категории в строке')" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>
 <div class="rule-group"><h2>{{ t('Теги') }}</h2><label class="rule-row"><span><strong>{{ t('Теги обязательны') }}</strong><small>{{ t('Фотография должна содержать каждый тег из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="tagsEnabled">{{ t('Обязательные теги') }}<textarea name="requiredTags" rows="3" :placeholder="t('По одному тегу в строке')" v-model="draft.photoTags" :disabled="!editable||busy"></textarea></label></div>
 <div class="rule-group"><h2>{{ t('Описание и координаты') }}</h2><label class="rule-row"><span><strong>{{ t('Описание обязательно') }}</strong><small>{{ t('Требуется при добавлении файла') }}</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="descriptionEnabled">{{ t('Минимальная длина описания') }}<input name="minLength" type="number" min="1" max="4000" v-model="draft.photoDescriptionMin" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('GPS координаты обязательны') }}</strong><small>{{ t('Если доступ к GPS или политика задания это позволяет') }}</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="draft.photoGps" :disabled="!editable||busy"></label></div>
-<div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="draft.allowEdit" :disabled="!editable||busy"></label><p class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
+<div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="draft.allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="draft.replaceOriginal" :disabled="!editable||busy||!draft.allowEdit||!draft.photo||(!replacementAvailable&&!draft.replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!draft.replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>
   <p class="hint">{{ t('Просмотр и передача материалов регулируются подписанными разрешениями. Дополнительные ограничения задания пока не поддерживаются.') }}</p>

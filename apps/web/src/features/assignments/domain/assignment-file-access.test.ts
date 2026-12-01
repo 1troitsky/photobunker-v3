@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {signedEditAllowed} from './assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal} from './assignment-file-access'
 import {signedNumberFiles} from './assignment-file-number'
 import {signedImportAllowed} from './assignment-import-policy'
 import {assignmentEditScopes} from '../application/assignment-edit-guard'
@@ -15,7 +15,21 @@ describe('Signed assignment editing policy',()=>{
     expect(signedNumberFiles(snapshot(9,false))).toBe(true)
     expect(signedImportAllowed(snapshot(9,false))).toBe(false)
     for(const bad of [undefined,null,'false',0])expect(()=>signedEditAllowed(snapshot(9,bad))).toThrow('assignment.invalid_edit_policy')
-    expect(()=>signedEditAllowed(snapshot(10,true))).toThrow('assignment.invalid_edit_policy')
+    expect(signedEditAllowed(snapshot(10,true))).toBe(true)
+    expect(()=>signedEditAllowed(snapshot(11,true))).toThrow('assignment.invalid_edit_policy')
+  })
+  it('retains legacy originals and validates v10 opt-in independently',()=>{
+    expect(signedReplaceOriginal({policyRevision:1})).toBe(false)
+    for(const version of [1,2,3,4,5,6,7,8,9])expect(signedReplaceOriginal(snapshot(version,true))).toBe(false)
+    const v10=(replaceOriginal:unknown,allowEdit=true,allowedMedia=['photo'])=>({
+      policyRevision:2,policyAmendmentContract:JSON.stringify({version:10,replaceOriginal,allowEdit,allowedMedia,allowImport:false,numberFiles:true}),
+    })
+    expect(signedReplaceOriginal(v10(true))).toBe(true)
+    expect(signedReplaceOriginal(v10(false,false))).toBe(false)
+    expect(signedNumberFiles(v10(true))).toBe(true)
+    expect(signedImportAllowed(v10(true))).toBe(false)
+    for(const input of [v10('true'),v10(true,false),v10(true,true,['video'])])
+      expect(()=>signedReplaceOriginal(input)).toThrow('assignment.invalid_replacement_policy')
   })
   it('includes all known scopes and treats damaged capture/import claims as denied',()=>{
     expect(assignmentEditScopes({})).toEqual([])

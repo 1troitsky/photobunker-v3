@@ -56,6 +56,13 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
       photoAdvanced:advanced,videoAdvanced:noAdvanced,audioAdvanced:advanced,
     })
   })
+  it('retains originals by default and clears replacement if photo or editing is disabled',()=>{
+    const d=blankEditorDraft()
+    expect(d.replaceOriginal).toBe(false)
+    expect(buildEditorPolicy({...d,replaceOriginal:true}).replaceOriginal).toBe(true)
+    expect(buildEditorPolicy({...d,replaceOriginal:true,allowEdit:false}).replaceOriginal).toBe(false)
+    expect(buildEditorPolicy({...d,replaceOriginal:true,photo:false,video:true}).replaceOriginal).toBe(false)
+  })
   it('projects import policy without altering other signed capture settings',()=>{
     const d=blankEditorDraft()
     expect(d.allowImport).toBe(true)
