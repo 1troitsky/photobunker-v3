@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {t} from './ui/fieldwork/ui-language'
+import {displayedLanguage} from './ui/fieldwork/visual-preferences'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { displayedDock, dockDefinitions } from './ui/fieldwork/dock-preferences'
@@ -118,27 +119,32 @@ onUnmounted(()=>{
   document.documentElement.style.removeProperty('--keyboard-inset')
   stopLocation()
 })
-const verifiedPlan=ref('')
-const planDaysPlural=new Intl.PluralRules('ru')
-const planDayLabels:Readonly<Record<string,string>>={one:'день',few:'дня',many:'дней'}
+const verifiedPlanName=ref('')
+const verifiedPlanDays=ref<number|null>(null)
+const verifiedPlan=computed(()=>{
+  const name=verifiedPlanName.value,days=verifiedPlanDays.value
+  if(!name||days===null)return name
+  const duration=new Intl.NumberFormat(displayedLanguage.value,{style:'unit',unit:'day',unitDisplay:'long'}).format(days)
+  return `${name} (${duration})`
+})
 let planRequest=0
 const planLabels:Readonly<Record<string,string>>={
   free:'Free',go:'Go',pro:'Pro',unlimited:'Unlimited',unlimited_plus:'Unlimited+',
 }
 watch(activeSession,async session=>{
   const generation=++planRequest
-  verifiedPlan.value=''
+  verifiedPlanName.value='';verifiedPlanDays.value=null
   if(!session?.online)return
   try{
     const response=await readVerifiedGraceStatus(session)
     if(generation!==planRequest||activeSession.value!==session)return
     const name=planLabels[response.effectivePlanId]??''
     if(response.status!=='active'||!response.planEndsAt||!name){
-      verifiedPlan.value=name
+      verifiedPlanName.value=name
       return
     }
     const days=Math.ceil((Date.parse(response.planEndsAt)-Date.parse(response.asOfAt))/86_400_000)
-    verifiedPlan.value=`${name} (${days} ${planDayLabels[planDaysPlural.select(days)]??'дней'})`
+    verifiedPlanName.value=name;verifiedPlanDays.value=days
   }catch{ /* No stale paid rights or guessed plan displayed when unverified. */ }
 },{immediate:true})
 function isActive(to:string):boolean {
@@ -243,7 +249,7 @@ const dock = computed(() => displayedDock.value
         v-else-if="route.name==='browser-viewer'" data-testid="viewer-shell-actions"
         :aria-label="t('Действия с файлом')">
         <button type="button" disabled :aria-label="t('Избранное')"
-          title="Синхронизированная E2EE-коллекция Избранное ещё не реализована">
+          :title="t('Синхронизированная E2EE-коллекция Избранное ещё не реализована')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
             <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/>
@@ -259,7 +265,7 @@ const dock = computed(() => displayedDock.value
         </button>
         <button type="button" :aria-label="t('Скачать')"
           :disabled="!viewerShellActions"
-          title="Скачать исходный расшифрованный файл после подтверждения"
+          :title="t('Скачать исходный расшифрованный файл после подтверждения')"
           @click="viewerShellActions?.download()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
@@ -267,7 +273,7 @@ const dock = computed(() => displayedDock.value
           </svg>
         </button>
         <button type="button" disabled :aria-label="t('Удалить')"
-          title="Удаление требует принятой серверной политики архива, TTL и прав">
+          :title="t('Удаление требует принятой серверной политики архива, TTL и прав')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
             <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>
@@ -355,8 +361,8 @@ const dock = computed(() => displayedDock.value
       <div class="shell-header-actions settings-header-actions" v-else-if="route.path.startsWith('/settings')"
         data-testid="settings-shell-header-actions">
         <RouterLink v-if="verifiedPlan" to="/settings/payments" class="shell-plan-pill"
-          data-testid="verified-plan-link" :title="'Тариф: '+verifiedPlan">
-          Тариф: {{verifiedPlan}}
+          data-testid="verified-plan-link" :title="t('Тариф:')+' '+verifiedPlan">
+          {{ t('Тариф:') }} {{verifiedPlan}}
         </RouterLink>
         <button type="button" :aria-label="t('Поиск по настройкам')" :title="t('Поиск по настройкам')"
           :aria-expanded="route.path==='/settings/search'"
@@ -369,7 +375,7 @@ const dock = computed(() => displayedDock.value
       <div class="shell-header-actions" v-else-if="route.path==='/contacts'"
         data-testid="contacts-shell-actions">
         <button type="button" data-testid="contacts-blacklist-toggle"
-          aria-label="Blacklist" title="Локально заблокированные контакты — не отзыв серверных прав"
+          aria-label="Blacklist" :title="t('Локально заблокированные контакты — не отзыв серверных прав')"
           :disabled="!activeSession||!contactsShellActions"
           :aria-pressed="contactsShellActions?.open?'true':'false'"
           aria-controls="contacts-local-blacklist"
