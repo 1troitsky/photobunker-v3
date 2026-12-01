@@ -61,7 +61,7 @@ import { listLocalPhotos } from '../features/photo-sync/application/p1-photo'
 import type { StoredPhoto } from '../features/photo-sync/application/p1-photo'
 import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
-import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant} from '../features/media/application/media-grants'
+import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant,queueContributorCuratorGrant,listOutgoingMediaGrants} from '../features/media/application/media-grants'
 
 import {signedEditAllowed,signedReplaceOriginal,signedViewMode,signedShareAllowed,type AssignmentViewMode} from '../features/assignments/domain/assignment-file-access'
 import {signedNumberFiles,assignmentFileName} from '../features/assignments/domain/assignment-file-number'
@@ -1067,6 +1067,31 @@ async function submitMedia(media:StoredMedia):Promise<void>{
     notice.value='Подписанный media-grant и отправка сохранены в очереди. Прогресс изменится только после серверного подтверждения.'
   })
 }
+const curatorAccount=ref('')
+function confirmedReport(mediaId:string):boolean{
+  return operations.value.some(op=>{
+    if(op.kind!=='media-submit'||op.state!=='sent')return false
+    try{const p=JSON.parse(op.contract);return p.assignmentId===selectedId.value&&p.mediaId===mediaId}catch{return false}
+  })
+}
+async function shareReportWithCurator(media:StoredMedia):Promise<void>{
+  await operate(async()=>{
+    const target=selected.value,id=curatorAccount.value.trim().toLowerCase()
+    if(!target||target.memberRole!=='contributor'||!confirmedReport(media.mediaId))throw Error('assignment.confirmed_report_required')
+    const session=activeSession.value
+    const peer=await inspectPeer(id)
+    if(!peer.confirmed)throw Error('assignment.curator_pin_required')
+    if(!window.confirm(t('Передать куратору оригинал отчёта, включая приватные метаданные?')))return
+    if(session!==activeSession.value||target.id!==selectedId.value)return
+    const grant=await queueContributorCuratorGrant(target.id,media.mediaId,id)
+    await flushMediaGrants()
+    const row=(await listOutgoingMediaGrants()).find(x=>x.id===grant)
+    if(session!==activeSession.value||target.id!==selectedId.value)return
+    if(row?.state==='sent')notice.value=t('Доступ к отчёту подтверждён сервером.')
+    else if(row?.state==='conflict')throw Error(row.lastError??'assignment.curator_grant_denied')
+    else notice.value=t('Разрешение ожидает подтверждения сервера.')
+  })
+}
 async function openMediaSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
     // The owner must have independently pinned the contributor fingerprint.
@@ -1451,6 +1476,7 @@ onBeforeUnmount(suspendAssignments)
           <template v-if="selected.allowedMedia.length">
             <h3>{{ t('Файлы P2 · фото, видео и аудио из Browser') }}</h3>
             <p class="muted">{{ t('Понадобится зашифрованный файл разрешённого типа. До E2EE-передачи проверяются подписанные требования задания к категории, описанию, GPS и тегам; фактические приватные значения серверу недоступны. Импортированное фото P2 считается личным файлом, отправленным участником; прямой JPEG из камеры получает отдельную подпись съёмки. Ни одна подпись не доказывает аппаратное происхождение или точность GPS.') }}</p>
+            <label v-if="eligibleMedia.some(file=>confirmedReport(file.mediaId))">{{t('ID подтверждённого куратора')}}<input v-model="curatorAccount" autocomplete="off" data-testid="report-curator-account"></label>
             <div v-for="file in eligibleMedia" :key="file.key" class="photo-row">
               <div><strong>{{ file.mediaType==='video'?t('Видео'):file.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ file.mediaId.slice(0,8) }}</strong>
                 <small>{{ file.capture?t('Снято по заданию · подписано'):t('Личный медиафайл · требуется согласие') }}</small>
@@ -1458,6 +1484,7 @@ onBeforeUnmount(suspendAssignments)
               </div>
               <button type="button" :disabled="busy||!contributorCheck?.confirmed"
                 @click="submitMedia(file)">{{ t('Отправить медиа в задание') }}</button>
+              <button v-if="confirmedReport(file.mediaId)" type="button" :disabled="busy||!curatorAccount.trim()||selected.viewMode!=='full'||!selected.allowShare" @click="shareReportWithCurator(file)" :data-testid="'share-report-curator-'+file.mediaId">{{t('Передать отчёт куратору')}}</button>
             </div>
             <p v-if="!eligibleMedia.length" class="muted">{{ t('Нет синхронизированных файлов разрешённого типа.') }}</p>
             <RouterLink v-if="selected.allowImport" to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>

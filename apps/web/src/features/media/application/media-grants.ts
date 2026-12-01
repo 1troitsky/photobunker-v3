@@ -26,6 +26,7 @@ const SCOPED_GRANT_DOMAIN='pb3.media-grant.v2\n'
 const SAFE_GRANT_DOMAIN='pb3.media-grant.v3\n'
 const PREVIEW_GRANT_DOMAIN='pb3.media-grant.v4\n'
 const MEMBER_GRANT_DOMAIN='pb3.media-grant.v5\n'
+const CURATOR_GRANT_DOMAIN='pb3.media-grant.v6\n'
 const REVOKE_DOMAIN='pb3.media-revoke.v1\n'
 const URI='/media-shares/v1'
 /**
@@ -62,7 +63,7 @@ export type MediaEnvelope={
   ephemeralSpki:string;salt:string;iv:string;ciphertext:string
 }
 export type MediaGrantContract={
-  version:1|2|3|4|5;grantId:string;mediaId:string
+  version:1|2|3|4|5|6;grantId:string;mediaId:string
   ownerAccountId:string;recipientAccountId:string
   assignmentId?:string
   sourceMediaId?:string;sourceContractHash?:string
@@ -101,9 +102,10 @@ function same(session:ReturnType<typeof requireSession>):void{
 function wrappingInfo(scope:{
   ownerAccountId:string;recipientAccountId:string
   mediaId:string;grantId:string;expiresAt:number;mediaContractHash:string
-  assignmentId?:string;sourceMediaId?:string;sourceContractHash?:string;memberGrant?:boolean
+  assignmentId?:string;sourceMediaId?:string;sourceContractHash?:string;memberGrant?:boolean;curatorGrant?:boolean
 }):string{
-  const {assignmentId,sourceMediaId,sourceContractHash,memberGrant,...base}=scope
+  const {assignmentId,sourceMediaId,sourceContractHash,memberGrant,curatorGrant,...base}=scope
+  if(curatorGrant&&assignmentId)return 'pb3.media-recipient-dek.v6\n'+JSON.stringify({version:6,scope:'read',...base,assignmentId})
   if(memberGrant&&assignmentId)
     return 'pb3.media-recipient-dek.v5\n'+JSON.stringify({version:5,scope:'read',...base,assignmentId})
   if(assignmentId&&sourceMediaId&&sourceContractHash)
@@ -128,11 +130,11 @@ export function parseMediaGrantContract(input:unknown):MediaGrantContract{
   const c=input as MediaGrantContract
   if(Object.keys(c).sort().join('|')!==[
     'version','grantId','mediaId','ownerAccountId','recipientAccountId',
-    ...(c.version===2||c.version===4||c.version===5?['assignmentId']:[]),
+    ...(c.version===2||c.version===4||c.version===5||c.version===6?['assignmentId']:[]),
     ...(c.version===3||c.version===4?['sourceMediaId','sourceContractHash']:[]),
     'recipientKeyDigest','mediaContractHash','scope','expiresAt','envelope',
   ].sort().join('|')
-    ||(c.version!==1&&c.version!==2&&c.version!==3&&c.version!==4&&c.version!==5)
+    ||(c.version!==1&&c.version!==2&&c.version!==3&&c.version!==4&&c.version!==5&&c.version!==6)
     ||c.scope!==(c.version===4?'preview_read':c.version===3?'safe_read':'read')
     ||(c.version===3||c.version===4
       ?typeof c.sourceMediaId!=='string'
@@ -141,7 +143,7 @@ export function parseMediaGrantContract(input:unknown):MediaGrantContract{
         ||typeof c.sourceContractHash!=='string'
         ||!/^[a-f0-9]{64}$/.test(c.sourceContractHash)
       :c.sourceMediaId!==undefined||c.sourceContractHash!==undefined)
-    ||(c.version===2||c.version===4||c.version===5
+    ||(c.version===2||c.version===4||c.version===5||c.version===6
       ?typeof c.assignmentId!=='string'
         ||!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/.test(c.assignmentId)
       :c.assignmentId!==undefined)
@@ -181,7 +183,7 @@ async function queueGrant(
   mediaId:string,recipientAccountId:string,assignmentId?:string,
   maxExpiresAt?:number|null,safeSourceMediaId?:string,
   previewSource?:{mediaId:string;contractHash:string},memberGrant=false,
-  cloudSource?:CloudMediaGrantSource,cloudPreviewSource?:CloudMediaGrantSource,
+  cloudSource?:CloudMediaGrantSource,cloudPreviewSource?:CloudMediaGrantSource,curatorGrant=false,
 ):Promise<string>{
   const session=requireSession()
   if(session.accountId===recipientAccountId)
@@ -234,7 +236,7 @@ async function queueGrant(
       sourceContractHash:candidate.sourceContractHash,
     }:previewSource?{sourceMediaId:previewSource.mediaId,sourceContractHash:previewSource.contractHash}:{}),
   }
-  const info=wrappingInfo({...scope,memberGrant})
+  const info=wrappingInfo({...scope,memberGrant,curatorGrant})
   const pair=await crypto.subtle.generateKey(
     {name:'ECDH',namedCurve:'P-256'},true,['deriveBits'])
   const ephemeralSpki=await exportECDHPublic(pair.publicKey)
@@ -246,7 +248,7 @@ async function queueGrant(
       name:'AES-GCM',iv,additionalData:enc.encode(info),tagLength:128,
     },derived,raw)))
   const contract:MediaGrantContract={
-    version:memberGrant?5:previewSource?4:candidate?3:assignmentId?2:1,grantId,mediaId,
+    version:curatorGrant?6:memberGrant?5:previewSource?4:candidate?3:assignmentId?2:1,grantId,mediaId,
     ownerAccountId:session.accountId,recipientAccountId,
     ...(assignmentId?{assignmentId}:{}),
     ...(candidate?{
@@ -259,13 +261,13 @@ async function queueGrant(
   }
   const json=JSON.stringify(contract)
   const signature=await sign(await importSigner(session.pkg.accountPkcs8),
-    (memberGrant?MEMBER_GRANT_DOMAIN:previewSource?PREVIEW_GRANT_DOMAIN:candidate?SAFE_GRANT_DOMAIN:
+    (curatorGrant?CURATOR_GRANT_DOMAIN:memberGrant?MEMBER_GRANT_DOMAIN:previewSource?PREVIEW_GRANT_DOMAIN:candidate?SAFE_GRANT_DOMAIN:
       assignmentId?SCOPED_GRANT_DOMAIN:GRANT_DOMAIN)+json)
   same(session)
   await db.grants.put({
     id:grantId,ownerAccountId:session.accountId,
     recipientAccountId,mediaId,contract:json,signature,state:'queued',
-    ...(assignmentId&&!previewSource&&!memberGrant&&localRow?.capture?{captureProof:{...localRow.capture}}:{}),
+    ...(assignmentId&&!previewSource&&!memberGrant&&!curatorGrant&&localRow?.capture?{captureProof:{...localRow.capture}}:{}),
   })
   void flushMediaGrants()
   return grantId
@@ -478,7 +480,7 @@ export async function readReceivedMediaGrant(grantId:string,expected?:ReceivedMe
   const peer=await pinnedPeer(contract.ownerAccountId)
   if(peer.accountSpki!==detail.ownerAccountSpki
     ||!await verify(await importSpki(peer.accountSpki),
-      (contract.version===5?MEMBER_GRANT_DOMAIN:contract.version===4?PREVIEW_GRANT_DOMAIN:contract.version===3?SAFE_GRANT_DOMAIN:
+      (contract.version===6?CURATOR_GRANT_DOMAIN:contract.version===5?MEMBER_GRANT_DOMAIN:contract.version===4?PREVIEW_GRANT_DOMAIN:contract.version===3?SAFE_GRANT_DOMAIN:
         contract.version===2?SCOPED_GRANT_DOMAIN:GRANT_DOMAIN)
         +detail.contract,detail.signature))
     throw Error('media_grant.unauthenticated_owner')
@@ -506,8 +508,9 @@ export async function readReceivedMediaGrant(grantId:string,expected?:ReceivedMe
     mediaId:contract.mediaId,grantId,
     expiresAt:contract.expiresAt,
     mediaContractHash:contract.mediaContractHash,
-    ...(contract.version===2||contract.version===4||contract.version===5?{assignmentId:contract.assignmentId}:{}),
+    ...(contract.version===2||contract.version===4||contract.version===5||contract.version===6?{assignmentId:contract.assignmentId}:{}),
     ...(contract.version===5?{memberGrant:true}:{}),
+    ...(contract.version===6?{curatorGrant:true}:{}),
     ...(contract.version===3||contract.version===4?{
       sourceMediaId:contract.sourceMediaId,
       sourceContractHash:contract.sourceContractHash,
@@ -575,7 +578,7 @@ export async function canReviewAssignmentGrant(row:ReceivedMediaGrant):Promise<b
   const session=requireSession()
   const a=await import('../../assignments/application/assignment-outbox')
   const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===row.assignmentId
-    &&x.ownerAccountId===row.ownerAccountId&&x.state==='accepted')
+    &&x.state==='accepted')
   if(!invite)return false
   await a.verifyAssignmentInvite(invite)
   same(session)
@@ -584,7 +587,7 @@ export async function canReviewAssignmentGrant(row:ReceivedMediaGrant):Promise<b
 async function verifyReviewReceipt(receipt:ReviewReceipt,rawGrant:string,spki:string):Promise<MediaReviewDecision>{
   const grant=parseMediaGrantContract(JSON.parse(rawGrant))
   const c=JSON.parse(receipt.contract)
-  if(![4,5].includes(grant.version)||c.version!==1||c.grantId!==grant.grantId
+  if(![4,5,6].includes(grant.version)||c.version!==1||c.grantId!==grant.grantId
     ||c.assignmentId!==grant.assignmentId||c.reviewerAccountId!==grant.recipientAccountId
     ||c.grantContractHash!==await sha(enc.encode(rawGrant))
     ||!['approved','changes_requested'].includes(c.decision)
@@ -601,13 +604,13 @@ export async function submitAssignmentMediaReview(row:ReceivedMediaGrant,decisio
   const detail=await jsonApi<RecipientDetail>(path)
   const grant=parseMediaGrantContract(JSON.parse(detail.contract))
   const owner=await pinnedPeer(row.ownerAccountId)
-  if(![4,5].includes(grant.version)||grant.grantId!==row.grantId||grant.mediaId!==row.mediaId
+  if(![4,5,6].includes(grant.version)||grant.grantId!==row.grantId||grant.mediaId!==row.mediaId
     ||grant.ownerAccountId!==row.ownerAccountId||grant.recipientAccountId!==session.accountId
     ||grant.assignmentId!==row.assignmentId||grant.expiresAt!==row.expiresAt
     ||grant.expiresAt<=Date.now()||grant.scope!==(row.scope??'read')
     ||owner.accountSpki!==detail.ownerAccountSpki
     ||!await verify(await importSpki(owner.accountSpki),
-      (grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
+      (grant.version===6?CURATOR_GRANT_DOMAIN:grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
     throw Error('assignment.invalid_review')
   const contract=JSON.stringify({version:1,grantId:grant.grantId,assignmentId:grant.assignmentId,
     reviewerAccountId:session.accountId,grantContractHash:await sha(enc.encode(detail.contract)),decision})
@@ -640,10 +643,39 @@ export async function readOwnMediaReview(row:ReceivedMediaGrant):Promise<MediaRe
     const peer=await pinnedPeer(row.ownerAccountId)
     if(grant.grantId!==row.grantId||grant.mediaId!==row.mediaId||grant.assignmentId!==row.assignmentId
       ||grant.recipientAccountId!==session.accountId||grant.ownerAccountId!==row.ownerAccountId
-      ||!await verify(await importSpki(peer.accountSpki),(grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
+      ||!await verify(await importSpki(peer.accountSpki),(grant.version===6?CURATOR_GRANT_DOMAIN:grant.version===4?PREVIEW_GRANT_DOMAIN:MEMBER_GRANT_DOMAIN)+detail.contract,detail.signature))
       throw Error('assignment.invalid_review')
     const result=await verifyReviewReceipt(receipt,detail.contract,session.pkg.accountSpki)
     same(session)
     return result
   }catch(e){if(e instanceof Error&&e.message==='api.http_404')return null;throw e}
+}
+
+/** Explicit second recipient for an already acknowledged report. The server
+ * independently verifies the live report, parent grant and curator role. */
+export async function queueContributorCuratorGrant(assignmentId:string,mediaId:string,curatorId:string):Promise<string>{
+  const session=requireSession()
+  if(!session.online||!navigator.onLine)throw Error('media_grant.online_acl_required')
+  const a=await import('../../assignments/application/assignment-outbox')
+  const item=(await a.listAllServerAssignments()).find(x=>x.assignmentId===assignmentId)
+  if(!item||item.ownerAccountId===session.accountId||item.state!=='active'||!a.assignmentFilesOpenAt(item,Date.now())
+    ||signedViewMode(item)!=='full'||!signedShareAllowed(item))throw Error('assignment.view_restricted')
+  const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===assignmentId&&x.state==='accepted')
+  if(!invite)throw Error('assignment.capture_role_required')
+  await a.verifyAssignmentInvite(invite)
+  if(JSON.parse(invite.contract).role!=='contributor')throw Error('assignment.capture_role_required')
+  const receipt=(await a.listAssignmentOperations()).find(x=>{
+    if(x.kind!=='media-submit'||x.state!=='sent')return false
+    try{const p=JSON.parse(x.contract);return p.assignmentId===assignmentId&&p.mediaId===mediaId}catch{return false}
+  })
+  if(!receipt)throw Error('assignment.confirmed_report_required')
+  const parent=(await listOutgoingMediaGrants()).find(x=>x.id===JSON.parse(receipt.contract).mediaGrantId&&x.state==='sent')
+  if(!parent)throw Error('assignment.confirmed_report_required')
+  const p=parseMediaGrantContract(JSON.parse(parent.contract))
+  if(p.version!==2||p.assignmentId!==assignmentId||p.mediaId!==mediaId||p.recipientAccountId!==item.ownerAccountId)
+    throw Error('assignment.confirmed_report_required')
+  await pinnedPeer(curatorId)
+  same(session)
+  return queueGrant(mediaId,curatorId,assignmentId,Math.min(p.expiresAt,item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity),
+    undefined,undefined,false,undefined,undefined,true)
 }

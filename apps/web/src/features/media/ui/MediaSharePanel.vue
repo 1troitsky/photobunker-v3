@@ -528,7 +528,7 @@ function checkReview(grant:OutgoingMediaGrant):void{
   })
 }
 function supportsReview(grant:OutgoingMediaGrant):boolean{
-  try{return [4,5].includes(parseMediaGrantContract(JSON.parse(grant.contract)).version)}catch{return false}
+  try{return [4,5,6].includes(parseMediaGrantContract(JSON.parse(grant.contract)).version)}catch{return false}
 }
 function revoke(grantId:string):void{
   void action(async()=>{
