@@ -167,3 +167,29 @@ test('Native assignments header opens real settings through overflow',async({pag
   await page.getByRole('dialog',{name:'Assignment settings'}).getByRole('button',{name:'Close',exact:true}).click()
   await expect(more).toHaveAttribute('aria-expanded','false')
 })
+
+
+test('Native shared header and dock fit narrow and desktop settings layouts',async({page})=>{
+  await page.goto('/settings/appearance')
+  const header=page.locator('.shell-header.native-header')
+  const dock=page.locator('.shell-dock')
+  await expect(header).toBeVisible()
+  await expect(dock).toBeVisible()
+  for(const width of [320,390,430,1024]){
+    await page.setViewportSize({width,height:844})
+    await expect.poll(()=>page.evaluate(()=>{
+      const header=document.querySelector<HTMLElement>('.shell-header.native-header')!
+      const dock=document.querySelector<HTMLElement>('.shell-dock')!
+      const main=document.querySelector<HTMLElement>('.shell-main')!
+      const rect=(e:Element)=>e.getBoundingClientRect()
+      const inside=(e:Element)=>rect(e).left>=-1&&rect(e).right<=innerWidth+1
+      const buttons=[...header.querySelectorAll('.shell-header-actions button')]
+      return inside(header)&&inside(dock)&&buttons.every(inside)
+        &&buttons.length<=3&&rect(main).bottom<=rect(dock).top+1
+        &&rect(dock).width<=551
+    })).toBe(true)
+  }
+  await page.setViewportSize({width:390,height:844})
+  await page.getByTestId('settings-native-back').click()
+  await expect(page).toHaveURL(/\/settings$/)
+})
