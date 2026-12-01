@@ -12,6 +12,8 @@ import {buildEditorRetention} from '../features/assignments/application/retentio
 import {queueAssignmentCreation,type AllowedAssignmentMedia} from '../features/assignments/application/assignment-outbox'
 import {parseRulesCsv} from '../features/assignments/domain/advanced-rules'
 import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
+import AssignmentCameraPresetPicker from '../features/assignments/ui/AssignmentCameraPresetPicker.vue'
+import type {AssignmentCameraPreset} from '../features/assignments/domain/assignment-camera-preset'
 import {defaultAssignmentPublicPolicy} from '../features/media/application/public-card-policy'
 import AssignmentPublicCardRules from '../features/assignments/ui/AssignmentPublicCardRules.vue'
 import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSummary.vue'
@@ -22,6 +24,7 @@ const initialTeamId=typeof route.query.teamId==='string'?route.query.teamId:null
 const teamId=ref(initialTeamId)
 const activeTab=ref<'main'|'files'|'people'|'rules'>('main')
 const publicPolicy=ref(defaultAssignmentPublicPolicy())
+const cameraPreset=ref<AssignmentCameraPreset|null>(null)
 const title=ref(''),instructions=ref(''),photoInstructions=ref(''),goal=ref('')
 const photo=ref(true),video=ref(false),audio=ref(false),videoGoal=ref(''),audioGoal=ref('')
 const videoInstructions=ref(''),audioInstructions=ref('')
@@ -41,6 +44,7 @@ function snapshot():AssignmentCreateDraft{
     instructions:instructions.value,
     photoInstructions:photoInstructions.value,
     goal:goal.value,
+    cameraPreset:cameraPreset.value?{...cameraPreset.value}:null,
     photo:photo.value,
     video:video.value,
     audio:audio.value,
@@ -66,7 +70,7 @@ function snapshot():AssignmentCreateDraft{
 const suspended=dockTabMemory.take(tabLease,'assignmentCreate')
 const resume=suspended?.route===route.fullPath?suspended:undefined
 if(resume){
-  teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;photo.value=resume.photo??true;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
+  teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;cameraPreset.value=resume.cameraPreset??null;photo.value=resume.photo??true;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
   activeTab.value=resume.tab;Object.assign(retention,resume.retention)
   void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resume.route)restoreDockScroll(resume.scrollTop)})
 }
@@ -80,6 +84,7 @@ const finishLabel=computed(()=>effectiveFinish.value
 watch(()=>activeSession.value?.accountId,()=>{
   teamId.value=initialTeamId
   publicPolicy.value=defaultAssignmentPublicPolicy()
+  cameraPreset.value=null
   openedAt.value=Date.now();hasFinish.value=false;endsAt.value=''
   startsAt.value=localDatetime(openedAt.value);blockBefore.value=false;blockAfter.value=false
   Object.assign(retention,{filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
@@ -96,7 +101,7 @@ onBeforeRouteLeave((to,from)=>{
     dockTabMemory.save(tabLease,'assignmentCreate',snapshot());return true
   }
   dockTabMemory.take(tabLease,'assignmentCreate')
-  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&photo.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
+  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!cameraPreset.value&&photo.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
   &&startsAt.value===localDatetime(openedAt.value)&&!blockBefore.value&&!retention.filesEnabled&&!retention.assignmentEnabled
   &&teamId.value===initialTeamId
   &&JSON.stringify(publicPolicy.value)===JSON.stringify(defaultAssignmentPublicPolicy())
@@ -181,7 +186,7 @@ async function create():Promise<void>{
     await queueAssignmentCreation({title:title.value,instructions:instructions.value,
       photoInstructions:photoInstructions.value,videoInstructions:videoInstructions.value,
       audioInstructions:audioInstructions.value,photoGoal,initialSchedule,initialRetention,initialPolicy,
-      teamId:teamId.value??undefined,initialPublicPolicy:publicPolicy.value})
+      teamId:teamId.value??undefined,cameraPreset:cameraPreset.value,initialPublicPolicy:publicPolicy.value})
     saved.value=true
     await router.push('/assignments')
   }catch(e){error.value=e instanceof Error?e.message:'Не удалось сохранить задание. Повторите попытку.'}
@@ -235,7 +240,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 </div></div>
 </section>
 <section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">
-<div class="form-section"><h2>{{ t('Камера') }}</h2><p class="hint">{{ t('Используются настройки камеры устройства. Индивидуальные пресеты задания пока недоступны.') }}</p><button class="secondary wide" type="button" @click="router.push('/camera')">{{ t('Открыть настройки камеры') }}</button><p class="hint">{{ t('Пресет задаёт параметры съёмки. Разрешённые типы файлов выбираются ниже.') }}</p></div>
+<div class="form-section"><h2>{{ t('Камера') }}</h2><AssignmentCameraPresetPicker v-model="cameraPreset" :disabled="!editable||busy"/><button class="secondary wide" type="button" @click="router.push({path:'/camera',query:{settings:'1'}})">{{ t('Открыть настройки камеры') }}</button></div>
 <div class="form-section" id="media-section"><h2>{{ t('Разрешённые типы файлов') }}</h2><p class="hint">{{ t('Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.') }}</p>
 <div class="media-type" data-type="photo" :class="{off:!photoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>{{ t('Фото') }}</strong><small>{{ t('Фотографии и изображения') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" :aria-label="t('Фото')" v-model="photo" :disabled="!editable||busy"></label><div class="media-config" v-show="photoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно фотографий') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество фото') }}</span><input type="number" name="photoCount" id="assignment-goal" min="1" max="9999" :placeholder="t('Без цели')" v-model="goal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для фото') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="photoShots" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 <div class="media-type" data-type="video" :class="{off:!videoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>{{ t('Видео') }}</strong><small>{{ t('Видеозаписи объекта') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" id="assignment-create-video" :aria-label="t('Разрешить видео')" v-model="video" :disabled="!editable||busy"></label><div class="media-config" v-show="videoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно видео') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество видео') }}</span><input type="number" name="videoCount" id="assignment-create-video-goal" min="1" max="999" :placeholder="t('Без цели')" v-model="videoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для видео') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="video">{{videoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>

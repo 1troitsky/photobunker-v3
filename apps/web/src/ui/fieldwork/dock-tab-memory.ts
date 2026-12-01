@@ -7,7 +7,7 @@ import type {EditorDraft} from '../../features/assignments/application/assignmen
 import type {ScheduleEditorDraft} from '../../features/assignments/application/schedule-editor'
 import type {RetentionDraft} from '../../features/assignments/application/retention-editor'
 import type {PublicPolicyDraft} from '../../features/media/application/public-card-policy'
-import type {PrivateAssignmentV2,PrivateAssignmentV3} from '../../features/assignments/infrastructure/assignment-crypto'
+import type {PrivateAssignmentV2,PrivateAssignmentV3,PrivateAssignmentV4} from '../../features/assignments/infrastructure/assignment-crypto'
 
 const roots=['/assignments','/browser','/camera','/contacts','/settings','/notifications','/messages'] as const
 export type DockRoot=typeof roots[number]
@@ -27,6 +27,7 @@ type BrowserTabState={
 export type AssignmentCreateDraft={
   route:string;tab:'main'|'files'|'people'|'rules';teamId:string|null;publicPolicy:PublicPolicyDraft;
   title:string;instructions:string;photoInstructions:string;goal:string;
+  cameraPreset?:import('../../features/assignments/domain/assignment-camera-preset').AssignmentCameraPreset|null
   photo?:boolean;video:boolean;audio:boolean;videoGoal:string;audioGoal:string;videoInstructions:string;audioInstructions:string;
   openedAt:number;hasFinish:boolean;endsAt:string;startsAt:string;blockBefore:boolean;blockAfter:boolean;
   retention:RetentionDraft;categoryRequired:boolean;categoriesEnabled:boolean;categories:string;
@@ -36,7 +37,7 @@ export type AssignmentCreateDraft={
 export type AssignmentEditDraft={
   route:string;assignmentId:string;tab:'main'|'files'|'people'|'rules';
   policy:EditorDraft;schedule:ScheduleEditorDraft;retention:RetentionDraft;
-  privateForm:PrivateAssignmentV2|PrivateAssignmentV3;publicPolicy:PublicPolicyDraft;
+  privateForm:PrivateAssignmentV2|PrivateAssignmentV3|PrivateAssignmentV4;publicPolicy:PublicPolicyDraft;
   policyRevision:number|null;privateRevision:number|null;scheduleRevision:number|null;retentionRevision:number|null;
   previewBaseline:string;previewRevision:number;previewHash:string;
   hasFinish:boolean;categoriesEnabled:boolean;tagsEnabled:boolean;descriptionEnabled:boolean;

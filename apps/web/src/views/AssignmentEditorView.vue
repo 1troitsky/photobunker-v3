@@ -24,12 +24,14 @@ import type {RetentionDraft} from '../features/assignments/application/retention
 import { blankEditorDraft,buildEditorPolicy,editorDraftFromListing } from '../features/assignments/application/assignment-editor-model'
 import type { EditorDraft } from '../features/assignments/application/assignment-editor-model'
 import { openOwnerAssignment, upgradePrivateAssignment } from '../features/assignments/infrastructure/assignment-crypto'
-import type { PrivateAssignment, PrivateAssignmentV2, PrivateAssignmentV3 } from '../features/assignments/infrastructure/assignment-crypto'
+import type { PrivateAssignment, PrivateAssignmentV2, PrivateAssignmentV3, PrivateAssignmentV4 } from '../features/assignments/infrastructure/assignment-crypto'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
 import { listConfirmedContacts } from '../features/people/application/contact-book'
 import type { ConfirmedContact } from '../features/people/application/contact-book'
 import {excludeLocallyBlockedContacts,listLocallyBlockedPeers} from '../features/people/application/contact-blocklist'
 import {listOwnerTeamRoster} from '../features/people/application/team-invitations'
+import AssignmentCameraPresetPicker from '../features/assignments/ui/AssignmentCameraPresetPicker.vue'
+import type {AssignmentCameraPreset} from '../features/assignments/domain/assignment-camera-preset'
 import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
 import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSummary.vue'
 import {defaultAssignmentPublicPolicy,ZERO_POLICY_HASH} from '../features/media/application/public-card-policy'
@@ -75,6 +77,8 @@ const videoInstructions=ref('')
 const audioInstructions=ref('')
 const teamId=ref<string|null>(null)
 const teamInEnvelope=ref(false)
+const presetInEnvelope=ref(false)
+const cameraPreset=ref<AssignmentCameraPreset|null>(null)
 const loadState=ref<'loading'|'offline'|'fresh'|'missing'>('loading')
 const busy=ref(false)
 const pending=ref(false)
@@ -100,12 +104,14 @@ const peerFingerprint=ref('')
 const peerConfirmed=ref(false)
 const peerAgreed=ref(false)
 let run=0
-function privateForm():PrivateAssignmentV2|PrivateAssignmentV3{
+function privateForm():PrivateAssignmentV2|PrivateAssignmentV3|PrivateAssignmentV4{
   const data={
     title:title.value.trim(),instructions:instructions.value,
     photoInstructions:photoInstructions.value,videoInstructions:videoInstructions.value,
     audioInstructions:audioInstructions.value,
   }
+  if(cameraPreset.value||presetInEnvelope.value)
+    return {version:4,...data,teamId:teamId.value,cameraPreset:cameraPreset.value?{...cameraPreset.value}:null}
   return teamId.value||teamInEnvelope.value
     ?{version:3,...data,teamId:teamId.value}
     :{version:2,...data}
@@ -116,8 +122,10 @@ function applyPrivate(value:PrivateAssignment):void{
   photoInstructions.value=next.photoInstructions
   videoInstructions.value=next.videoInstructions
   audioInstructions.value=next.audioInstructions
-  teamInEnvelope.value=next.version===3
-  teamId.value=next.version===3?next.teamId:null
+  teamInEnvelope.value=next.version===3||next.version===4
+  teamId.value=next.version===3||next.version===4?next.teamId:null
+  presetInEnvelope.value=next.version===4
+  cameraPreset.value=next.version===4?next.cameraPreset:null
   baselineText.value=JSON.stringify(privateForm())
 }
 function clearPrivate():void{
@@ -125,6 +133,7 @@ function clearPrivate():void{
   videoInstructions.value='';audioInstructions.value=''
   teamInEnvelope.value=false
   teamId.value=null
+  presetInEnvelope.value=false;cameraPreset.value=null
 }
 const dirtyPreview=computed(()=>!!previewBaseline.value
   &&JSON.stringify(publicPolicy.value)!==previewBaseline.value)
@@ -350,7 +359,8 @@ async function restoreDraft(generation:number,session:typeof activeSession.value
   title.value=state.privateForm.title;instructions.value=state.privateForm.instructions
   photoInstructions.value=state.privateForm.photoInstructions;videoInstructions.value=state.privateForm.videoInstructions
   audioInstructions.value=state.privateForm.audioInstructions
-  teamInEnvelope.value=state.privateForm.version===3;teamId.value=state.privateForm.version===3?state.privateForm.teamId:null
+  teamInEnvelope.value=state.privateForm.version===3||state.privateForm.version===4;teamId.value=state.privateForm.version===3||state.privateForm.version===4?state.privateForm.teamId:null
+  presetInEnvelope.value=state.privateForm.version===4;cameraPreset.value=state.privateForm.version===4?state.privateForm.cameraPreset:null
   hasFinish.value=state.hasFinish;categoriesEnabled.value=state.categoriesEnabled;tagsEnabled.value=state.tagsEnabled;descriptionEnabled.value=state.descriptionEnabled
   if(state.previewBaseline)publicPolicy.value=state.publicPolicy
   activeTab.value=state.tab
@@ -834,7 +844,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 </div></div>
 </section>
 <section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">
-<div class="form-section"><h2>{{ t('Камера') }}</h2><p class="hint">{{ t('Используются настройки камеры устройства. Индивидуальные пресеты задания пока недоступны.') }}</p><button class="secondary wide" type="button" @click="router.push('/camera')">{{ t('Открыть настройки камеры') }}</button><p class="hint">{{ t('Пресет задаёт параметры съёмки. Разрешённые типы файлов выбираются ниже.') }}</p></div>
+<div class="form-section"><h2>{{ t('Камера') }}</h2><AssignmentCameraPresetPicker v-model="cameraPreset" :disabled="!editable||busy"/><button class="secondary wide" type="button" @click="router.push({path:'/camera',query:{settings:'1'}})">{{ t('Открыть настройки камеры') }}</button></div>
 <div class="form-section" id="media-section"><h2>{{ t('Разрешённые типы файлов') }}</h2><p class="hint">{{ t('Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.') }}</p>
 <div class="media-type" data-type="photo" :class="{off:!photoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>{{ t('Фото') }}</strong><small>{{ t('Фотографии и изображения') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" :aria-label="t('Фото')" v-model="draft.photo" :disabled="!editable||busy"></label><div class="media-config" v-show="photoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно фотографий') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество фото') }}</span><input type="number" name="photoCount" min="1" max="9999" :placeholder="t('Без цели')" v-model="draft.photoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для фото') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="photoShots" data-testid="editor-photo-instructions" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 <div class="media-type" data-type="video" :class="{off:!videoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>{{ t('Видео') }}</strong><small>{{ t('Видеозаписи объекта') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" :aria-label="t('Разрешить видео')" v-model="draft.video" :disabled="!editable||busy"></label><div class="media-config" v-show="videoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно видео') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество видео') }}</span><input type="number" name="videoCount" min="1" max="999" :placeholder="t('Без цели')" v-model="draft.videoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для видео') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="video">{{videoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>

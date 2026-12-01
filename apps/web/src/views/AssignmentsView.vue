@@ -104,7 +104,7 @@ const loadingMorePhotos=ref(false)
 const selectedId=ref('')
 const teamNames=ref<Record<string,string>>({})
 function assignmentTeamName(row:VisibleAssignment):string{
-  return row.data?.version===3&&row.data.teamId?teamNames.value[row.data.teamId]??'':''
+  return (row.data?.version===3||row.data?.version===4)&&row.data.teamId?teamNames.value[row.data.teamId]??'':''
 }
 watch(()=>[route.query.assignmentId??route.query.created,assignments.value] as const,([id])=>{
   if(!assignmentTabActive||route.path!=='/assignments')return
@@ -273,7 +273,8 @@ async function duplicateAssignment():Promise<void>{
       photoInstructions:data.version===1?'':data.photoInstructions,
       videoInstructions:data.version===1?'':data.videoInstructions,
       audioInstructions:data.version===1?'':data.audioInstructions,
-      teamId:data.version===3?data.teamId??undefined:undefined,
+      teamId:data.version===3||data.version===4?data.teamId??undefined:undefined,
+      cameraPreset:data.version===4?data.cameraPreset:null,
       initialPolicy:{
         ...assignment.requirements,allowedMedia:assignment.allowedMedia,
         videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,

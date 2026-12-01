@@ -3,6 +3,12 @@ import {displayedLanguage} from './visual-preferences'
 // Exact UI strings only. Never translate user names, file metadata, keys,
 // decrypted text, server contracts or DOM after rendering.
 const english:Readonly<Record<string,string>>=Object.freeze({
+  "Пресет камеры задания": "Assignment camera preset",
+  "Настройки устройства": "Device settings",
+  "Не удалось загрузить пресеты камеры.": "Could not load camera presets.",
+  "Пресет хранится в зашифрованном задании. Разрешения устройства, GPS и типы файлов не меняются.": "The preset is encrypted with the assignment. Device permissions, GPS and allowed file types are unchanged.",
+  "Настройки устройства не перезаписываются.": "Device settings are not overwritten.",
+  "assignment.invalid_allowed_media": "Select at least one media type.",
   "Оформление": "Appearance",
   "Внешний вид и поведение интерфейса": "Customize how the app looks and behaves",
   "Тема": "Theme",

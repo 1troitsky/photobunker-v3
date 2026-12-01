@@ -103,6 +103,26 @@ describe('P1-19 unchanged DEK preserves accepted E2EE recipients across private 
   })
 })
 
+describe('Encrypted portable assignment camera presets',()=>{
+  it('preserves the original DEK, validates bounds and keeps settings private',async()=>{
+    const owner=(await freshPackage(ownerId)).pkg
+    const root=await sealAssignment(owner,assignmentId,{version:1,title:'Existing',instructions:''})
+    const data={
+      version:4 as const,title:'Existing',instructions:'',
+      photoInstructions:'',videoInstructions:'',audioInstructions:'',teamId:null,
+      cameraPreset:{name:'Private preset',photoAspect:'16:9' as const,photoQuality:'high' as const,
+        videoQuality:'480p' as const,videoAudioEnabled:false,videoMaxSeconds:30,
+        audioMaxSeconds:60,audioTargetBitrate:128000 as const},
+    }
+    const next=await resealOwnerAssignment(owner,assignmentId,root,data)
+    expect(next.wrappedKey).toEqual(root.wrappedKey)
+    expect(JSON.stringify(next)).not.toContain('Private preset')
+    expect(await openOwnerAssignment(owner,assignmentId,root,next)).toEqual(data)
+    await expect(resealOwnerAssignment(owner,assignmentId,root,{...data,cameraPreset:{...data.cameraPreset,videoMaxSeconds:301}}))
+      .rejects.toThrow('assignment.invalid_camera_preset')
+  })
+})
+
 describe('P1-22 versioned E2EE per-kind instructions',()=>{
   it('keeps legacy v1 readable and sends new v2 fields only inside fresh ciphertext',async()=>{
     const owner=(await freshPackage(ownerId)).pkg

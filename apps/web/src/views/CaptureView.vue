@@ -116,6 +116,12 @@ const captureMode=ref<'photo'|'video'|'audio'>(savedCameraTab&&savedCameraTab.ro
 const photoStorage=ref<'p1'|'p2'>('p1')
 // Device encoder target: the browser may choose a different effective bitrate.
 const audioTargetBitrate=ref<AudioTargetBitrate>(DEFAULT_AUDIO_TARGET_BITRATE)
+const activeAssignmentPreset=computed(()=>visiblePrivateInstructions.value?.version===4?visiblePrivateInstructions.value.cameraPreset:null)
+const effectiveVideoAudio=computed(()=>videoAudioEnabled.value&&(activeAssignmentPreset.value?.videoAudioEnabled??true))
+const effectiveVideoQuality=computed(()=>activeAssignmentPreset.value?.videoQuality??videoQuality.value)
+const effectiveVideoMax=computed(()=>Math.min(videoMaxSeconds.value,activeAssignmentPreset.value?.videoMaxSeconds??Infinity))
+const effectiveAudioMax=computed(()=>Math.min(audioMaxSeconds.value,activeAssignmentPreset.value?.audioMaxSeconds??Infinity))
+const effectiveAudioBitrate=computed(()=>activeAssignmentPreset.value?.audioTargetBitrate??audioTargetBitrate.value)
 // A late IndexedDB read must NOT overwrite a user-touched setting (especially
 // the P2 E2EE destination) or a newer on-device preset write.
 let presetUiEpoch=0
@@ -294,8 +300,7 @@ watch([cameraSheet,policies,activeSession],([sheet,rows,session],_,onCleanup)=>{
 
 async function loadPrivateInstructions():Promise<void>{
   const version=++instructionGeneration
-  assignmentPrivate.value=null
-  assignmentPrivateScope.value=''
+  if(!visiblePrivateInstructions.value){assignmentPrivate.value=null;assignmentPrivateScope.value=''}
   const id=selectedAssignment.value
   const row=policies.value.find(p=>p.assignmentId===id)
   if(!id||!row){privateInstructionState.value='none';return}
@@ -426,7 +431,7 @@ async function removePrivateRecordingDraft(id:string):Promise<void>{
 }
 const recording=ref(false)
 const recordingMaxSeconds=computed(()=>captureMode.value==='photo'?0
-  :captureMode.value==='video'?videoMaxSeconds.value:audioMaxSeconds.value)
+  :captureMode.value==='video'?effectiveVideoMax.value:effectiveAudioMax.value)
 const recorder=shallowRef<MediaRecorder|null>(null)
 const recordingStartedAt=ref<number|null>(null)
 const recordingClock=ref(Date.now())
@@ -936,7 +941,7 @@ async function requestDevicePermission(which:'camera'|'microphone'):Promise<void
   // First close the temporary preflight stream; do not race two live cameras.
   const relevant=permissionMode==='photo'?which==='camera'
     :permissionMode==='audio'?which==='microphone'
-      :which==='camera'||(videoAudioEnabled.value&&which==='microphone')
+      :which==='camera'||(effectiveVideoAudio.value&&which==='microphone')
   if(granted&&relevant&&!disposed&&captureMode.value===permissionMode
     &&sameIdentity(identity,cameraIdentity(activeSession.value))
     &&!stream.value&&!starting.value)await openCamera()
@@ -960,11 +965,11 @@ async function startCamera():Promise<void> {
   let opened:MediaStream|null=null
   try{
     opened=await navigator.mediaDevices.getUserMedia({
-      audio:mode==='audio'||mode==='video'&&videoAudioEnabled.value,
+      audio:mode==='audio'||mode==='video'&&effectiveVideoAudio.value,
       video:mode!=='audio'
         ?{facingMode:{ideal:cameraFacing.value},
           width:{ideal:mode==='video'
-            ?videoQuality.value==='1080p'?1920:videoQuality.value==='480p'?854:1280
+            ?effectiveVideoQuality.value==='1080p'?1920:effectiveVideoQuality.value==='480p'?854:1280
             // Request enough native detail for the approved Maximum 1600px
             // JPEG tier even when the user changes quality without restart.
             :1920}}:false,
@@ -1117,7 +1122,7 @@ async function beginRecording():Promise<void>{
     if(!tracks.length||tracks.some(track=>track.readyState!=='live'))
       throw Error('camera.stream_ended')
     const worker=new MediaRecorder(streamRef,recordingOptions(
-      mode,mime,audioTargetBitrate.value))
+      mode,mime,effectiveAudioBitrate.value))
     // Create account-key-wrapped journal BEFORE accepting media bytes. Any
     // database/crypto failure refuses to start recording instead of leaving
     // a long-running plaintext-only recording in volatile memory.
@@ -1279,7 +1284,7 @@ async function beginRecording():Promise<void>{
     // under the same 300s/3000s ceiling when the native max timer fires.
     const stopBudgetMs=Math.min(
       signedRecordingBudget(mode,startedAt,Date.now()),
-      (mode==='video'?videoMaxSeconds.value:audioMaxSeconds.value)*1000,
+      (mode==='video'?effectiveVideoMax.value:effectiveAudioMax.value)*1000,
     )
     worker.start(1000)
     recordingTimer=setTimeout(()=>{
@@ -1356,7 +1361,7 @@ async function capture():Promise<void> {
     privateFields.gps=consentedGPS(privateFields.gps,gpsAtStart,startedAt)
     assertOwner()
     const format=cameraPhotoFormat(
-      v.videoWidth,v.videoHeight,photoAspect.value,photoQuality.value)
+      v.videoWidth,v.videoHeight,activeAssignmentPreset.value?.photoAspect??photoAspect.value,activeAssignmentPreset.value?.photoQuality??photoQuality.value)
     const canvas=document.createElement('canvas')
     canvas.width=format.width;canvas.height=format.height
     const ctx=canvas.getContext('2d')
@@ -1469,13 +1474,18 @@ watch(selectedAssignment,()=>{
   if(recording.value)discardRecording()
   void loadPrivateInstructions()
 },{flush:'sync'})
+watch(()=>route.query.settings,value=>{if(value==='1')openCameraSheet('settings')},{immediate:true,flush:'post'})
 watch(()=>route.query.assignmentId,()=>{
   captureContextGeneration++
   gpsAttempt++
   if(recording.value)discardRecording()
   void refreshPolicies()
 },{flush:'sync'})
-watch(videoAudioEnabled,()=>{
+watch(()=>JSON.stringify(activeAssignmentPreset.value),()=>{
+  captureContextGeneration++
+  if(recording.value)discardRecording()
+},{flush:'sync'})
+watch([effectiveVideoAudio,effectiveVideoQuality],()=>{
   // Disabling video sound must revoke an already active microphone track;
   // a note about "next session" would otherwise create false privacy.
   if(disposed||!activeSession.value||captureMode.value!=='video'
@@ -1624,6 +1634,7 @@ onUnmounted(()=>{
           <div class="sheet-body camera-source-body">
           <section class="sheet-section camera-preset-section" data-testid="camera-presets">
             <span class="section-title">{{ t('Пресеты камеры') }}</span>
+            <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>
             <div class="sheet-pill-row" role="group" :aria-label="t('Пресеты камеры')"
               data-testid="camera-preset-select" :data-selected-preset="selectedPresetId">
               <button v-for="preset in cameraPresetCatalog.presets" :key="preset.id"

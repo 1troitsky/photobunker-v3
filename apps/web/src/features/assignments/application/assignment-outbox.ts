@@ -855,6 +855,7 @@ export async function queueAssignmentCreation(input:{
   title:string;instructions:string;photoGoal:number|null;endsAt?:number|null
   photoInstructions?:string;videoInstructions?:string;audioInstructions?:string
   teamId?:string
+  cameraPreset?:import('../domain/assignment-camera-preset').AssignmentCameraPreset|null
   mixedCreation?:MixedCreationIntent
   initialSchedule?:AssignmentSchedule
   initialRetention?:AssignmentRetention
@@ -905,8 +906,9 @@ export async function queueAssignmentCreation(input:{
     photoInstructions:input.photoInstructions??'',videoInstructions:input.videoInstructions??'',
     audioInstructions:input.audioInstructions??'',
   }
-  const data:PrivateAssignment=input.teamId
-    ?{version:3,...text,...media,teamId:input.teamId}
+  const data:PrivateAssignment=input.cameraPreset
+    ?{version:4,...text,...media,teamId:input.teamId??null,cameraPreset:input.cameraPreset}
+    :input.teamId?{version:3,...text,...media,teamId:input.teamId}
     :input.photoInstructions===undefined?{version:1,...text}:{version:2,...text,...media}
   const privateEnvelope=await sealAssignment(s.pkg,id,data)
   const payload={
@@ -1720,7 +1722,7 @@ export async function queueAssignmentPrivateTextChange(
     listing.privateEnvelope,effectiveAssignmentEnvelope(listing))
   if(old.version>next.version)
     throw Error('assignment.private_text_downgrade')
-  if(next.version===3&&next.teamId&&next.teamId!==(old.version===3?old.teamId:null))
+  if((next.version===3||next.version===4)&&next.teamId&&next.teamId!==((old.version===3||old.version===4)?old.teamId:null))
     await requireAssignableTeam(next.teamId)
   const validated:PrivateAssignment={...next,title:next.title.trim()}
   validatePrivateAssignment(validated)
