@@ -204,3 +204,30 @@
 @media (prefers-reduced-motion:no-preference) {
   .settings-content .settings-row,.settings-content .account-overview { transition:background-color 120ms ease-out; }
 }
+
+/* Native settings and profile: flat groups, accessible controls, shared semantic palette. */
+.settings-content{padding:12px 18px 28px;font-size:17px}
+.settings-content .page-heading h1{font-size:24px}
+.settings-content .group-title,.settings-content .section-title{font-size:18px;letter-spacing:0}
+.settings-content .settings-list,.settings-content .form-card,.settings-content .choice-list{background:transparent;border:0;border-radius:0}
+.settings-content .settings-row{min-height:66px;padding:13px 0;border-bottom:1px solid var(--ui-border);border-radius:0}
+.settings-content .row-copy strong,.settings-content .choice-text strong{font-size:17px}
+.settings-content .row-copy small,.settings-content .choice-text small,.settings-content .footnote,.settings-content .hint{font-size:14px;line-height:1.45}
+.settings-content .account-overview{border:0;border-radius:20px;background:var(--ui-control);min-height:86px}
+.settings-content .account-copy strong{font-size:22px}
+.settings-content .account-copy span{font-size:15px}
+.settings-content .person-avatar{width:54px;height:54px;flex:0 0 54px;border-radius:50%;font-size:22px}
+.settings-content .person-avatar.large{width:100px;height:100px;flex-basis:100px;font-size:40px}
+.settings-content .field{font-size:16px}
+.settings-content .field :is(input,select,textarea){font-size:17px;min-height:50px;border:0;border-radius:15px;background:var(--ui-control);color:var(--ui-text)}
+.settings-content .field textarea{min-height:100px}
+.settings-content .choice-row{min-height:64px;padding:12px 0;border-bottom:1px solid var(--ui-border)}
+.settings-content .tiny-action,.settings-content .text-button,.settings-content .form-footer button,.settings-content .form-footer .profile-cancel,.settings-content .profile-main-actions button{min-height:48px;border-radius:24px;font-size:16px}
+.settings-content .profile-content-block.link-block{background:transparent;padding:8px 0;border-radius:0}
+.settings-content .profile-content-block.link-block .profile-link{font-size:17px;min-height:62px;border-bottom:1px solid var(--ui-border)}
+.settings-content .profile-team-item{font-size:16px;min-height:55px}
+.settings-content .back-link,.settings-content .identity-copy{min-width:44px;min-height:44px}
+.profile-discard{border-radius:30px 30px 0 0}
+.profile-discard .sheet-header strong{font-size:22px}
+.profile-discard .sheet-button{min-height:50px;border-radius:25px;font-size:17px}
+@media(max-width:375px){.settings-content{padding-inline:12px}}
