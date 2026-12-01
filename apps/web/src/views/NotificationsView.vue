@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
 import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave,useRouter } from 'vue-router'
@@ -78,7 +79,7 @@ const browserOnline=ref(typeof navigator==='undefined'||navigator.onLine!==false
 let connectivityGeneration=0
 const canSync=computed(()=>activeSession.value?.online===true&&browserOnline.value)
 function time(ms:number):string{
-  return new Intl.DateTimeFormat('ru-RU',{
+  return new Intl.DateTimeFormat(displayedLanguage.value,{
     day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',
   }).format(ms)
 }
@@ -295,9 +296,9 @@ onBeforeUnmount(suspendNotifications)
   :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id,
     'show-unread-dot':row.readAt===null&&notificationBadgeVisible(row.kind,preferences,clock)}"
   :data-testid="'notification-'+row.id">
-<button class="inbox-event" :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id}" type="button" :aria-expanded="expanded===row.id" :aria-label="previewNotification(row).title" :disabled="busy" @click="expand(row)"><span class="event-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons[row.kind==='team-invite'||row.kind==='assignment-invite'?'users':row.kind==='new-file'?'file':row.kind==='backup'?'database':row.kind==='security'?'shield':'clock']"></svg></span><span class="event-copy"><span class="event-title">{{previewNotification(row).title}}</span><span class="event-body">{{previewNotification(row).description}}</span><span class="event-meta">{{time(row.occurredAt)}}</span></span><span class="event-go"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.chevron"></svg></span></button>
+<button class="inbox-event" :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id}" type="button" :aria-expanded="expanded===row.id" :aria-label="previewNotification(row).title" :disabled="busy" @click="expand(row)"><span class="event-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons[row.kind==='team-invite'||row.kind==='assignment-invite'?'users':row.kind==='new-file'?'file':row.kind==='backup'?'database':row.kind==='security'?'shield':'clock']"></svg></span><span class="event-copy"><span class="event-title">{{ t(previewNotification(row).title) }}</span><span class="event-body">{{ t(previewNotification(row).description) }}</span><span class="event-meta">{{time(row.occurredAt)}}</span></span><span class="event-go"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.chevron"></svg></span></button>
 <template v-if="expanded===row.id">
-  <section class="event-content" :aria-label="'Подробности: '+previewNotification(row).title" data-testid="notification-details">
+  <section class="event-content" :aria-label="t('Подробности: ')+t(previewNotification(row).title)" data-testid="notification-details">
     <div v-if="canSync&&hasTargetAction(row)" class="object-actions">
       <button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">{{ t('Проверить и открыть') }}</button>
     </div>
@@ -310,7 +311,7 @@ onBeforeUnmount(suspendNotifications)
     </button>
   </footer>
 </template>
-</article><div v-if="activeSession&&!loading&&!visible.length" class="inbox-empty" data-testid="notifications-empty">{{tab==='unread'?'Непрочитанных уведомлений нет.':'Уведомлений пока нет.'}}</div>
-</div></div><p v-if="error" class="explanation" role="alert">{{error}}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">{{ t('Повторить') }}</button></div></section>
+</article><div v-if="activeSession&&!loading&&!visible.length" class="inbox-empty" data-testid="notifications-empty">{{tab==='unread'?t('Непрочитанных уведомлений нет.'):t('Уведомлений пока нет.')}}</div>
+</div></div><p v-if="error" class="explanation" role="alert">{{ t(error) }}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">{{ t('Повторить') }}</button></div></section>
 </template>
 <style scoped src="../ui/approved/notifications.css"></style>
