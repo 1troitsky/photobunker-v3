@@ -962,7 +962,7 @@ const catalogAssignmentIds=computed(()=>{
   for(const media of localMedia.value){
     const cached=media.assignmentCatalogBinding
     if(cached&&!cloudMedia.value.some(x=>x.mediaId===media.mediaId)&&assignmentFolders.value.some(x=>x.id===cached.assignmentId&&x.filesOpen))scoped.set('media:'+media.mediaId,cached.assignmentId)
-    const proof=media.assignmentImport??media.capture
+    const proof=media.assignmentEdit??media.assignmentImport??media.capture
     if(!proof||media.ownerAssignmentState==='conflict'||scoped.has('media:'+media.mediaId))continue
     try{
       // Display classification only; the file reader still verifies its proof.

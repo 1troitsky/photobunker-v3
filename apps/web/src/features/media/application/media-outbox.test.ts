@@ -90,6 +90,24 @@ describe('P1-10 offline media outbox security',()=>{
     expect(read.blob.type).toBe('audio/wav')
     expect(new Uint8Array(await read.blob.arrayBuffer())).toEqual(bytes)
   })
+  it('durably queues an independent signed assignment edit without capture or import provenance',async()=>{
+    const accountId=await identity()
+    const sourceMediaId=crypto.randomUUID(),assignmentId=crypto.randomUUID()
+    const name='PRIVATE-EDITED-PHOTO.jpg'
+    const id=await enqueueEncryptedMedia(new File([new Uint8Array(2048).fill(17)],name,{type:'image/jpeg'}),
+      undefined,{},()=>{},undefined,{assignmentId,ownerAccountId:accountId,
+        sourceMediaId,policyRevision:2,policyHash:'a'.repeat(64),mediaType:'photo'})
+    const row=(await listLocalMedia())[0]!
+    expect(row.mediaId).toBe(id)
+    expect(row.capture).toBeUndefined()
+    expect(row.assignmentImport).toBeUndefined()
+    expect(row.ownerAssignmentState).toBe('queued')
+    expect(JSON.parse(row.assignmentEdit!.contract)).toMatchObject({source:'edit',sourceMediaId,assignmentId,mediaId:id})
+    expect(JSON.stringify(row)).not.toContain(name)
+    const read=await readLocalMedia(id)
+    expect(read.assignmentEdit).toEqual(row.assignmentEdit)
+    expect(read.metadata.fileName).toBe(name)
+  })
   it('cannot load or decrypt another account local media',async()=>{
     await identity()
     const id=await enqueueEncryptedMedia(new File([

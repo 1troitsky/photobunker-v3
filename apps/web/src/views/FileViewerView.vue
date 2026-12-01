@@ -22,7 +22,7 @@ import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type
   from '../features/local-storage/application/private-content-revision'
 import {getCachedAssignmentForEdit,getServerAssignmentForEdit,listCachedAssignmentSnapshots,assignmentFilesOpenAt,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
-import {assignmentEditScopes,requireAssignmentEditing} from '../features/assignments/application/assignment-edit-guard'
+import {assignmentEditScopes,requireAssignmentEditing,ownerPhotoEditIntent} from '../features/assignments/application/assignment-edit-guard'
 import {assignmentFileName,signedNumberFiles} from '../features/assignments/domain/assignment-file-number'
 import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
@@ -1983,19 +1983,26 @@ async function saveCroppedPhoto():Promise<void>{
     if(!sameSession(session,currentEpoch)||epoch!==cropEpoch
       ||version!==textRevision)return
     await ensureFileEditable()
+    // Ordinary owner P2 edits remain in their assignment. Explicit Safe
+    // export remains a separate, independently reviewed candidate.
+    const assignmentEdit=sourceMediaId&&!markedCandidate
+      ?await ownerPhotoEditIntent(editScopes.value,sourceMediaId):undefined
+    if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision)return
     const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
       undefined,details?.fields,()=>{
         if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision||!canEditFile.value
           ||(details&&(!personalCopyEligible.value||(fileExpiresAt.value??0)<=Date.now())))
           throw Error('copy.source_changed')
-      })
+      },undefined,assignmentEdit)
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch
       &&version===textRevision){
       if(marks.length||shapes.length||strokes.length||blackouts.length)
         setComposedCrop(flattened)
       cropSavedId.value=id
       if(details)privateCopySavedId.value=id
-      cropNotice.value='Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
+      cropNotice.value=assignmentEdit
+        ?'Новая версия зашифрована в очереди задания. Оригинал сохранён. Подтверждение сервера отдельно.'
+        :'Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
       if(markedCandidate&&sourceMediaId){
         try{
           await registerSafeDerivativeCandidate(sourceMediaId,id)

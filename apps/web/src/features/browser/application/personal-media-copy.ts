@@ -8,12 +8,12 @@ import type {ManualCoordinates,MediaPrivateFields} from '../../media/domain/medi
  * Only manually entered points may be included as private coordinates.
  */
 export function mayCopyPersonalMediaSource(
-  row:{capture?:unknown;assignmentImport?:unknown;assignmentCatalogBinding?:unknown;expiresAt:number;state:'queued'|'retry'|'synced'|'conflict'}|undefined,
+  row:{capture?:unknown;assignmentImport?:unknown;assignmentEdit?:unknown;assignmentCatalogBinding?:unknown;expiresAt:number;state:'queued'|'retry'|'synced'|'conflict'}|undefined,
   now=Date.now(),
 ):boolean{
   // A copied contribution would evade its signed assignment rules. A
   // remotely fetched file has no authenticated local capture provenance.
-  return !!row&&row.capture===undefined&&row.assignmentImport===undefined&&row.assignmentCatalogBinding===undefined&&row.expiresAt>now
+  return !!row&&row.capture===undefined&&row.assignmentImport===undefined&&row.assignmentEdit===undefined&&row.assignmentCatalogBinding===undefined&&row.expiresAt>now
     &&row.state!=='conflict'
 }
 export type PersonalMediaCopyDraft={
