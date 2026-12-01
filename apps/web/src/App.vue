@@ -56,8 +56,17 @@ const nativePhotoEditor=computed(()=>route.name==='browser-editor'&&!!viewerShel
 const nativeMediaHeader=computed(()=>nativeViewer.value||nativePhotoEditor.value)
 const nativeAssignmentEditor=computed(()=>route.path==='/assignments/new'||route.name==='assignment-edit')
 const assignmentEditorActions=computed(()=>assignmentEditorShellActions.value?.path===route.path?assignmentEditorShellActions.value:null)
-const nativeDetailHeader=computed(()=>nativeMediaHeader.value||nativeAssignmentEditor.value)
-const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser'||route.path==='/camera')
+const nativeDetailHeader=computed(()=>nativeMediaHeader.value||nativeAssignmentEditor.value||nativeSettingsDetail.value)
+const nativeAuxiliaryRoot=computed(()=>['/settings','/contacts','/notifications','/messages'].includes(route.path))
+const nativeSettingsDetail=computed(()=>route.path.startsWith('/settings/')||route.path==='/notifications/settings')
+const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser'||route.path==='/camera'||nativeAuxiliaryRoot.value)
+const auxiliaryTitle=computed(()=>route.path==='/settings'?t('Настройки'):route.path==='/contacts'?t('Контакты'):route.path==='/notifications'?t('Уведомления'):t('Сообщения'))
+function settingsParent():string{
+  if(route.path==='/notifications/settings')return '/notifications'
+  if(route.path==='/settings/profile/edit')return '/settings/profile'
+  if(route.path==='/settings/payments/checkout')return '/settings/payments'
+  return '/settings'
+}
 const assignmentMore=ref(false)
 const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
 function closeAssignmentMore(restoreFocus=false):void{
@@ -265,13 +274,16 @@ const dock = computed(() => displayedDock.value
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 21 6v6c0 5-4.1 8.1-9 9.4C7.1 20.1 3 17 3 12V6z"/><rect x="7.5" y="8" width="9" height="7" rx="1.4"/><circle cx="12" cy="11.5" r="1.7"/></svg>
         <span class="native-status-dot status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>
       </RouterLink>
-      <h1 v-if="nativeRootHeader" class="native-title">{{ route.path==='/browser'?'Browser':route.path==='/camera'?t('Камера'):t('Задания') }}</h1>
+      <h1 v-if="nativeRootHeader&&!nativeAuxiliaryRoot" class="native-title">{{ route.path==='/browser'?'Browser':route.path==='/camera'?t('Камера'):t('Задания') }}</h1>
+      <span v-if="nativeAuxiliaryRoot" class="native-title">{{ auxiliaryTitle }}</span>
+      <button v-if="nativeSettingsDetail" type="button" class="native-brand" data-testid="settings-native-back" :aria-label="t('Назад')" @click="router.push(settingsParent())"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
       <button v-if="nativeMediaHeader" type="button" class="native-brand" :aria-label="t('Назад')" data-testid="native-media-back"
         @click="nativePhotoEditor?viewerShellActions?.editor?.cancel():router.push('/browser')">
         <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
       </button>
       <div v-if="nativeDetailHeader" class="native-media-title">
-        <h1 class="native-title">{{ nativeAssignmentEditor?(route.path==='/assignments/new'?t('Новое задание'):t('Редактирование задания')):nativePhotoEditor?t('Редактировать фото'):'#'+String(route.params.id).slice(0,8) }}</h1>
+        <span v-if="nativeSettingsDetail" class="native-title">{{ t(String(route.meta.title??'Настройки')) }}</span>
+        <h1 v-else class="native-title">{{ nativeAssignmentEditor?(route.path==='/assignments/new'?t('Новое задание'):t('Редактирование задания')):nativePhotoEditor?t('Редактировать фото'):'#'+String(route.params.id).slice(0,8) }}</h1>
         <RouterLink to="/notifications" class="native-media-status shell-status-link" data-testid="shell-status-link"
           :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" :aria-label="t('Открыть локальные уведомления')">
           <span class="status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>{{ activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта') }}
@@ -602,14 +614,14 @@ const dock = computed(() => displayedDock.value
 /* Assignment Editor 2.2 bottom sheet, using the native modal for focus and Escape. */
 .assignment-help{inset:auto 0 0;width:100%;max-width:none;max-height:86dvh;margin:0 auto;
   overflow-y:auto;padding:18px 17px calc(24px + env(safe-area-inset-bottom,0px));
-  background:#292929;color:#f3f3f3;border:0;border-radius:12px 12px 0 0}
+  background:var(--ui-control);color:var(--ui-text);border:0;border-radius:30px 30px 0 0}
 .assignment-help::backdrop{background:#000b}
 .assignment-help .dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:15px}
-.assignment-help .dialog-heading strong{font-size:16px}
-.assignment-help .dialog-heading button{padding:6px;border:0;background:transparent;color:#ddd}
+.assignment-help .dialog-heading strong{font-size:22px}
+.assignment-help .dialog-heading button{min-height:44px;min-width:44px;padding:6px;border:0;background:transparent;color:var(--ui-text)}
 .assignment-help .dialog-content{display:grid;gap:9px}
-.assignment-help .dialog-note{padding:13px;border-radius:7px;background:#383838;color:#ddd;line-height:1.6;font-size:12px}
-.assignment-help .submit{padding:12px;border:0;border-radius:6px;background:var(--accent);color:#111;text-align:center;font-weight:750}
+.assignment-help .dialog-note{padding:15px;border-radius:17px;background:var(--ui-raised);color:var(--ui-text);line-height:1.5;font-size:17px}
+.assignment-help .submit{min-height:50px;padding:12px;border:0;border-radius:25px;background:var(--ui-accent-fill);color:var(--ui-accent-on);text-align:center;font-size:17px;font-weight:650}
 @media(min-width:700px){.assignment-help{max-width:480px}}
 .pin-bootstrap{min-height:100dvh;display:grid;place-items:center;
   background:#121212;color:#aeb7af;font-size:14px;font-weight:650}
