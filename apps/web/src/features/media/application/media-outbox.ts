@@ -23,7 +23,8 @@ export type MediaCaptureIntent={
 export type OwnerMediaImportIntent={
   assignmentId:string;ownerAccountId:string;policyRevision:number;policyHash:string;mediaType:MediaType
 }
-export type OwnerMediaEditIntent=OwnerMediaImportIntent&{sourceMediaId:string}
+export type OwnerMediaEditIntent=OwnerMediaImportIntent&{sourceMediaId:string
+  replacement?:{sourceContractHash:string;sourceExpiresAt:number}}
 export type SignedMediaCapture={
   contract:string;signature:string
 }
@@ -103,7 +104,11 @@ export async function enqueueEncryptedMedia(
   const createdAt=Date.now()
   // Authenticated, short-lived paid policy is an optional synchronous hint.
   // Never await network here: the encrypted offline outbox comes first.
-  const expiresAt=newSignedExpiry(createdAt,session)
+  const replacement=assignmentEdit?.replacement
+  if(replacement&&(!Number.isSafeInteger(replacement.sourceExpiresAt)
+    ||replacement.sourceExpiresAt<=createdAt||! /^[a-f0-9]{64}$/.test(replacement.sourceContractHash)))
+    throw Error('assignment.invalid_edit_intent')
+  const expiresAt=Math.min(newSignedExpiry(createdAt,session),replacement?.sourceExpiresAt??Number.POSITIVE_INFINITY)
   const {contract,chunks}=await encryptMediaFile(
     file,session.pkg,expiresAt,()=>same(session),
     privateFields,capture?.startedAt??createdAt)
@@ -175,12 +180,13 @@ export async function enqueueEncryptedMedia(
       ||assignmentEdit.sourceMediaId===contract.mediaId)
       throw Error('assignment.invalid_edit_intent')
     const claim=JSON.stringify({version:1,assignmentId:assignmentEdit.assignmentId,
-      ownerAccountId:session.accountId,source:'edit',
+      ownerAccountId:session.accountId,source:replacement?'replace':'edit',
       policyRevision:assignmentEdit.policyRevision,policyHash:assignmentEdit.policyHash,
       mediaId:contract.mediaId,mediaContractHash:await sha(new TextEncoder().encode(signed)),
-      mediaType:'photo',sourceMediaId:assignmentEdit.sourceMediaId})
+      mediaType:'photo',sourceMediaId:assignmentEdit.sourceMediaId,
+      ...(replacement?{sourceContractHash:replacement.sourceContractHash}:{})})
     editProof={contract:claim,signature:await sign(await importSigner(session.pkg.accountPkcs8),
-      'pb3.assignment-owned-edit.v1\n'+claim)}
+      (replacement?'pb3.assignment-owned-replace.v1\n':'pb3.assignment-owned-edit.v1\n')+claim)}
   }
   same(session)
   const stored:StoredMedia={
@@ -362,6 +368,30 @@ export async function readLocalMediaMetadata(mediaId:string):Promise<MediaMetada
   return decryptMediaMetadataOnly(session.pkg,item.contract,part.blob,
     ()=>same(session))
 }
+/** Source identity/TTL for an explicitly signed replacement, no new plaintext
+ * read. The server rechecks both manifest hashes and assignment ownership. */
+export async function ownerReplacementSource(mediaId:string):Promise<{sourceContractHash:string;sourceExpiresAt:number}>{
+  const session=requireSession()
+  const local=await db.files.get(session.accountId+'/'+mediaId)
+  let raw:string,contract:MediaContract
+  if(local){
+    contract=local.contract;raw=JSON.stringify(contract)
+    if(local.state==='conflict')throw Error('assignment.edit_source_rejected')
+  }else{
+    if(!session.online||!navigator.onLine)throw Error('identity.offline')
+    const reply=await jsonApi<{mediaId:string;contract:string;receipt:MediaReceipt}>(apiPath(mediaId)+'/manifests')
+    if(reply.mediaId!==mediaId||typeof reply.contract!=='string'||reply.contract.length>80000)
+      throw Error('media.manifest_invalid')
+    raw=reply.contract;contract=JSON.parse(raw) as MediaContract
+    validateMediaContract(contract,{accountId:session.accountId,mediaId})
+    await verifyReceipt(contract,reply.receipt)
+  }
+  validateMediaContract(contract,{accountId:session.accountId,mediaId})
+  if(contract.mediaType!=='photo'||contract.expiresAt<=Date.now())throw Error('assignment.edit_source_rejected')
+  const sourceContractHash=await sha(new TextEncoder().encode(raw))
+  same(session)
+  return {sourceContractHash,sourceExpiresAt:contract.expiresAt}
+}
 export async function readCloudMediaMetadata(mediaId:string):Promise<MediaMetadata>{
   const session=requireSession()
   if(!session.online)throw Error('identity.offline')
@@ -494,7 +524,7 @@ async function flushPass():Promise<void>{
     let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string;source?:string;sourceMediaId?:string}
     try{claim=JSON.parse(proof.contract)}catch{continue}
     if(claim.ownerAccountId!==session.accountId
-      ||(row.assignmentEdit?claim.source!=='edit':row.assignmentImport?claim.source!=='import':claim.contributorAccountId!==session.accountId))continue
+      ||(row.assignmentEdit?!['edit','replace'].includes(claim.source??''):row.assignmentImport?claim.source!=='import':claim.contributorAccountId!==session.accountId))continue
     const id=claim.assignmentId
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)){
       await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.invalid_capture'})
@@ -520,12 +550,28 @@ async function flushPass():Promise<void>{
     }
     try{
       same(session)
-      const ack=await jsonApi<{mediaId:string;assignmentId:string;unchanged:boolean}>(
+      const ack=await jsonApi<{mediaId:string;assignmentId:string;unchanged:boolean;
+        sourceMediaId?:string;fileNumber?:number;originalLogicallyDeleted?:boolean;contractHash?:string}>(
         '/assignments/v1/'+encodeURIComponent(id)+'/owned-media','POST',proof)
       same(session)
       if(ack.mediaId!==row.mediaId||ack.assignmentId!==id||typeof ack.unchanged!=='boolean')
         throw Error('assignment.invalid_owned_receipt')
-      await db.files.update(row.key,{ownerAssignmentState:'synced',ownerAssignmentError:undefined})
+      if(claim.source==='replace'){
+        if(!claim.sourceMediaId||ack.sourceMediaId!==claim.sourceMediaId
+          ||ack.originalLogicallyDeleted!==true||!Number.isSafeInteger(ack.fileNumber)||Number(ack.fileNumber)<1
+          ||ack.contractHash!==await sha(new TextEncoder().encode(proof.contract)))
+          throw Error('assignment.invalid_owned_receipt')
+        // The signed intent and positive commit ACK must agree before erasing
+        // the local original. Lost ACK replays exact bytes without reupload.
+        await applyConfirmedOwnerReplacements({items:[{
+          sourceMediaId:ack.sourceMediaId,mediaId:ack.mediaId,assignmentId:ack.assignmentId,
+          contractHash:ack.contractHash,contract:proof.contract,signature:proof.signature,
+          originalLogicallyDeleted:true,
+        }]},[claim.sourceMediaId])
+        same(session)
+      }
+      await db.files.update(row.key,{ownerAssignmentState:'synced',ownerAssignmentError:undefined,
+        ...(claim.source==='replace'?{assignmentCatalogBinding:{assignmentId:id,fileNumber:ack.fileNumber}}:{})})
       // A successful parent receipt may unblock a previously skipped edit.
       rerun=true
     }catch(e){

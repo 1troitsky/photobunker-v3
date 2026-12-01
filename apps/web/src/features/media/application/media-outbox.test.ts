@@ -109,6 +109,24 @@ describe('P1-10 offline media outbox security',()=>{
     expect(read.assignmentEdit).toEqual(row.assignmentEdit)
     expect(read.metadata.fileName).toBe(name)
   })
+  it('queues replacement intent with explicit signature domain and no expiry extension',async()=>{
+    const accountId=await identity(),assignmentId=crypto.randomUUID()
+    const source=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'SOURCE.jpg',{type:'image/jpeg'}))
+    const row=(await listLocalMedia()).find(x=>x.mediaId===source)!
+    const sourceContractHash=await sha(new TextEncoder().encode(JSON.stringify(row.contract)))
+    const id=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'EDIT.jpg',{type:'image/jpeg'}),
+      undefined,{},()=>{},undefined,{assignmentId,ownerAccountId:accountId,sourceMediaId:source,
+        policyRevision:3,policyHash:'a'.repeat(64),mediaType:'photo',replacement:{
+          sourceContractHash,sourceExpiresAt:row.expiresAt,
+        }})
+    const rows=await listLocalMedia()
+    const next=rows.find(x=>x.mediaId===id)!
+    expect(rows).toHaveLength(2)
+    expect(next.expiresAt).toBeLessThanOrEqual(row.expiresAt)
+    expect(JSON.parse(next.assignmentEdit!.contract)).toMatchObject({source:'replace',sourceMediaId:source,sourceContractHash})
+    expect(next.ownerAssignmentState).toBe('queued')
+    expect((await readLocalMedia(source)).metadata.fileName).toBe('SOURCE.jpg')
+  })
   it('purges local originals only after exact account-signed positive replacement receipts',async()=>{
     const accountId=await identity()
     const session=activeSession.value!

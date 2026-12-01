@@ -2,7 +2,7 @@ import {activeSession,requireSession} from '../../identity/application/session'
 import {sameSessionDevice} from '../../identity/application/session-device'
 import {sha} from '../../local-storage/infrastructure/cipher'
 import type {OwnerMediaEditIntent} from '../../media/application/media-outbox'
-import {signedEditAllowed} from '../domain/assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal} from '../domain/assignment-file-access'
 import type {AssignmentCatalogBinding} from '../domain/assignment-file-number'
 
 type ScopedFile={assignmentId?:unknown;capture?:unknown;assignmentImport?:unknown;assignmentEdit?:unknown;assignmentCatalogBinding?:AssignmentCatalogBinding}
@@ -66,6 +66,14 @@ export async function ownerPhotoEditIntent(ids:readonly string[],sourceMediaId:s
   const policy=item.policyAmendmentContract??item.policyContract
   const policyHash=await sha(new TextEncoder().encode(policy))
   if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
+  let replacement:OwnerMediaEditIntent['replacement']
+  if(signedReplaceOriginal(item)){
+    if(online&&!await a.ownerPhotoReplacementAvailable())throw Error('assignment.replacement_disabled')
+    const m=await import('../../media/application/media-outbox')
+    replacement=await m.ownerReplacementSource(sourceMediaId)
+  }
+  if(!sameSessionDevice(session,activeSession.value))throw Error('identity.changed')
   return {assignmentId:item.assignmentId,ownerAccountId:session.accountId,
-    policyRevision:item.policyRevision,policyHash,sourceMediaId,mediaType:'photo'}
+    policyRevision:item.policyRevision,policyHash,sourceMediaId,mediaType:'photo',
+    ...(replacement?{replacement}:{})}
 }

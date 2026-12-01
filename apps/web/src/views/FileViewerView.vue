@@ -241,6 +241,7 @@ const cropBusy=ref(false)
 const cropError=ref('')
 const cropNotice=ref('')
 const cropSavedId=ref<string|null>(null)
+const cropReplacement=ref(false)
 const safeCandidateIntent=ref(false)
 const safeSourceEligible=computed(()=>current.value?.protocol==='media'
   &&mediaLocal.value.some(row=>row.mediaId===current.value?.id
@@ -1291,7 +1292,7 @@ function clearCrop():void{
   cropBusy.value=false
   cropError.value=''
   cropNotice.value=''
-  cropSavedId.value=null
+  cropSavedId.value=null;cropReplacement.value=false
 }
 function applyPhotoAspect(preset:PhotoAspectPreset):void{
   const image=photoElement.value
@@ -1998,6 +1999,7 @@ async function saveCroppedPhoto():Promise<void>{
     const assignmentEdit=sourceMediaId&&!markedCandidate
       ?await ownerPhotoEditIntent(editScopes.value,sourceMediaId):undefined
     if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision)return
+    if(assignmentEdit?.replacement&&!window.confirm(t('Заменить оригинал? Исходное фото будет удалено только после подтверждения новой зашифрованной версии сервером.')))return
     const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
       undefined,details?.fields,()=>{
         if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision||!canEditFile.value
@@ -2008,9 +2010,11 @@ async function saveCroppedPhoto():Promise<void>{
       &&version===textRevision){
       if(marks.length||shapes.length||strokes.length||blackouts.length)
         setComposedCrop(flattened)
-      cropSavedId.value=id
+      cropSavedId.value=id;cropReplacement.value=!!assignmentEdit?.replacement
       if(details)privateCopySavedId.value=id
-      cropNotice.value=assignmentEdit
+      cropNotice.value=assignmentEdit?.replacement
+        ?t('Замена ожидает подтверждения сервера. До этого оригинал сохранён.')
+        :assignmentEdit
         ?'Новая версия зашифрована в очереди задания. Оригинал сохранён. Подтверждение сервера отдельно.'
         :'Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
       if(markedCandidate&&sourceMediaId){
@@ -2417,6 +2421,11 @@ async function saveEditor():Promise<void>{
   const success=kind==='photo'?!!cropSavedId.value
     :kind==='audio'?!!audioClipSavedId.value:!!stillSavedId.value
   if(success){
+    if(kind==='photo'&&cropReplacement.value&&cropSavedId.value){
+      const id=cropSavedId.value
+      await router.replace('/browser/file/media/'+id)
+      return
+    }
     notice.value='Производный файл зашифрован в локальной очереди Browser. Подтверждение облака отдельно.'
     await returnFromEditor()
   }
