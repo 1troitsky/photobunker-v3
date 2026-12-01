@@ -392,6 +392,40 @@ final class AssignmentMediaSubmissionController extends Controller
         ])->values()->all()]);
     }
 
+    /** Owner-only, bounded evidence feed for one exact accepted report.
+     * No media plaintext, curator private key or new read authorization. */
+    public function reviews(Request $r,string $assignmentId,string $submissionId)
+    {
+        [$actor]=$this->sync->actor($r);
+        $a=$this->assignment($assignmentId);
+        abort_unless($a->owner_account_id===$actor->id&&R::filesOpen($a),404);
+        $s=DB::table('assignment_media_submissions_v1')->where('id',$submissionId)
+            ->where('assignment_id',$a->id)->first();
+        abort_unless($s,404);
+        $after=$r->query('after');
+        if($after!==null){abort_unless(is_string($after),422);P::uuid($after);}
+        $q=DB::table('assignment_media_reviews_v1 as review')
+            ->join('media_recipient_grants_v1 as g','g.id','=','review.grant_id')
+            ->join('media_files_v1 as m','m.id','=','g.media_id')
+            ->where('review.assignment_id',$a->id)->where('g.assignment_id',$a->id)
+            ->where('g.media_id',$s->media_id)->where('g.owner_account_id',$s->contributor_account_id)
+            ->where('g.media_contract_hash',$s->media_contract_hash)
+            ->whereColumn('review.reviewer_account_id','g.recipient_account_id');
+        if($after!==null)$q->where('g.id','>',$after);
+        $rows=$q->orderBy('g.id')->limit(51)->get(['g.*','m.state as media_state',
+            'm.media_type as actual_media_type','m.expires_at as media_expires','m.contract_hash as actual_media_hash',
+            'review.contract_json as review_contract','review.reviewer_signature as review_signature']);
+        $items=[];
+        foreach($rows->take(50) as $g){
+            if((json_decode($g->contract_json,true)['version']??null)!==6)continue;
+            try{\App\Media\MediaGrantEffectiveAccess::requireReadable($g);}
+            catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface){continue;}
+            $items[]=['grantId'=>$g->id,'grantContract'=>$g->contract_json,'grantSignature'=>$g->account_signature,
+                'contract'=>$g->review_contract,'signature'=>$g->review_signature];
+        }
+        return $this->sync->json(['items'=>$items,'nextCursor'=>$rows->count()>50?(string)$rows[49]->id:null]);
+    }
+
     public function index(Request $r,string $assignmentId)
     {
         [$actor]=$this->sync->actor($r);

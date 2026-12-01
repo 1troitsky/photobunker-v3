@@ -3012,6 +3012,10 @@ final class AssignmentV1Test extends TestCase
     {
         $this->createAssignment();$this->accept($this->invite());
         $this->accept($this->invite('curator','outsider'),'outsider');
+        DB::table('account_exchange_keys')->insertOrIgnore([
+            'account_id'=>$this->people['owner']['account'],'descriptor'=>'fixture','account_signature'=>'fixture',
+            'sealed_private'=>'{}','descriptor_hash'=>str_repeat('a',64),'created_at'=>now(),'updated_at'=>now(),
+        ]);
         $this->as('recipient');
         $media=$this->signedP2PhotoGrantFixture();
         $parent=DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->first();
@@ -3035,9 +3039,16 @@ final class AssignmentV1Test extends TestCase
         $this->postJson($url.'/'.$g['grantId'].'/review',$review)->assertCreated();
         $this->as('recipient');
         $this->getJson($url.'/'.$g['grantId'].'/review')->assertOk()->assertJsonPath('contract',$review['contract']);
+        $submission=DB::table('assignment_media_submissions_v1')->where('media_id',$media['id'])->first();
+        $reviews='/assignments/v1/'.$this->assignmentId.'/media-submissions/'.$submission->id.'/reviews';
+        $this->getJson($reviews)->assertNotFound();
+        $this->as('outsider');$this->getJson($reviews)->assertNotFound();
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.grantContract',$grant['contract'])->assertJsonPath('items.0.contract',$review['contract']);
         DB::table('media_recipient_grants_v1')->where('id',$parent->id)->update(['state'=>'revoked']);
         $this->as('outsider');
         $this->getJson($url.'/'.$g['grantId'])->assertStatus(410);
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(0,'items');
     }
 
     public function test_p2_photo_receipt_rejects_personal_grant_stale_policy_and_forgery():void
