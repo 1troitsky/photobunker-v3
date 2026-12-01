@@ -63,6 +63,10 @@ const cloudAllowed=computed(()=>!!cloudSource.value&&(
   cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
     &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
     &&memberModes.value[cloudSource.value.ownerAssignmentId]==='full'))
+const cloudPreviewAllowed=computed(()=>!!cloudSource.value&&cloudSource.value.mediaType==='photo'
+  &&cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
+  &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
+  &&['full','preview'].includes(memberModes.value[cloudSource.value.ownerAssignmentId]??'none'))
 const selectedCloudOnly=computed(()=>!!props.selectedMediaId&&!scopedLocalMedia.value.some(x=>x.state==='synced'))
 const safeCandidates=ref<SafeDerivativeCandidate[]>([])
 const scopedLocalMedia=computed(()=>props.selectedMediaId
@@ -246,9 +250,10 @@ function previewAllowed(media:StoredMedia):boolean{
   const id=previewAssignmentId(media)
   return id!==null&&['full','preview'].includes(memberModes.value[id]??'none')
 }
-function sendAssignmentPreview(media:StoredMedia):void{
+function sendAssignmentPreview(media:StoredMedia|CloudMediaGrantSource):void{
   void action(async()=>{
-    const peer=recipientPeer.value,id=previewAssignmentId(media)
+    const peer=recipientPeer.value,id='ownerAssignmentId' in media
+      ?(cloudPreviewAllowed.value?media.ownerAssignmentId:null):previewAssignmentId(media)
     if(!peer?.confirmed||!id||props.selectedMediaId&&props.selectedMediaId!==media.mediaId)
       throw Error('assignment.preview_source_invalid')
     if(!window.confirm(t('Передать участнику только отдельное превью 80×80? Оригинал и его ключ не передаются.')))return
@@ -633,7 +638,10 @@ onUnmounted(()=>{
         <code>{{cloudSource.mediaType}} · {{cloudSource.mediaId.slice(0,8)}} · {{t('Облако')}}</code>
         <button type="button" :disabled="busy||!cloudAllowed||!activeSession?.online"
           @click="send(cloudSource.mediaId)">Передать медиа</button>
-        <p v-if="!cloudAllowed" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
+        <button v-if="cloudSource.ownerAssignmentId&&cloudSource.mediaType==='photo'" type="button"
+          :disabled="busy||!activeSession?.online||!cloudPreviewAllowed" data-testid="media-send-assignment-preview"
+          @click="sendAssignmentPreview(cloudSource)">{{t('Передать только превью 80×80')}}</button>
+        <p v-if="!cloudAllowed&&!cloudPreviewAllowed" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
       </div>
     </template>
     <template v-if="scopedSafeCandidates.length||recipientPeer?.confirmed">

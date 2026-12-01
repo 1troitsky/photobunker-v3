@@ -10,7 +10,7 @@ import {signedViewMode} from '../../assignments/domain/assignment-file-access'
 import {
   ensureOwnExchangeKey,pinnedPeer,
 } from '../../sharing/key-directory'
-import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox,readCloudMediaGrantSource,type CloudMediaGrantSource} from './media-outbox'
+import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox,readCloudMediaGrantSource,readCloudMedia,type CloudMediaGrantSource} from './media-outbox'
 import {makeBrowserFolderThumbnail} from '../../browser/application/browser-folder-thumbnail'
 import {assertAssignmentPhotoPreview,stripAssignmentPhotoPreviewMetadata,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
 import {requireSafeDerivativeCandidate} from './safe-derivatives'
@@ -181,7 +181,7 @@ async function queueGrant(
   mediaId:string,recipientAccountId:string,assignmentId?:string,
   maxExpiresAt?:number|null,safeSourceMediaId?:string,
   previewSource?:{mediaId:string;contractHash:string},memberGrant=false,
-  cloudSource?:CloudMediaGrantSource,
+  cloudSource?:CloudMediaGrantSource,cloudPreviewSource?:CloudMediaGrantSource,
 ):Promise<string>{
   const session=requireSession()
   if(session.accountId===recipientAccountId)
@@ -197,13 +197,18 @@ async function queueGrant(
   if(cloudSource&&(cloudSource.mediaId!==mediaId||candidate||previewSource
     ||assignmentId!==undefined&&!memberGrant))throw Error('media_grant.invalid_scope')
   const sourceId=previewSource?.mediaId??safeSourceMediaId
-  const source=sourceId?local.find(x=>x.mediaId===sourceId):null
-  if(previewSource&&(!assignmentId||!source||source.state!=='synced'||!row
+  const localSource=sourceId?local.find(x=>x.mediaId===sourceId):null
+  const source=cloudPreviewSource??localSource
+  if(cloudPreviewSource&&(!previewSource||cloudPreviewSource.mediaId!==sourceId
+    ||cloudPreviewSource.ownerAssignmentId!==assignmentId
+    ||cloudPreviewSource.assignmentIds.length!==1||cloudPreviewSource.assignmentIds[0]!==assignmentId))
+    throw Error('assignment.preview_source_invalid')
+  if(previewSource&&(!assignmentId||!source||(!cloudPreviewSource&&localSource?.state!=='synced')||!row
     ||source.mediaType!=='photo'||row.mediaType!=='photo'||source.mediaId===row.mediaId
     ||row.plainBytes>ASSIGNMENT_PREVIEW_MAX_BYTES
     ||previewSource.contractHash!==await sha(enc.encode(JSON.stringify(source.contract)))))
     throw Error('assignment.preview_source_invalid')
-  if(candidate&&(!source||source.state!=='synced'
+  if(candidate&&(!source||localSource?.state!=='synced'
     ||row?.mediaType!=='photo'||source.mediaType!=='photo'))
     throw Error('media_grant.safe_photos_must_be_synced')
   if(!row||(!cloudSource&&localRow?.state!=='synced')||row.expiresAt<=Date.now())
@@ -344,13 +349,18 @@ export async function queueAssignmentPhotoPreview(
     throw Error('assignment.preview_member_required')
   same(session)
   const local=await listLocalMedia()
-  const source=local.find(x=>x.mediaId===sourceMediaId)
-  if(!source||source.state!=='synced'||source.mediaType!=='photo'
+  const localSource=local.find(x=>x.mediaId===sourceMediaId)
+  const cloudSource=localSource?undefined:await readCloudMediaGrantSource(sourceMediaId)
+  const source=localSource??cloudSource
+  if(!source||localSource&&localSource.state!=='synced'||source.mediaType!=='photo'
     ||source.expiresAt<=Date.now())throw Error('assignment.preview_source_invalid')
   const scope=await import('../../assignments/application/assignment-edit-guard')
-  if(!scope.assignmentEditScopes(source).includes(assignmentId))
+  if(localSource&&!scope.assignmentEditScopes(localSource).includes(assignmentId)
+    ||cloudSource&&(cloudSource.ownerAssignmentId!==assignmentId||cloudSource.assignmentIds.length!==1
+      ||cloudSource.assignmentIds[0]!==assignmentId))
     throw Error('assignment.preview_source_invalid')
-  const original=await readLocalMedia(sourceMediaId)
+  same(session)
+  const original=cloudSource?await readCloudMedia(sourceMediaId):await readLocalMedia(sourceMediaId)
   const tiny=await stripAssignmentPhotoPreviewMetadata(await makeBrowserFolderThumbnail(original.blob,80))
   await assertAssignmentPhotoPreview(tiny)
   same(session)
@@ -360,7 +370,8 @@ export async function queueAssignmentPhotoPreview(
   await flushMediaOutbox()
   same(session)
   const grantId=await queueGrant(mediaId,recipientAccountId,assignmentId,expiresAtLimit,
-    undefined,{mediaId:sourceMediaId,contractHash:await sha(enc.encode(JSON.stringify(source.contract)))})
+    undefined,{mediaId:sourceMediaId,contractHash:await sha(enc.encode(JSON.stringify(source.contract)))},
+    false,undefined,cloudSource)
   return {mediaId,grantId}
 }
 export async function listOutgoingMediaGrants():Promise<OutgoingMediaGrant[]>{
