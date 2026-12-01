@@ -40,6 +40,9 @@ const busy=ref(false)
 const remoteLink=ref('')
 const linkInput=ref<HTMLInputElement|null>(null)
 const remoteBusy=ref(false)
+// Do not suspend the parent while a selected file is being encrypted or an
+// explicit import is in flight. The durable outbox remains authoritative.
+defineExpose({hasPendingOperation:()=>busy.value||remoteBusy.value})
 const remoteStage=ref<'idle'|'downloading'|'encrypting'>('idle')
 const visibleImportError=computed(()=>{
   if(error.value==='media.link_invalid_https_url')return 'Укажите прямую HTTPS-ссылку на файл.'
