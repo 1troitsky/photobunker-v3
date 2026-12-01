@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import {computed,reactive,ref,watch} from 'vue'
+import {computed,nextTick,reactive,ref,watch} from 'vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import type {AssignmentCreateDraft} from '../ui/fieldwork/dock-tab-memory'
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
 import {activeSession} from '../features/identity/application/session'
 import {buildEditorSchedule,localDatetime} from '../features/assignments/application/schedule-editor'
@@ -12,6 +14,7 @@ import AssignmentPublicCardRules from '../features/assignments/ui/AssignmentPubl
 import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSummary.vue'
 const router=useRouter()
 const route=useRoute()
+const tabLease=dockTabMemory.lease()
 const initialTeamId=typeof route.query.teamId==='string'?route.query.teamId:null
 const teamId=ref(initialTeamId)
 const activeTab=ref<'main'|'files'|'people'|'rules'>('main')
@@ -28,6 +31,41 @@ const retention=reactive({filesEnabled:false,filesDate:'',assignmentEnabled:fals
 const categoryRequired=ref(false),categoriesEnabled=ref(false),categories=ref('')
 const tagsEnabled=ref(false),tags=ref('')
 const descriptionEnabled=ref(false),descriptionMin=ref(10),gpsRequired=ref(false)
+function snapshot():AssignmentCreateDraft{
+  return {route:route.fullPath,tab:activeTab.value,teamId:teamId.value,
+    publicPolicy:{...publicPolicy.value,fields:{...publicPolicy.value.fields}},
+    title:title.value,
+    instructions:instructions.value,
+    photoInstructions:photoInstructions.value,
+    goal:goal.value,
+    video:video.value,
+    audio:audio.value,
+    videoGoal:videoGoal.value,
+    audioGoal:audioGoal.value,
+    videoInstructions:videoInstructions.value,
+    audioInstructions:audioInstructions.value,
+    openedAt:openedAt.value,
+    hasFinish:hasFinish.value,
+    endsAt:endsAt.value,
+    startsAt:startsAt.value,
+    blockBefore:blockBefore.value,
+    blockAfter:blockAfter.value,
+    categoryRequired:categoryRequired.value,
+    categoriesEnabled:categoriesEnabled.value,
+    categories:categories.value,
+    tagsEnabled:tagsEnabled.value,
+    tags:tags.value,
+    descriptionEnabled:descriptionEnabled.value,
+    descriptionMin:descriptionMin.value,
+    gpsRequired:gpsRequired.value,retention:{...retention},scrollTop:dockScrollTop()}
+}
+const suspended=dockTabMemory.take(tabLease,'assignmentCreate')
+const resume=suspended?.route===route.fullPath?suspended:undefined
+if(resume){
+  teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
+  activeTab.value=resume.tab;Object.assign(retention,resume.retention)
+  void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resume.route)restoreDockScroll(resume.scrollTop)})
+}
 const effectiveFinish=computed(()=>hasFinish.value&&endsAt.value?endsAt.value:[
   retention.filesEnabled?retention.filesDate:'',
   retention.assignmentEnabled?retention.assignmentDate:'',
@@ -47,12 +85,20 @@ watch(()=>activeSession.value?.accountId,()=>{
   video.value=false;audio.value=false;videoGoal.value='';audioGoal.value=''
   videoInstructions.value='';audioInstructions.value='';error.value='';saved.value=false
 })
-onBeforeRouteLeave(()=>saved.value||(!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
+onBeforeRouteLeave((to,from)=>{
+  if(saved.value){dockTabMemory.take(tabLease,'assignmentCreate');return true}
+  if(busy.value)return false
+  if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    dockTabMemory.save(tabLease,'assignmentCreate',snapshot());return true
+  }
+  dockTabMemory.take(tabLease,'assignmentCreate')
+  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
   &&startsAt.value===localDatetime(openedAt.value)&&!blockBefore.value&&!retention.filesEnabled&&!retention.assignmentEnabled
   &&teamId.value===initialTeamId
   &&JSON.stringify(publicPolicy.value)===JSON.stringify(defaultAssignmentPublicPolicy())
   &&!categoryRequired.value&&!categoriesEnabled.value&&!tagsEnabled.value&&!descriptionEnabled.value&&!gpsRequired.value)
-  ||window.confirm('Отменить несохранённое задание?'))
+  ||window.confirm('Отменить несохранённое задание?')
+})
 async function create():Promise<void>{
   if(busy.value)return
   error.value=''
