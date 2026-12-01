@@ -25,7 +25,7 @@ final class AssignmentFileAccess
         if($assignment->latest_policy_contract===null){
             if((int)$assignment->policy_revision!==1||($p['version']??null)!==1
                 ||($p['policyRevision']??null)!==1)return null;
-            $domain="pb3.assignment-create.v1\n";$signature=$assignment->owner_signature;
+            $domain="pb3.assignment.v1\n";$signature=$assignment->owner_signature;
         }else{
             if(($p['toPolicyRevision']??null)!==(int)$assignment->policy_revision
                 ||!hash_equals(hash('sha256',$assignment->contract_json),(string)($p['rootPolicyHash']??'')))return null;

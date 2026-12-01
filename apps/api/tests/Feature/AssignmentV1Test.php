@@ -2060,6 +2060,10 @@ final class AssignmentV1Test extends TestCase
         $this->as('owner');
         $this->assertDatabaseCount('media_revision_links_v1',1);
         $this->postJson($url.'/policy',$this->signedEditPolicy(true,2))->assertOk();
+        $record=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        DB::table('assignment_records_v1')->where('id',$this->assignmentId)->update(['latest_policy_signature'=>$record->owner_signature]);
+        $this->postJson('/media/v1/revisions',$blocked)->assertConflict();
+        DB::table('assignment_records_v1')->where('id',$this->assignmentId)->update(['latest_policy_signature'=>$record->latest_policy_signature]);
         $this->postJson('/media/v1/revisions',$blocked)->assertCreated();
         $this->as('recipient');
         $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$submitted,$newPhoto))->assertCreated();

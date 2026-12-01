@@ -109,6 +109,28 @@ final class BrowserArchiveTest extends TestCase
             $this->signed($role,$c));
     }
 
+    public function test_derivative_grant_protects_original_from_generic_archive_and_delete():void
+    {
+        $this->as('owner');
+        $source=$this->asset('owner','media');
+        $derivative=$this->asset('owner','media');
+        DB::table('media_files_v1')->whereIn('id',[$source,$derivative])->update(['media_type'=>'photo']);
+        DB::table('media_recipient_grants_v1')->insert([
+            'id'=>(string)Str::uuid(),'media_id'=>$derivative,
+            'owner_account_id'=>$this->actors['owner']['id'],
+            'recipient_account_id'=>$this->actors['outsider']['id'],
+            'recipient_key_digest'=>str_repeat('a',64),'media_contract_hash'=>str_repeat('b',64),
+            'source_media_id'=>$source,'source_contract_hash'=>str_repeat('b',64),
+            'expires_at'=>PhotoSync::nowMs()+60000,'state'=>'active',
+            'contract_hash'=>str_repeat('c',64),'contract_json'=>'{}','account_signature'=>'fixture',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->assertTrue(\App\Browser\ArchiveProtection::protects($this->actors['owner']['id'],'media',$source));
+        $this->mutate('owner',$this->command('owner','media',$source,'archive',0))->assertConflict();
+        $this->assertDatabaseMissing('browser_archive_entries_v1',['asset_id'=>$source]);
+        $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$source]);
+    }
+
     public function test_photo_archive_restore_and_exact_lost_ack():void
     {
         $this->as('owner');
