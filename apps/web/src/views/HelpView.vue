@@ -59,11 +59,16 @@ function leaveHelp(): void { void router.push('/settings') }
 <style scoped>
 .help-shell-view{width:100%;min-width:0;margin:0 auto;max-width:980px}
 .help-install-link{display:inline-flex;align-items:center;text-decoration:none;min-height:38px;
-  color:#b4dfbe;border:1px solid #424942;border-radius:7px;padding:8px 12px;font-size:12px}
+  color:#b4dfbe;border:1px solid var(--ui-border);border-radius:7px;padding:8px 12px;font-size:12px}
 .help-install-link:focus-visible{outline:2px solid #1ed760;outline-offset:2px}
 .help-language-nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;padding:12px 14px 0}
 .help-language-nav button{min-height:38px;padding:8px 12px;border-radius:7px;
-  border:1px solid #424942;background:#222;color:#bbb;cursor:pointer}
+  border:1px solid var(--ui-border);background:var(--ui-surface);color:var(--ui-muted);cursor:pointer}
 .help-language-nav button[aria-pressed=true]{border-color:#1ed760;color:#e3f5e6}
 .help-language-nav button:focus-visible{outline:2px solid #1ed760;outline-offset:2px}
+
+.help-language-nav{padding:8px 16px 0}
+.help-language-nav button,.help-install-link{min-height:44px;border:0;border-radius:22px;background:var(--ui-control);color:var(--ui-text);font-size:16px}
+.help-language-nav button[aria-pressed=true]{background:var(--ui-accent-soft);color:var(--ui-accent-text)}
+.help-language-nav button:focus-visible,.help-install-link:focus-visible{outline-color:var(--ui-accent-text)}
 </style>
