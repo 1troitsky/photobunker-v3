@@ -109,7 +109,10 @@ export type AssignmentListing={
   startsAt:number
   endsAt:number|null
 }
+export type AssignmentRole='contributor'|'viewer'
+export function validAssignmentRole(value:unknown):value is AssignmentRole{return value==='contributor'||value==='viewer'}
 export type ReceivedAssignmentInvite={
+  role?:AssignmentRole
   inviteId:string
   assignmentId:string
   ownerAccountId:string
@@ -122,7 +125,7 @@ export type ReceivedAssignmentInvite={
 
 /** P1-23: freshly fetched owner-only roster; never an offline entitlement. */
 export type AssignmentParticipant={
-  inviteId:string;recipientAccountId:string;role:'contributor'
+  inviteId:string;recipientAccountId:string;role:AssignmentRole
   state:'pending'|'accepted'|'removed';expiresAt:number;expired:boolean
   contract:string;signature:string
   removalContract?:string|null;removalSignature?:string|null
@@ -147,7 +150,7 @@ export async function verifyAssignmentParticipantRoster(
     if(!item||typeof item.inviteId!=='string'
       ||typeof item.recipientAccountId!=='string'
       ||ids.has(item.inviteId)
-      ||item.role!=='contributor'
+      ||!validAssignmentRole(item.role)
       ||!['pending','accepted','removed'].includes(item.state)
       ||!Number.isSafeInteger(item.expiresAt)
       ||item.expired!==(item.state==='pending'&&item.expiresAt<=page.serverNowMs)
@@ -1508,11 +1511,26 @@ export async function getCachedAssignmentForEdit(id:string):Promise<AssignmentLi
   if(assignmentOpenAt(row.listing,Date.now()))return row.listing
 }
 
+/** A cached signed invite grants local capture only to contributors.
+ * Server-side live membership is checked independently at upload/submission. */
+async function requireCaptureRole(item:AssignmentListing):Promise<void>{
+  const session=requireSession()
+  if(item.ownerAccountId===session.accountId)return
+  const invites=await listCachedAssignmentInvites()
+  const invite=invites.find(i=>i.assignmentId===item.assignmentId&&i.ownerAccountId===item.ownerAccountId&&i.state==='accepted')
+  if(!invite)throw Error('assignment.capture_role_required')
+  await verifyAssignmentInvite(invite,true)
+  assertSame(session)
+  if(JSON.parse(invite.contract).role!=='contributor')throw Error('assignment.capture_role_required')
+}
 export async function listVerifiedCapturePolicies():Promise<AssignmentListing[]>{
   const rows=await listCachedAssignmentSnapshots()
-  return rows.filter(item=>item.state==='active'
-    &&assignmentFilesOpenAt(item,Date.now())
-    &&schedulePermitsAt(item,Date.now()))
+  const allowed:AssignmentListing[]=[]
+  for(const item of rows){
+    if(item.state!=='active'||!assignmentFilesOpenAt(item,Date.now())||!schedulePermitsAt(item,Date.now()))continue
+    try{await requireCaptureRole(item);allowed.push(item)}catch{/* no signed capture authority */}
+  }
+  return allowed
 }
 
 export async function signedCaptureBinding(
@@ -1529,6 +1547,7 @@ export async function signedCaptureBinding(
   // against the independently pinned local key, not a live key-directory
   // request that can fail during an API outage.
   await verifySignedAssignmentPolicy(policy,true)
+  await requireCaptureRole(policy)
   if(policy.state!=='active'
     ||!signedAllowedAssignmentMedia(policy).includes('photo')
     ||!assignmentFilesOpenAt(policy,Date.now())
@@ -1992,9 +2011,10 @@ export async function queueAssignmentStateTransition(
 }
 
 export async function queueAssignmentInvitation(
-  assignmentId:string,recipientAccountId:string,
+  assignmentId:string,recipientAccountId:string,role:AssignmentRole='contributor',
 ):Promise<string>{
   const s=requireSession()
+  if(!validAssignmentRole(role))throw Error('assignment.invalid_role')
   const peer=await pinnedPeer(recipientAccountId)
   const local=await db.assignments.get(assignmentId)
   // Editing older assignments after a reload must not depend on their being
@@ -2019,13 +2039,13 @@ export async function queueAssignmentInvitation(
   const inviteId=crypto.randomUUID(),expiresAt=Date.now()+6*86400000
   const envelope:AssignmentInviteEnvelope=await wrapAssignmentForRecipient(
     s.pkg,assignmentId,listing.privateEnvelope,
-    {inviteId,recipientAccountId,role:'contributor',expiresAt},
+    {inviteId,recipientAccountId,role,expiresAt},
     peer.exchangeSpki,
   )
   const payload={
     version:1,inviteId,assignmentId,ownerAccountId:s.accountId,
     recipientAccountId,recipientKeyDigest:peer.descriptorHash,
-    role:'contributor',expiresAt,envelope,
+    role,expiresAt,envelope,
   }
   const op=await signedOperation('invite',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/invites',payload)
@@ -2047,7 +2067,7 @@ export async function queueAssignmentMemberRemoval(
     throw Error('assignment.removal_requires_owner_policy')
   await verifySignedAssignmentPolicy(cached.listing,true)
   if(!['accepted','pending'].includes(person.state)
-    ||person.role!=='contributor'
+    ||!validAssignmentRole(person.role)
     ||person.recipientAccountId===session.accountId)
     throw Error('assignment.invalid_member_removal')
   const existing=await listAssignmentOperations()
@@ -2255,7 +2275,9 @@ export async function verifyAssignmentInvite(
   if(c.version!==1||c.inviteId!==invite.inviteId
     ||c.assignmentId!==invite.assignmentId
     ||c.recipientAccountId!==s.accountId
-    ||c.ownerAccountId!==invite.ownerAccountId){
+    ||c.ownerAccountId!==invite.ownerAccountId
+    ||!validAssignmentRole(c.role)||(invite.role!==undefined&&c.role!==invite.role)
+    ||c.expiresAt!==invite.expiresAt){
     throw new Error('assignment.bad_invite_scope')
   }
 }
@@ -2353,6 +2375,7 @@ export async function signedMediaCaptureIntent(
   await verifySignedAssignmentPolicy(row.listing,true)
   assertSame(session)
   const policy=row.listing
+  await requireCaptureRole(policy)
   const allowed=signedAllowedAssignmentMedia(policy)
   if(policy.state!=='active'
     ||!allowed.includes(mediaType)
@@ -2397,6 +2420,7 @@ export async function queueAssignmentMediaSubmission(
   if(!cache)throw Error('assignment.policy_not_cached')
   const listing=cache.listing
   await verifySignedAssignmentPolicy(listing,true)
+  await requireCaptureRole(listing)
   assertSame(session)
   if(listing.ownerAccountId===session.accountId
     ||!assignmentFilesOpenAt(listing,Date.now())

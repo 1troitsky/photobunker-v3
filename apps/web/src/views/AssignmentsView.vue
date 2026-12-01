@@ -76,7 +76,7 @@ type VisibleAssignment={
   localState?:string;goal:number|null;videoGoal:number|null;audioGoal:number|null
   confirmedPhotos:number|null // null = no authenticated server receipt count yet
   confirmedVideos:number|null;confirmedAudio:number|null
-  createdAt:number;isOwner:boolean;startsAt:number;endsAt:number|null
+  createdAt:number;isOwner:boolean;memberRole?:'contributor'|'viewer';startsAt:number;endsAt:number|null
   filesAccessUntil?:number|null;assignmentAccessUntil?:number|null
   blockBeforeStart:boolean;blockAfterEnd:boolean
 }
@@ -227,6 +227,7 @@ function effectiveEnd(assignment:VisibleAssignment):number|null{
 /** A navigation convenience, not an authorization decision: Camera validates
  * the current signed policy, peer role, time limits and media permissions. */
 function canOpenCamera(assignment:VisibleAssignment):boolean{
+  if(!assignment.isOwner&&assignment.memberRole!=='contributor')return false
   if(assignment.state!=='active'
     ||['queued','retry','conflict'].includes(assignment.localState??'')
     ||assignment.allowedMedia.length===0)return false
@@ -257,7 +258,7 @@ function canOpenBrowser(assignment:VisibleAssignment):boolean{
   const now=Date.now()
   return (assignment.filesAccessUntil??Infinity)>now
     &&(assignment.assignmentAccessUntil??Infinity)>now
-    &&(assignment.isOwner||((verifiedFileCount(assignment)??0)>0
+    &&(assignment.isOwner||assignment.memberRole!==undefined&&assignment.viewMode!=='none'||((verifiedFileCount(assignment)??0)>0
       ||localAssignmentPhotos.value.has(assignment.id)
       ||mediaFiles.value.some(file=>{
         const proof=file.assignmentEdit??file.assignmentImport??file.capture
@@ -527,6 +528,9 @@ async function hydrate():Promise<void>{
     const previous=rows.find(a=>a.id===item.assignmentId)
     // A fresh signed private revision must invalidate prior root/plaintext
     // previews. Never show an outdated title from a locally queued draft.
+    let memberRole:VisibleAssignment['memberRole']
+    const accepted=received.find(i=>i.assignmentId===item.assignmentId&&i.state==='accepted')
+    if(accepted){try{await verifyAssignmentInvite(accepted,offline);memberRole=JSON.parse(accepted.contract).role}catch{/* unverified role */}}
     let data=(previous?.privateRevision??1)===(item.privateRevision??1)
       ?previous?.data??null:null
     if(!data){
@@ -550,7 +554,7 @@ async function hydrate():Promise<void>{
                 assignmentId:item.assignmentId,inviteId:invite.inviteId,
                 ownerAccountId:item.ownerAccountId,
                 recipientAccountId:identity.accountId,
-                role:'contributor',expiresAt:invite.expiresAt,
+                role:contract.role,expiresAt:invite.expiresAt,
               },contract.envelope,effectiveAssignmentEnvelope(item))
               await cachePrivateAssignment(item.assignmentId,
                 assignmentPrivateCacheScope(item),data)
@@ -583,7 +587,7 @@ async function hydrate():Promise<void>{
       createdAt:previous?.createdAt??item.startsAt,
       filesAccessUntil:item.filesAccessUntil??null,
       assignmentAccessUntil:item.assignmentAccessUntil??null,
-      isOwner:item.ownerAccountId===identity.accountId,
+      isOwner:item.ownerAccountId===identity.accountId,memberRole,
       startsAt:effectiveTime.startsAt,endsAt:effectiveTime.endsAt,
       blockBeforeStart:effectiveTime.blockBeforeStart,
       blockAfterEnd:effectiveTime.blockAfterEnd,
@@ -1165,7 +1169,7 @@ onBeforeUnmount(suspendAssignments)
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
 <article v-for="assignment in visible" :key="assignment.id" class="task-card" @click="onAssignmentCardClick($event,assignment.id)" :class="{'task-compact':listMode==='compact'}" :data-testid="'assignment-card-'+assignment.id">
-<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):t('Исполнитель')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)">•••</button></div>
+<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):assignment.memberRole==='viewer'?t('Наблюдатель'):assignment.memberRole==='contributor'?t('Исполнитель'):t('Роль не подтверждена')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
   <div><small>{{ t('Начало') }}</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
@@ -1238,7 +1242,7 @@ onBeforeUnmount(suspendAssignments)
           <h2>{{ selected.data?.title||t('Зашифрованное задание') }}</h2>
           <button type="button" @click="choose('')">{{ t('Закрыть') }}</button>
         </div>
-        <p v-if="selected.state==='active'&&selected.localState!=='queued'">
+        <p v-if="canOpenCamera(selected)">
           <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Снимать по заданию') }}</RouterLink>
         </p>
         <p v-if="selected.data" class="muted">{{ selected.data.instructions }}</p>
@@ -1253,7 +1257,7 @@ onBeforeUnmount(suspendAssignments)
             class="muted"><strong>{{ t('Инструкции для аудио:') }}</strong> {{ selected.data.audioInstructions }}</p>
         </div>
         <p><code>{{ selected.id }}</code></p>
-        <p class="muted">{{ t('Разрешённые типы:') }} {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):t('Исполнитель') }}</p>
+        <p class="muted">{{ t('Разрешённые типы:') }} {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):selected.memberRole==='viewer'?t('Наблюдатель'):selected.memberRole==='contributor'?t('Исполнитель'):t('Роль не подтверждена') }}</p>
         <p class="muted">{{ t('Цели для прогресса: Видео —') }} {{ selected.videoGoal??t('не задана') }}, {{ t('Аудио —') }} {{ selected.audioGoal??t('не задана') }}. {{ t('Цели не ограничивают отправку файлов.') }}</p>
         <p class="muted">
           Подписанные требования: категория {{ selected.requirements.requiredCategory?t('обязательна'):t('необязательна') }};
@@ -1428,7 +1432,7 @@ onBeforeUnmount(suspendAssignments)
           </button>
         </template>
 
-        <template v-else>
+        <template v-else-if="selected.memberRole==='contributor'">
           <h3>{{ t('Исполнитель') }}</h3>
           <button v-if="invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')"
             type="button" :disabled="busy" @click="inspectOwner(invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')!)">

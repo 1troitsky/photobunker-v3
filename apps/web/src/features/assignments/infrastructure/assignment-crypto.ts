@@ -50,7 +50,7 @@ function contentScope(ownerAccountId:string,assignmentId:string):Uint8Array<Arra
 }
 function grantScope(input:{
   assignmentId:string;inviteId:string;ownerAccountId:string
-  recipientAccountId:string;role:'contributor';expiresAt:number
+  recipientAccountId:string;role:'contributor'|'viewer';expiresAt:number
 }):string{
   return 'pb3.assignment-invite-dek.v1\n'+JSON.stringify({version:1,...input})
 }
@@ -167,7 +167,7 @@ export async function resealOwnerAssignment(
 export async function wrapAssignmentForRecipient(
   owner:PackageV2,assignmentId:string,envelope:AssignmentEnvelope,
   invite:{
-    inviteId:string;recipientAccountId:string;expiresAt:number;role:'contributor'
+    inviteId:string;recipientAccountId:string;expiresAt:number;role:'contributor'|'viewer'
   },recipientECDHSpki:string,
 ):Promise<AssignmentInviteEnvelope>{
   const context={
@@ -200,7 +200,7 @@ export async function openRecipientAssignment(
   context:{
     assignmentId:string;inviteId:string
     ownerAccountId:string;recipientAccountId:string
-    role:'contributor';expiresAt:number
+    role:'contributor'|'viewer';expiresAt:number
   },
   shared:AssignmentInviteEnvelope,
   privateEnvelope:AssignmentEnvelope,
