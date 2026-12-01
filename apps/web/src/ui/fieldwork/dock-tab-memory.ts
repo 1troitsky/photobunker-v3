@@ -3,6 +3,11 @@ import type {DockId} from './dock-preferences'
 import type {LaunchPage} from './appearance-preferences'
 import type {VisualPreferences} from './visual-preferences'
 import type {Profile} from '../../features/profile/application/local-profile'
+import type {EditorDraft} from '../../features/assignments/application/assignment-editor-model'
+import type {ScheduleEditorDraft} from '../../features/assignments/application/schedule-editor'
+import type {RetentionDraft} from '../../features/assignments/application/retention-editor'
+import type {PublicPolicyDraft} from '../../features/media/application/public-card-policy'
+import type {PrivateAssignmentV2,PrivateAssignmentV3} from '../../features/assignments/infrastructure/assignment-crypto'
 
 const roots=['/assignments','/browser','/camera','/contacts','/settings','/notifications','/messages'] as const
 export type DockRoot=typeof roots[number]
@@ -19,6 +24,24 @@ type BrowserTabState={
   searchSelectedFolder:string|null;folderId:string|null;archiveTab:'all'|'archive';
   primarySection:'all'|'personal'|'assignments';scrollTop:number
 }
+export type AssignmentCreateDraft={
+  route:string;tab:'main'|'files'|'people'|'rules';teamId:string|null;publicPolicy:PublicPolicyDraft;
+  title:string;instructions:string;photoInstructions:string;goal:string;
+  video:boolean;audio:boolean;videoGoal:string;audioGoal:string;videoInstructions:string;audioInstructions:string;
+  openedAt:number;hasFinish:boolean;endsAt:string;startsAt:string;blockBefore:boolean;blockAfter:boolean;
+  retention:RetentionDraft;categoryRequired:boolean;categoriesEnabled:boolean;categories:string;
+  tagsEnabled:boolean;tags:string;descriptionEnabled:boolean;descriptionMin:number;gpsRequired:boolean;
+  scrollTop:number
+}
+export type AssignmentEditDraft={
+  route:string;assignmentId:string;tab:'main'|'files'|'people'|'rules';
+  policy:EditorDraft;schedule:ScheduleEditorDraft;retention:RetentionDraft;
+  privateForm:PrivateAssignmentV2|PrivateAssignmentV3;publicPolicy:PublicPolicyDraft;
+  policyRevision:number|null;privateRevision:number|null;scheduleRevision:number|null;retentionRevision:number|null;
+  previewBaseline:string;previewRevision:number;previewHash:string;
+  hasFinish:boolean;categoriesEnabled:boolean;tagsEnabled:boolean;descriptionEnabled:boolean;
+  scrollTop:number
+}
 type ViewState={
   assignments:{filter:'all'|'active'|'finished';sorting:'created'|'files'|'deadline';search:string;showSearch:boolean;detailId:string|null;scrollTop:number}
   browser:BrowserTabState
@@ -27,6 +50,9 @@ type ViewState={
   camera:{route:string;mode:'photo'|'video'|'audio'}
   appearance:{route:string;dock:DockId[];launch:LaunchPage;visual:VisualPreferences;baseline:string;scrollTop:number}
   profileEdit:{draft:Profile;baseline:Profile;scrollTop:number}
+  assignmentCreate:AssignmentCreateDraft
+  assignmentEdit:AssignmentEditDraft
+  settingsHome:{route:string;scrollTop:number}
 }
 
 /** Tab-local UI memory only. No DOM, decrypted files, ACL proof, draft
