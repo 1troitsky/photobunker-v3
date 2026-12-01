@@ -55,6 +55,14 @@ describe('P2 #206 real offline encrypted signed-capture per-kind ceiling',()=>{
     for(const part of row.chunks)expect(part.blob.type).toBe('application/octet-stream')
     expect(JSON.stringify(row)).not.toContain('private-capture')
   })
+  it.each(['photo','video','audio'] as const)('stores owner-local %s without requiring a self-grant',async(kind)=>{
+    const accountId=await identity()
+    const binding={...claim(kind,accountId,1000),ownerAccountId:accountId}
+    const id=await enqueueEncryptedMedia(file(kind),binding)
+    const row=(await listLocalMedia()).find(x=>x.mediaId===id)!
+    expect(JSON.parse(row.capture!.contract)).toMatchObject({ownerAccountId:accountId,contributorAccountId:accountId,assignmentId:binding.assignmentId})
+    expect(row.capture?.signature.length).toBeGreaterThan(60)
+  })
   it.each([
     ['photo',180_001],
     ['video',300_001],

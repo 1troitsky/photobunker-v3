@@ -2271,9 +2271,7 @@ export async function signedMediaCaptureIntent(
   assertSame(session)
   const policy=row.listing
   const allowed=signedAllowedAssignmentMedia(policy)
-  if(policy.ownerAccountId===session.accountId
-    ||!assignmentFilesOpenAt(policy,Date.now())
-    ||policy.state!=='active'
+  if(policy.state!=='active'
     ||!allowed.includes(mediaType)
     ||policy.policyRevision<2
     ||!assignmentFilesOpenAt(policy,Date.now())

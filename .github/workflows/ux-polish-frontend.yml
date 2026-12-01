@@ -126,6 +126,10 @@ jobs:
           php artisan route:list
       - name: Signed assignment API regression (isolated SQLite memory)
         working-directory: apps/api
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          APP_URL: https://localhost
         run: vendor/bin/phpunit tests/Feature/AssignmentV1Test.php tests/Feature/AssignmentCaptureWindow206Test.php
       - uses: pnpm/action-setup@v4
         with:

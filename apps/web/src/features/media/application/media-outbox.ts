@@ -99,7 +99,6 @@ export async function enqueueEncryptedMedia(
   if(capture){
     if(capture.contributorAccountId!==session.accountId
       ||capture.mediaType!==contract.mediaType
-      ||capture.ownerAccountId===session.accountId
       ||!Number.isSafeInteger(capture.policyRevision)
       ||capture.policyRevision<(capture.mediaType==='photo'?1:2)
       ||capture.policyRevision>1001
