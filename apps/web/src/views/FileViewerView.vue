@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatCoordinatePair,formatGPS } from '../ui/fieldwork/format-gps'
+import {createPhotoSwipe} from '../ui/fieldwork/photo-swipe'
 import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
@@ -633,7 +634,7 @@ const adjacent=computed(()=>{
 })
 let catalogEpoch=0
 let fileEpoch=0
-let touchStart:{x:number;y:number}|null=null
+const photoSwipe=createPhotoSwipe()
 
 const croppedFileName=computed(()=>{
   if(!preview.value||!cropResult.value)return ''
@@ -1511,6 +1512,7 @@ function clearStill():void{
   stillSavedId.value=null
 }
 function clearBlob():void{
+  photoSwipe.cancel()
   photoDimensions.value=''
   downloadOpen.value=false;downloadIntent=null
   publicationOpen.value=false
@@ -1809,21 +1811,27 @@ function onKeyDown(event:KeyboardEvent):void{
     event.preventDefault();void router.push('/browser')
   }
 }
-function onTouchStart(event:TouchEvent):void{
-  if(preview.value?.type!=='photo'||event.touches.length!==1)return
-  touchStart={x:event.touches[0]!.clientX,y:event.touches[0]!.clientY}
+function canSwipePhoto():boolean{
+  return !!activeSession.value&&!!fileUrl.value&&preview.value?.type==='photo'
+    &&!busy.value&&!editorMode.value&&!panel.value&&!publicationOpen.value&&!downloadOpen.value
 }
+function onTouchStart(event:TouchEvent):void{
+  photoSwipe.cancel()
+  if(canSwipePhoto())photoSwipe.start(event.touches)
+}
+function onTouchMove(event:TouchEvent):void{photoSwipe.move(event.touches)}
+function onTouchCancel():void{photoSwipe.cancel()}
 function onTouchEnd(event:TouchEvent):void{
-  if(!touchStart||event.changedTouches.length!==1||preview.value?.type!=='photo')return
-  const dx=event.changedTouches[0]!.clientX-touchStart.x
-  const dy=event.changedTouches[0]!.clientY-touchStart.y
-  touchStart=null
-  if(Math.abs(dx)>75&&Math.abs(dx)>Math.abs(dy)*1.4)
-    void navigate(dx>0?adjacent.value.previous:adjacent.value.next)
-  else if(Math.abs(dy)>100&&Math.abs(dy)>Math.abs(dx)*1.4
-    &&photoFullscreen.value)closePhotoFullscreen()
-  else if(Math.abs(dy)>100&&Math.abs(dy)>Math.abs(dx)*1.4
-    &&document.fullscreenElement)void document.exitFullscreen()
+  const action=photoSwipe.end(event.changedTouches,event.touches.length,
+    photoFullscreen.value||!!document.fullscreenElement)
+  if(!action||!canSwipePhoto())return
+  // Consume only a recognized gesture, not taps, scroll or pinch. Avoid the
+  // synthetic click that otherwise opens fullscreen after a swipe on a button.
+  if(event.cancelable)event.preventDefault()
+  if(action==='dismiss'){
+    if(photoFullscreen.value)closePhotoFullscreen()
+    else if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})
+  }else void navigate(action==='previous'?adjacent.value.previous:adjacent.value.next)
 }
 async function toggleFullscreen():Promise<void>{
   try{
@@ -2358,6 +2366,7 @@ watch([videoTrimStart,videoTrimEnd],()=>{
   if(videoClipBusy.value||videoClipSavedId.value)clearVideoClip()
 })
 watch(editorMode,opened=>{
+  photoSwipe.cancel()
   if(opened)photoFullscreen.value=false
   if(!opened){
     closeEditorDialog()
@@ -2365,6 +2374,7 @@ watch(editorMode,opened=>{
   }
 })
 watch(preview,value=>{if(value&&value.type!=='photo')closePhotoFullscreen()})
+watch([panel,publicationOpen,downloadOpen,photoFullscreen],()=>photoSwipe.cancel(),{flush:'sync'})
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
@@ -2407,6 +2417,7 @@ watch(activeSession,(next,previous)=>{
   void openFile()
 },{immediate:true})
 watch([()=>route.params.protocol,()=>route.params.id],()=>{
+  photoSwipe.cancel()
   const identity=activeSession.value,target=current.value
   if(identity&&target)
     noteViewerPosition(identity.accountId,identity.deviceId,viewerKey(target))
@@ -2505,7 +2516,8 @@ onUnmounted(()=>{
         </nav>
       <div ref="stage" id="image-stage" class="file-viewer-stage image-stage"
         data-testid="file-viewer-stage"
-        @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
+        @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove"
+        @touchcancel.passive="onTouchCancel" @touchend="onTouchEnd">
         <div id="media-content" class="media-content">
           <div v-if="busy" role="status" class="file-viewer-wait">Открываем защищённый файл…</div>
           <button v-else-if="fileUrl&&preview?.type==='photo'" type="button" class="photo-trigger"
@@ -3374,7 +3386,8 @@ onUnmounted(()=>{
         data-testid="photo-fullscreen" role="dialog" aria-modal="true" aria-label="Полный экран фото"
         @keydown.tab="fullscreenTab">
         <button type="button" class="fullscreen-close" aria-label="Закрыть полный экран" @click="closePhotoFullscreen">✕</button>
-        <div class="fullscreen-media" @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
+        <div class="fullscreen-media" @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove"
+        @touchcancel.passive="onTouchCancel" @touchend="onTouchEnd">
           <div class="full-content">
             <img v-if="fileUrl&&preview?.type==='photo'" :src="fileUrl" :alt="preview.name" draggable="false" data-testid="photo-fullscreen-image">
             <p v-else role="status">{{error||'Открываем защищённый файл…'}}</p>
