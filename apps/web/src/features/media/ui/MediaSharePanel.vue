@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {t} from '../../../ui/fieldwork/ui-language'
+import {assignmentEditScopes} from '../../assignments/application/assignment-edit-guard'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
   confirmPeer,ensureOwnExchangeKey,inspectPeer,
@@ -7,7 +9,7 @@ import {
 import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
-  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,
+  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,
   readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,
 } from '../application/media-grants'
 import type {
@@ -185,6 +187,39 @@ function send(mediaId:string):void{
     if(!currentIdentity(session,epoch))return
     outgoing.value=settled
     status.value='Разрешение сохранено: '+grantId.slice(0,8)
+  })
+}
+function previewAssignmentId(media:StoredMedia):string|null{
+  if(media.mediaType!=='photo'||media.state!=='synced')return null
+  const session=activeSession.value
+  if(!session||media.accountId!==session.accountId)return null
+  const scopes=assignmentEditScopes(media)
+  if(scopes.length!==1||scopes[0]==='invalid')return null
+  // An owner-owned receipt is only a routing hint; the actual send fetches
+  // the authenticated assignment and accepted roster before creating keys.
+  const proof=media.assignmentEdit??media.assignmentImport??media.capture
+  try{
+    if(proof&&JSON.parse(proof.contract).ownerAccountId!==session.accountId)return null
+  }catch{return null}
+  return scopes[0]!
+}
+function sendAssignmentPreview(media:StoredMedia):void{
+  void action(async()=>{
+    const peer=recipientPeer.value,id=previewAssignmentId(media)
+    if(!peer?.confirmed||!id||props.selectedMediaId&&props.selectedMediaId!==media.mediaId)
+      throw Error('assignment.preview_source_invalid')
+    if(!window.confirm(t('Передать участнику только отдельное превью 80×80? Оригинал и его ключ не передаются.')))return
+    const session=activeSession.value,epoch=identityEpoch
+    const result=await queueAssignmentPhotoPreview(id,media.mediaId,peer.id)
+    if(!currentIdentity(session,epoch))return
+    await flushMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    const rows=await listOutgoingMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    outgoing.value=rows
+    const state=rows.find(x=>x.id===result.grantId)?.state
+    if(state==='conflict')throw Error('assignment.preview_rejected')
+    status.value=state==='sent'?t('Доступ к превью подтверждён сервером.'):t('Превью ожидает подтверждения сервера.')
   })
 }
 function sendSafe(candidate:SafeDerivativeCandidate):void{
@@ -394,7 +429,8 @@ function detachEditorial():void{
 }
 function grantScopeLabel(row:OutgoingMediaGrant):string{
   try{
-    return parseMediaGrantContract(JSON.parse(row.contract)).scope==='safe_read'
+    const scope=parseMediaGrantContract(JSON.parse(row.contract)).scope
+    return scope==='preview_read'?t('Только превью 80×80'):scope==='safe_read'
       ?'Только Safe-копия':'Полный файл (read)'
   }catch{return 'Неизвестное разрешение'}
 }
@@ -546,6 +582,9 @@ onUnmounted(()=>{
         <code>{{ media.mediaType }} · {{ media.mediaId.slice(0,8) }}</code>
         <button type="button" :disabled="busy"
           @click="send(media.mediaId)">Передать медиа</button>
+        <button v-if="previewAssignmentId(media)" type="button"
+          :disabled="busy||!activeSession?.online" data-testid="media-send-assignment-preview"
+          @click="sendAssignmentPreview(media)">{{ t('Передать только превью 80×80') }}</button>
       </div>
     </template>
     <template v-if="scopedSafeCandidates.length||recipientPeer?.confirmed">
@@ -673,7 +712,8 @@ onUnmounted(()=>{
       <div v-for="grant in incoming" :key="grant.grantId" class="photo-row">
       <div>
         <code>{{ grant.mediaType }} · {{ grant.mediaId.slice(0,8) }}</code>
-        <small v-if="grant.scope==='safe_read'">
+        <small v-if="grant.scope==='preview_read'">{{ t('Только превью 80×80. Оригинал не передан.') }}</small>
+        <small v-else-if="grant.scope==='safe_read'">
           Адресная закрытая JPEG-копия; оригинал не передан
         </small>
         <small>От: {{ grant.ownerAccountId.slice(0,8) }} · до

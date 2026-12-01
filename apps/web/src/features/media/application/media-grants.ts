@@ -281,6 +281,10 @@ export async function queueAssignmentPhotoPreview(
   if(item.ownerAccountId!==session.accountId||item.state!=='active'
     ||!a.assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.preview_source_invalid')
   await pinnedPeer(recipientAccountId)
+  const roster=await a.listAssignmentParticipants(assignmentId)
+  if(!roster.some(x=>x.recipientAccountId===recipientAccountId&&x.role==='contributor'&&x.state==='accepted'))
+    throw Error('assignment.preview_member_required')
+  same(session)
   const local=await listLocalMedia()
   const source=local.find(x=>x.mediaId===sourceMediaId)
   if(!source||source.state!=='synced'||source.mediaType!=='photo'

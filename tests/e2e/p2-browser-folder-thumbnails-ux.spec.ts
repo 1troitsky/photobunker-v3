@@ -1,6 +1,6 @@
 import {openImportSheet} from './helpers/browser-import'
 import {browserHeader} from './support/browser-ui'
-import {test,expect} from '@playwright/test'
+import {test,expect,type Page} from '@playwright/test'
 
 test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext cache',async({page,context})=>{
   test.setTimeout(140000)
@@ -379,4 +379,120 @@ test('Native assignment replacement rule signs v10 and replaces only after real 
   await page.goto('/browser?assignmentId='+id)
   await expect(page.getByText(id+'-0001.jpg',{exact:true})).toHaveCount(1)
   await expect(page.getByText(id+'-0002.jpg',{exact:true})).toHaveCount(0)
+})
+
+
+test('Assignment preview v4 shares only independently encrypted 80px pixels with accepted member',async({browser})=>{
+  test.setTimeout(180000)
+  const a=await browser.newContext(),b=await browser.newContext()
+  const owner=await a.newPage(),member=await b.newPage()
+  async function enroll(page:Page){
+    await page.goto('/settings')
+    await page.getByRole('button',{name:'Создать ключ'}).click()
+    await page.getByLabel('Я сохранил ключ восстановления').check()
+    await page.getByRole('button',{name:'Завершить регистрацию'}).click()
+    await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    return page.evaluate(async()=>{
+      const s=await import('/src/features/identity/application/session.ts')
+      await s.reauthenticate()
+      const k=await import('/src/features/sharing/key-directory.ts')
+      const own=await k.ensureOwnExchangeKey()
+      return {id:s.requireSession().accountId,fingerprint:own.directory.safetyFingerprint}
+    })
+  }
+  try{
+    const own=await enroll(owner),peer=await enroll(member)
+    await owner.evaluate(async peer=>{
+      const k=await import('/src/features/sharing/key-directory.ts')
+      await k.confirmPeer(peer.id,peer.fingerprint)
+    },peer)
+    await member.evaluate(async own=>{
+      const k=await import('/src/features/sharing/key-directory.ts')
+      await k.confirmPeer(own.id,own.fingerprint)
+    },own)
+    const id=await owner.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const id=await a.queueAssignmentCreation({title:'Encrypted 80px preview',instructions:'',photoGoal:1})
+      await a.flushAssignmentOutbox()
+      return id
+    })
+    await expect.poll(()=>owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+      return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id)
+    },id),{timeout:30000}).toBe(true)
+    await owner.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.queueAssignmentInvitation(id,peerId)
+      await a.flushAssignmentOutbox()
+    },{id,peerId:peer.id})
+    await expect.poll(()=>member.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentInvites()).some(x=>x.assignmentId===id)
+    },id),{timeout:30000}).toBe(true)
+    await member.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!
+      await a.queueAssignmentAcceptance(invite)
+      await a.flushAssignmentOutbox()
+    },id)
+    await expect.poll(()=>owner.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentParticipants(id)).some(x=>x.recipientAccountId===peerId&&x.state==='accepted')
+    },{id,peerId:peer.id}),{timeout:30000}).toBe(true)
+    const original=await owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240
+      const ctx=canvas.getContext('2d')!;ctx.fillStyle='#a40000';ctx.fillRect(0,0,320,240)
+      const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('jpeg_failed')),'image/jpeg'))
+      const at=Date.now(),capture=await a.signedMediaCaptureIntent(id,'photo',at)
+      return m.enqueueEncryptedMedia(new File([blob],'SECRET-original.jpg',{type:'image/jpeg'}),
+        {...capture,finishedAt:Math.max(Date.now(),at+1)},{description:'SECRET metadata',tags:['private']})
+    },id)
+    await expect.poll(()=>owner.evaluate(async original=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      await m.flushMediaOutbox()
+      return (await m.listLocalMedia()).find(x=>x.mediaId===original)?.ownerAssignmentState
+    },original),{timeout:45000}).toBe('synced')
+    const grant=await owner.evaluate(async({id,original,peerId})=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const result=await g.queueAssignmentPhotoPreview(id,original,peerId)
+      await g.flushMediaGrants()
+      const rows=await m.listLocalMedia()
+      const source=rows.find(x=>x.mediaId===original)!,preview=rows.find(x=>x.mediaId===result.mediaId)!
+      const outgoing=(await g.listOutgoingMediaGrants()).find(x=>x.id===result.grantId)!
+      return {...result,state:outgoing.state,contract:JSON.parse(outgoing.contract),
+        independent:source.contract.wrappedDEK.ciphertext!==preview.contract.wrappedDEK.ciphertext,
+        originalChunk:source.contract.chunks[0]!.chunkId}
+    },{id,original,peerId:peer.id})
+    expect(grant).toMatchObject({state:'sent',independent:true,contract:{
+      version:4,scope:'preview_read',sourceMediaId:original,assignmentId:id,
+    }})
+    expect(grant.mediaId).not.toBe(original)
+    const received=await member.evaluate(async grant=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const result=await g.readReceivedMediaGrant(grant.grantId)
+      const image=await createImageBitmap(result.blob)
+      const manifest=await fetch('/media/v1/'+grant.contract.sourceMediaId+'/manifests',{headers:{Accept:'application/json'}})
+      const chunk=await fetch('/media-shares/v1/grants/'+grant.grantId+'/chunks/'+grant.originalChunk,{headers:{Accept:'application/json'}})
+      const output={size:[image.width,image.height],name:result.metadata.fileName,
+        description:result.metadata.description??null,tags:result.metadata.tags??[],
+        originalManifest:manifest.status,originalChunk:chunk.status}
+      image.close()
+      return output
+    },grant)
+    expect(received).toEqual({size:[80,80],name:'preview.jpg',description:null,tags:[],
+      originalManifest:404,originalChunk:404})
+    await owner.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const person=(await a.listAssignmentParticipants(id)).find(x=>x.recipientAccountId===peerId)!
+      await a.queueAssignmentMemberRemoval(id,person)
+      await a.flushAssignmentOutbox()
+    },{id,peerId:peer.id})
+    await expect.poll(()=>member.evaluate(async grantId=>
+      (await fetch('/media-shares/v1/grants/'+grantId,{headers:{Accept:'application/json'}})).status,
+      grant.grantId),{timeout:30000}).toBe(410)
+  }finally{await a.close();await b.close()}
 })
