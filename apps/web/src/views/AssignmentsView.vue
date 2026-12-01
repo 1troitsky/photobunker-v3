@@ -1172,8 +1172,8 @@ onBeforeUnmount(suspendAssignments)
             class="muted"><strong>{{ t('Инструкции для аудио:') }}</strong> {{ selected.data.audioInstructions }}</p>
         </div>
         <p><code>{{ selected.id }}</code></p>
-        <p class="muted">Разрешённые типы: {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):t('Исполнитель') }}</p>
-        <p class="muted">Цели для прогресса: Видео — {{ selected.videoGoal??t('не задана') }}, Аудио — {{ selected.audioGoal??t('не задана') }}. Цели не ограничивают отправку файлов.</p>
+        <p class="muted">{{ t('Разрешённые типы:') }} {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):t('Исполнитель') }}</p>
+        <p class="muted">{{ t('Цели для прогресса: Видео —') }} {{ selected.videoGoal??t('не задана') }}, {{ t('Аудио —') }} {{ selected.audioGoal??t('не задана') }}. {{ t('Цели не ограничивают отправку файлов.') }}</p>
         <p class="muted">
           Подписанные требования: категория {{ selected.requirements.requiredCategory?t('обязательна'):t('необязательна') }};
           описание минимум {{ selected.requirements.descriptionMinLength }} символов;
@@ -1217,8 +1217,8 @@ onBeforeUnmount(suspendAssignments)
           <div class="assignment-toolbar">
             <RouterLink :to="{name:'assignment-edit',params:{assignmentId:selected.id}}"
               class="fieldwork-editor-link" data-testid="open-fieldwork-editor">{{ t('Редактировать задание') }}</RouterLink>
-            <span class="muted">Версия состояния: {{ selected.revision }}</span>
-            <span class="muted">Версия правил: {{ selected.policyRevision }}</span>
+            <span class="muted">{{ t('Версия состояния:') }} {{ selected.revision }}</span>
+            <span class="muted">{{ t('Версия правил:') }} {{ selected.policyRevision }}</span>
             <button v-if="selected.state==='active'" type="button"
               :disabled="busy||selected.localState==='queued'||pendingStateChange"
               @click="changeState('finish')">{{ t('Завершить задание') }}</button>
@@ -1320,7 +1320,7 @@ onBeforeUnmount(suspendAssignments)
             <div>
               <strong>{{ entry.photoId.slice(0,8) }}</strong>
               <small>{{ verifiedPhotoReceipts[entry.submissionId]?t('Подпись отправки проверена'):t('Подпись отправки не проверена') }}</small>
-              <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
             <button v-if="!verifiedPhotoReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
             <button type="button" :disabled="busy" @click="openSubmission(entry.photoGrantId)">{{ t('Просмотр') }}</button>
@@ -1334,7 +1334,7 @@ onBeforeUnmount(suspendAssignments)
               <strong>{{ entry.mediaType==='video'?t('Видео'):entry.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ entry.mediaId.slice(0,8) }}</strong>
               <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
               <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
-              <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
             <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
             <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">{{ t('Открыть медиа задания') }}</button>
@@ -1462,9 +1462,9 @@ onBeforeUnmount(suspendAssignments)
         <video v-else-if="previewMime.startsWith('video/')" :src="previewUrl" class="decrypted-preview" controls playsinline preload="metadata"/>
         <audio v-else-if="previewMime.startsWith('audio/')" :src="previewUrl" controls preload="metadata"/>
         <div v-if="previewPrivate" class="muted" data-testid="assignment-decrypted-private-metadata">
-          <p v-if="previewPrivate.category">Категория: {{ previewPrivate.category }}</p>
-          <p v-if="previewPrivate.description">Описание: {{ previewPrivate.description }}</p>
-          <p v-if="previewPrivate.tags?.length">Теги: {{ previewPrivate.tags.join(', ') }}</p>
+          <p v-if="previewPrivate.category">{{ t('Категория:') }} {{ previewPrivate.category }}</p>
+          <p v-if="previewPrivate.description">{{ t('Описание:') }} {{ previewPrivate.description }}</p>
+          <p v-if="previewPrivate.tags?.length">{{ t('Теги:') }} {{ previewPrivate.tags.join(', ') }}</p>
           <p v-if="previewPrivate.gps">GPS: {{ formatGPS(previewPrivate.gps) }}</p>
           <small>{{ t('Приватные поля расшифрованы на устройстве по отдельному E2EE-разрешению.') }}</small>
         </div>
