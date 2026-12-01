@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import {computed,nextTick,onActivated,onDeactivated,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {onBeforeRouteLeave,RouterLink,useRoute,useRouter} from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import BrowserCatalogRows,{type BrowserCatalogRow} from '../features/browser/ui/BrowserCatalogRows.vue'
@@ -86,8 +86,12 @@ import type {
 import type {ArchivePending} from '../features/browser/application/archive-outbox'
 import type {ArchiveEntry,ArchiveAction} from '../features/browser/application/browser-archive'
 
+defineOptions({name:'PhotoBrowserView'})
 const route=useRoute(),router=useRouter()
 const tabMemoryLease=dockTabMemory.lease()
+const browserTabActive=ref(true)
+let activationEpoch=0
+const isBrowserActive=()=>browserTabActive.value&&route.path==='/browser'
 // A display filter over already authorized files, never a file access grant.
 function readAssignmentScope(value:unknown):string|null{
   if(value===undefined)return null
@@ -101,8 +105,9 @@ const currentAssignmentFolder=computed(()=>assignmentFolders.value.find(folder=>
 const namedAssignmentIds=computed(()=>new Set(assignmentFolders.value.map(folder=>folder.id)))
 let assignmentFolderLoad=0
 async function loadAssignmentFolders():Promise<void>{
+  if(!isBrowserActive())return
   const session=activeSession.value,token=++assignmentFolderLoad
-  const current=()=>activeSession.value===session&&token===assignmentFolderLoad
+  const current=()=>isBrowserActive()&&activeSession.value===session&&token===assignmentFolderLoad
   assignmentFoldersError.value=false
   assignmentFoldersLoading.value=!!session
   if(!session){assignmentFolders.value=[];return}
@@ -121,6 +126,7 @@ async function loadAssignmentFolders():Promise<void>{
   }
 }
 watch(()=>route.query.assignmentId,value=>{
+  if(!isBrowserActive())return
   assignmentScope.value=readAssignmentScope(value)
   if(assignmentScope.value!==null){
     primarySection.value='assignments'
@@ -132,6 +138,7 @@ watch(()=>route.query.assignmentId,value=>{
 const catalogMetadata=ref<Record<string,{name?:string;category?:string;tags?:string[]}>>({})
 let metadataEpoch=0
 async function warmCatalogMetadata():Promise<void>{
+  if(!isBrowserActive())return
   const owner=activeSession.value,epoch=++metadataEpoch
   if(!owner){catalogMetadata.value={};return}
   for(const item of visible.value.slice(0,60)){
@@ -150,7 +157,7 @@ async function warmCatalogMetadata():Promise<void>{
   }
 }
 watch(()=>activeSession.value?.accountId,()=>{metadataEpoch++;catalogMetadata.value={}})
-onUnmounted(()=>{metadataEpoch++;catalogMetadata.value={}})
+
 const localPhotos=ref<StoredPhoto[]>([])
 const cloudPhotos=ref<CloudPhoto[]>([])
 const localMedia=ref<StoredMedia[]>([])
@@ -221,11 +228,11 @@ watch(uploadSheetOpen,(open,_previous,onCleanup)=>{
   onCleanup(()=>document.removeEventListener('keydown',closeOnEscape))
 })
 const importMounted=ref(false)
-const maintenanceOpen=computed(()=>route.query.panel==='sync')
+const maintenanceOpen=computed(()=>isBrowserActive()&&route.query.panel==='sync')
 watch([maintenanceOpen,activeSession],([open,session])=>{
-  if(open&&session){
+  if(open&&session&&isBrowserActive()){
     importMounted.value=true
-    void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="browser-maintenance-close"]')?.focus())
+    void nextTick(()=>{if(maintenanceOpen.value)document.querySelector<HTMLButtonElement>('[data-testid="browser-maintenance-close"]')?.focus()})
   }
 },{immediate:true})
 function closeMaintenance():void{
@@ -505,32 +512,34 @@ watch(()=>archivePrefsShown.value.useArchive,enabled=>{
   // The accepted Browser v3 hides the Archive tab when the user disables
   // it. Hiding is ONLY presentation, never authorization to erase or extend
   // an archived asset's signed TTL.
-  if(!enabled&&archiveTab.value==='archive')choosePrimarySection('personal')
+  if(isBrowserActive()&&!enabled&&archiveTab.value==='archive')choosePrimarySection('personal')
 })
 const archivePrefsConfirmed=computed(()=>
   !!archivePrefs.value?.confirmed&&!archivePrefs.value?.draft
     &&!archivePrefs.value?.pending)
 async function loadArchivePrefState():Promise<void>{
-  const identity=activeSession.value
-  if(!identity)return
+  const identity=activeSession.value,activation=activationEpoch
+  const current=()=>isBrowserActive()&&activation===activationEpoch&&identity===activeSession.value
+  if(!identity||!current())return
   try{
     const local=await localArchivePreferences()
-    if(identity!==activeSession.value)return
+    if(!current())return
     archivePrefs.value=local
     if(identity.online&&navigator.onLine!==false)
       await syncArchivePrefState()
   }catch(e){
-    if(identity===activeSession.value)
+    if(current())
       archivePrefsNotice.value='Не удалось загрузить настройки архива: '+reason(e)
   }
 }
 async function syncArchivePrefState():Promise<void>{
-  if(archivePrefsBusy.value||!activeSession.value?.online)return
+  if(!isBrowserActive()||archivePrefsBusy.value||!activeSession.value?.online)return
   const identity=activeSession.value,epoch=++archivePrefsEpoch
+  const current=()=>isBrowserActive()&&identity===activeSession.value&&epoch===archivePrefsEpoch
   archivePrefsBusy.value=true
   try{
     const result=await synchronizeArchivePreferences()
-    if(identity!==activeSession.value)return
+    if(!current())return
     archivePrefs.value=result.data
     archivePrefsConflict.value=result.state==='conflict'
     archivePrefsNotice.value=result.state==='conflict'
@@ -538,7 +547,7 @@ async function syncArchivePrefState():Promise<void>{
       :result.state==='uploaded'?'Настройки архива подтверждены сервером.'
         :'Настройки архива получены с сервера.'
   }catch(e){
-    if(identity===activeSession.value)
+    if(current())
       archivePrefsNotice.value='Изменения сохранены локально, но не подтверждены сервером: '+reason(e)
   }finally{
     if(epoch===archivePrefsEpoch)archivePrefsBusy.value=false
@@ -598,17 +607,18 @@ async function acceptServerArchivePrefs():Promise<void>{
   }
 }
 async function refreshArchivePending():Promise<void>{
-  const identity=activeSession.value
-  if(!identity)return
+  const identity=activeSession.value,epoch=activationEpoch
+  const current=()=>isBrowserActive()&&identity===activeSession.value&&epoch===activationEpoch
+  if(!identity||!current())return
   try{
     const item=await getPendingArchiveAction()
-    if(identity===activeSession.value){
+    if(current()){
       archivePending.value=item
       if(!item)archiveInspection.value=null
       archivePendingError.value=''
     }
   }catch(e){
-    if(identity===activeSession.value)
+    if(current())
       archivePendingError.value='Не удалось прочитать зашифрованную очередь: '+reason(e)
   }
 }
@@ -761,7 +771,7 @@ function selectSearchFolder(value:string):void{
   }
 }
 watch(searchFolderOptions,folders=>{
-  if(searchSelectedFolder.value&&!folders.some(folder=>folder.id===searchSelectedFolder.value))
+  if(isBrowserActive()&&folderReady.value&&!assignmentFoldersLoading.value&&searchSelectedFolder.value&&!folders.some(folder=>folder.id===searchSelectedFolder.value))
     selectSearchFolder('current')
 })
 
@@ -857,6 +867,7 @@ const folderThumbnailCandidateKeys=computed(()=>{
   return keys
 })
 async function warmFolderThumbnails():Promise<void>{
+  if(!isBrowserActive())return
   const owner=activeSession.value
   if(folderThumbnailOwner!==owner){
     revokeFolderThumbnails()
@@ -1100,7 +1111,7 @@ function schedulePrivateSearch():void{
   privateSearchBusy.value=false
   const query=normalizePrivateSearch(search.value)
   const identity=activeSession.value
-  if(!identity||!searchOpen.value||query.length<2||query.length>160)return
+  if(!isBrowserActive()||!identity||!searchOpen.value||query.length<2||query.length>160)return
   const rows=searchScope.value
   privateSearchBusy.value=true
   privateSearchTimer=setTimeout(()=>{
@@ -1136,7 +1147,7 @@ function schedulePrivateSearch():void{
 async function expandPrivateSearch():Promise<void>{
   const identity=activeSession.value
   const query=normalizePrivateSearch(search.value)
-  if(!identity?.online||typeof navigator!=='undefined'&&navigator.onLine===false
+  if(!isBrowserActive()||!identity?.online||typeof navigator!=='undefined'&&navigator.onLine===false
     ||privateExpansionBusy.value||busy.value||archiveTab.value!=='all'
     ||query.length<2||query.length>160)return
   const token=++privateExpansionEpoch
@@ -1468,13 +1479,14 @@ async function runArchiveBatch(action:ArchiveAction,confirmedKeys?:readonly stri
   }
 }
 async function loadMergeBackups():Promise<void>{
-  const session=activeSession.value
-  if(!session)return
+  const session=activeSession.value,epoch=activationEpoch
+  const current=()=>isBrowserActive()&&session===activeSession.value&&epoch===activationEpoch
+  if(!session||!current())return
   try{
     const items=await listFolderConflictBackups()
-    if(session===activeSession.value)mergeBackups.value=items
+    if(current())mergeBackups.value=items
   }catch(e){
-    if(session===activeSession.value)
+    if(current())
       folderNotice.value='Не удалось проверить локальные копии: '+reason(e)
   }
 }
@@ -1589,6 +1601,7 @@ async function syncFoldersCloud():Promise<void>{
   }
 }
 async function loadFolders():Promise<void>{
+  if(!isBrowserActive())return
   const session=activeSession.value,epoch=++folderEpoch
   folderWorkspace.value=emptyWorkspace()
   folderReady.value=false
@@ -1811,6 +1824,7 @@ function reason(e:unknown):string{
 }
 
 async function refresh(retryOutbox=true):Promise<void>{
+  if(!isBrowserActive())return
   const identity=activeSession.value,token=++generation
   // Existing durable local rows stay usable while this same identity is
   // refreshed. Remote ACL/index data is always invalidated independently.
@@ -1944,6 +1958,7 @@ function preserveViewerOrigin(item:CatalogItem,event:MouseEvent):void{
   })
 }
 function showReceived(blob:Blob):void{
+  if(!isBrowserActive())return
   const key=shareFileKey.value
   const trigger=key?document.querySelector<HTMLElement>(
     '[data-testid="browser-row-'+key+'"] [data-testid="browser-file-menu-toggle"]',
@@ -1955,6 +1970,7 @@ function showReceived(blob:Blob):void{
   void nextTick(()=>quickPreviewDialog.value?.focus())
 }
 watch(activeSession,(next,previous)=>{
+  if(!isBrowserActive())return
   ++generation
   ++folderSyncEpoch
   ++archivePrefsEpoch
@@ -2042,6 +2058,7 @@ watch(activeSession,(next,previous)=>{
 watch([selectedFolder,filter,search,searchFolderScope,archiveTab,primarySection],
   ()=>{selectedKeys.value=[];bulkActionsOpen.value=false;closeFileMenu()})
 watch(visible,items=>{
+  if(!isBrowserActive())return
   // The embedded grant panel can renew an equivalent online Session. If
   // its catalog refresh temporarily removes the opener, restore focus when
   // that same authenticated row returns, without stealing subsequent input.
@@ -2061,9 +2078,9 @@ watch(visible,items=>{
 watch([search,searchScope,activeSession,privateSearchExpanded],schedulePrivateSearch)
 watch([visible,folderReady],async()=>{
   const key=scrollReturnKey
-  if(!key||!folderReady.value||!visible.value.some(item=>item.key===key))return
+  if(!isBrowserActive()||!key||!folderReady.value||!visible.value.some(item=>item.key===key))return
   await nextTick()
-  if(scrollReturnKey!==key)return
+  if(!isBrowserActive()||scrollReturnKey!==key)return
   const item=document.querySelector<HTMLElement>(
     `[data-testid="browser-row-${key}"]`)
   if(item){item.scrollIntoView({block:'center'});scrollReturnKey=null}
@@ -2265,7 +2282,8 @@ function toggleBatchSelection():void{
     closeFileMenu()
   }
 }
-watch([activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,selectionMode,primarySection,archiveTab],()=>{
+watch([browserTabActive,activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,selectionMode,primarySection,archiveTab],()=>{
+  if(!isBrowserActive()){clearBrowserShellActions(browserHeaderOwner);return}
   browserShellActions.value={
     owner:browserHeaderOwner,
     canCreateFolder:canWritePersonalFolders.value,
@@ -2291,8 +2309,11 @@ onBeforeRouteLeave((_to,from)=>{
     archiveTab:archiveTab.value,primarySection:primarySection.value,scrollTop:dockScrollTop(),
   })
 })
-onMounted(()=>{
+function resumeBrowser():void{
+  browserTabActive.value=true
   browserTabMounted=true
+  const activation=activationEpoch
+  assignmentScope.value=readAssignmentScope(route.query.assignmentId)
   retentionClock.value=Date.now()
   retentionTimer=setInterval(()=>{retentionClock.value=Date.now()},60000)
   const identity=activeSession.value
@@ -2333,12 +2354,14 @@ onMounted(()=>{
   void refreshArchivePending();const catalogLoaded=refresh()
   if(tabState)void Promise.allSettled([foldersLoaded,assignmentFoldersLoaded,catalogLoaded]).then(async()=>{
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
+    if(activation===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
       tabScrollRestore?.finish()
   })
-})
-onUnmounted(()=>{
-  browserTabMounted=false;tabScrollRestore?.cancel()
+}
+function suspendBrowser():void{
+  if(!browserTabActive.value)return
+  browserTabActive.value=false;activationEpoch++
+  browserTabMounted=false;tabScrollRestore?.cancel();tabScrollRestore=undefined
   folderDeleteIntent=null
   ++assignmentFolderLoad
   shareFocusReturnKey=null
@@ -2367,7 +2390,27 @@ onUnmounted(()=>{
   archiveInspection.value=null
   archivePrefs.value=null
   revokePreview()
-})
+  // Never retain decrypted catalog/folder data, media URLs or teleported
+  // dialogs in the suspended instance. The small navigation snapshot is
+  // restored through existing Local-First readers on activation.
+  metadataEpoch++;catalogMetadata.value={}
+  clearCatalog();folderWorkspace.value=emptyWorkspace();folderReady.value=false
+  selectedFolder.value=null;assignmentFolders.value=[];assignmentFoldersLoading.value=false
+  archiveEntries.value=[];archiveCursor.value=null;archiveWriteEnabled.value=false;archiveCleanupEnabled.value=false
+  createFolderOpen.value=false;createFolderParent.value='';newFolderName.value=''
+  editingFolderId.value=null;editFolderName.value='';pendingFolderDelete.value=null
+  uploadSheetOpen.value=false;importMounted.value=false;browserSettingsOpen.value=false;settingsDraft.value=null
+  moveTarget.value=null;moveDestination.value='';archiveConfirmation.value=null
+  selectedKeys.value=[];selectionMode.value=false;bulkActionsOpen.value=false;bulkDestination.value=''
+  treeExpanded.value=[];searchOpen.value=false;assignmentScope.value=null
+  busy.value=false;folderBusy.value=false;folderSyncBusy.value=false;settingsApplying.value=false;archiveBusy.value=false;privateSearchBusy.value=false
+  folderError.value='';folderNotice.value='';folderSyncStatus.value='';archiveNotice.value='';archivePrefsNotice.value='';archivePrefsConflict.value=false
+  status.value='';error.value='';syncFeedback.value='';settingsError.value='';privateSearchError.value='';archivePendingError.value='';archiveBatchNotice.value='';archiveBatchProgress.value=0
+}
+onMounted(resumeBrowser)
+onActivated(()=>{if(!browserTabActive.value)resumeBrowser()})
+onDeactivated(suspendBrowser)
+onBeforeUnmount(suspendBrowser)
 watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
 </script>
 
@@ -2508,7 +2551,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           </div>
         </div>
 
-        <Teleport to="body"><div v-if="createFolderOpen" class="approved-browser dialog-overlay" @click.self="closeCreateFolder"><form v-if="createFolderOpen"
+        <Teleport v-if="browserTabActive" to="body"><div v-if="createFolderOpen" class="approved-browser dialog-overlay" @click.self="closeCreateFolder"><form v-if="createFolderOpen"
           class="dialog-sheet"
           data-testid="browser-new-folder-sheet"
           role="dialog" aria-modal="true" aria-label="Новая папка"
@@ -2535,7 +2578,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           </div>
         </form></div></Teleport>
 
-        <Teleport to="body">
+        <Teleport v-if="browserTabActive" to="body">
           <div v-if="moveTarget" class="approved-browser dialog-overlay" @click.self="closeMove">
             <form class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Переместить"
               @submit.prevent="confirmMove" @keydown.esc.stop.prevent="closeMove" @keydown.tab="itemMenuTab">
@@ -2554,7 +2597,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           </div>
         </Teleport>
 
-        <Teleport to="body"><div v-if="editingFolderId" class="approved-browser dialog-overlay" @click.self="cancelRename"><form class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Переименовать"
+        <Teleport v-if="browserTabActive" to="body"><div v-if="editingFolderId" class="approved-browser dialog-overlay" @click.self="cancelRename"><form class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Переименовать"
           @keydown.esc.stop.prevent="cancelRename" @keydown.tab="itemMenuTab" @submit.prevent="renameCurrentFolder">
           <header class="dialog-heading"><strong>Переименовать</strong><button type="button" aria-label="Закрыть переименование" :disabled="folderBusy" @click="cancelRename">✕</button></header>
           <div class="dialog-content"><label>Название
@@ -2564,7 +2607,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           <p v-if="folderNotice" role="alert">{{folderNotice}}</p></div>
         </form></div></Teleport>
 
-        <Teleport to="body"><div v-if="pendingFolder" class="approved-browser dialog-overlay" @click.self="cancelFolderDelete"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Удалить папку" data-testid="browser-delete-folder" @keydown.esc.stop.prevent="cancelFolderDelete" @keydown.tab="itemMenuTab">
+        <Teleport v-if="browserTabActive" to="body"><div v-if="pendingFolder" class="approved-browser dialog-overlay" @click.self="cancelFolderDelete"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Удалить папку" data-testid="browser-delete-folder" @keydown.esc.stop.prevent="cancelFolderDelete" @keydown.tab="itemMenuTab">
           <header class="dialog-heading"><strong>Удалить папку</strong><button type="button" :disabled="folderBusy||archiveBusy" data-testid="browser-delete-folder-close" aria-label="Отмена удаления" @click="cancelFolderDelete">✕</button></header>
           <div class="dialog-content"><div class="info">Удалить «{{pendingFolder.name}}» вместе с файлами и подпапками?
             {{folderDeleteIntent?.tree.fileKeys.length?(folderDeleteIntent.archive?'Файлы будут перенесены в архив.':'Файлы будут удалены окончательно.'):''}}
@@ -2576,7 +2619,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         <p v-if="folderError" role="alert" class="error-text">{{ folderError }}</p>
         <p v-if="folderNotice&&!createFolderOpen&&!editingFolderId&&!pendingFolder&&!moveTarget" role="status" :class="folderNotice.startsWith('Локальные изменения сохранены.')?'browser-announcement':'muted'">{{ folderNotice }}</p>
 
-      <Teleport to="body"><div v-show="browserSettingsOpen" class="approved-browser dialog-overlay" @click.self="closeBrowserSettings"><section class="dialog-sheet"
+      <Teleport v-if="browserTabActive" to="body"><div v-show="browserSettingsOpen" class="approved-browser dialog-overlay" @click.self="closeBrowserSettings"><section class="dialog-sheet"
         :class="{'is-browser-settings-sheet':browserSettingsOpen}"
         data-testid="browser-archive-preferences"
         :role="browserSettingsOpen?'dialog':undefined"
@@ -2628,7 +2671,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         </template>
         </div>
       </section></div></Teleport>
-      <Teleport to="body">
+      <Teleport v-if="browserTabActive" to="body">
         <div v-show="maintenanceOpen" class="approved-browser dialog-overlay" @click.self="closeMaintenance">
           <section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Синхронизация"
             data-testid="browser-maintenance" @keydown.esc.stop.prevent="closeMaintenance" @keydown.tab="itemMenuTab">
@@ -2704,7 +2747,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           :disabled="archiveBusy||!activeSession.online"
           @click="retryFileCleanup(entry.kind+':'+entry.assetId)">Повторить удаление {{entry.assetId.slice(0,8)}}</button>
       </div>
-      <Teleport to="body">
+      <Teleport v-if="browserTabActive" to="body">
         <div v-if="archiveConfirmation" class="approved-browser dialog-overlay" @click.self="closeArchiveConfirmation">
           <section class="dialog-sheet" role="dialog" aria-modal="true" aria-labelledby="browser-archive-dialog-title"
             tabindex="-1" data-testid="browser-archive-confirmation"
@@ -2763,7 +2806,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           <button type="button" data-testid="browser-selection-actions"
             :aria-expanded="bulkActionsOpen" aria-haspopup="dialog"
             @click="openBulkActions">Действия</button>
-          <Teleport to="body"><div v-if="bulkActionsOpen" class="approved-browser dialog-overlay" @click.self="closeBulkActions">
+          <Teleport v-if="browserTabActive" to="body"><div v-if="bulkActionsOpen" class="approved-browser dialog-overlay" @click.self="closeBulkActions">
           <div class="dialog-sheet" data-testid="browser-selection-menu" role="dialog"
             aria-label="Действия" aria-modal="true"
             @keydown.esc.stop.prevent="closeBulkActions" @keydown.tab="itemMenuTab">
@@ -2856,7 +2899,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                     aria-haspopup="dialog" @click.stop="toggleFileMenu(item.key)">
                     <span aria-hidden="true">•••</span>
                   </button>
-                  <Teleport to="body"><div v-if="fileMenuKey===item.key" class="approved-browser dialog-overlay" @click.self="fileMenuEscape(item.key)"><div
+                  <Teleport v-if="browserTabActive" to="body"><div v-if="fileMenuKey===item.key" class="approved-browser dialog-overlay" @click.self="fileMenuEscape(item.key)"><div
                     class="dialog-sheet" aria-modal="true"
                     :aria-label="'Действия с файлом '+item.id"
                     role="dialog" data-testid="browser-file-menu-panel"
@@ -2969,7 +3012,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             &&!catalogRows.length" class="browser-empty">Файлы не найдены</div>
       </div>
       </div>
-      <Teleport to="body">
+      <Teleport v-if="browserTabActive" to="body">
         <div v-if="menuFolder" class="approved-browser dialog-overlay" @click.self="folderMenuEscape">
           <section class="dialog-sheet" role="dialog" aria-modal="true"
             data-testid="browser-folder-menu-panel" :aria-label="'Действия с папкой '+menuFolder.name"
@@ -2998,7 +3041,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         Ещё записи архива</button>
       <button v-if="photoCursor||mediaCursor" type="button"
         :disabled="busy" @click="more">Загрузить ещё</button>
-      <Teleport to="body">
+      <Teleport v-if="browserTabActive" to="body">
         <div v-if="quickPreview||selectedUrl" class="approved-browser dialog-overlay" @click.self="closeQuickPreview">
           <section ref="quickPreviewDialog" class="dialog-sheet" role="dialog" aria-modal="true"
             aria-labelledby="browser-preview-title" tabindex="-1" data-testid="browser-preview"
@@ -3027,7 +3070,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         </div>
       </Teleport>
       <div data-testid="browser-import-panel">
-        <Teleport to="body"><div v-show="uploadSheetOpen" class="approved-browser dialog-overlay" data-testid="browser-import-backdrop" @click.self="closeUploadPanel"><div class="dialog-sheet"
+        <Teleport v-if="browserTabActive" to="body"><div v-show="uploadSheetOpen" class="approved-browser dialog-overlay" data-testid="browser-import-backdrop" @click.self="closeUploadPanel"><div class="dialog-sheet"
           data-testid="browser-import-sheet"
           :role="uploadSheetOpen?'dialog':undefined"
           :aria-modal="uploadSheetOpen?'true':undefined"
@@ -3049,7 +3092,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         </div></div></Teleport>
       </div>
 
-      <Teleport to="body"><div v-if="sharePhotoId" class="approved-browser dialog-overlay" @click.self="closePhotoShare"><section v-if="sharePhotoId" class="dialog-sheet"
+      <Teleport v-if="browserTabActive" to="body"><div v-if="sharePhotoId" class="approved-browser dialog-overlay" @click.self="closePhotoShare"><section v-if="sharePhotoId" class="dialog-sheet"
         data-testid="browser-photo-share-sheet" role="dialog"
         aria-modal="true" aria-label="Поделиться фотографией"
         @keydown="fileShareKeydown">
@@ -3067,7 +3110,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           @open-photo="showReceived"/>
       </section></div></Teleport>
 
-      <Teleport to="body"><div v-if="shareMediaId" class="approved-browser dialog-overlay" @click.self="closePhotoShare"><section v-if="shareMediaId" class="dialog-sheet"
+      <Teleport v-if="browserTabActive" to="body"><div v-if="shareMediaId" class="approved-browser dialog-overlay" @click.self="closePhotoShare"><section v-if="shareMediaId" class="dialog-sheet"
         data-testid="browser-media-share-sheet" role="dialog"
         aria-modal="true" aria-label="Поделиться файлом"
         @keydown="fileShareKeydown">
