@@ -543,7 +543,7 @@ watch(()=>archivePrefsShown.value.useArchive,enabled=>{
 })
 const archivePrefsConfirmed=computed(()=>
   !!archivePrefs.value?.confirmed&&!archivePrefs.value?.draft
-    &&!archivePrefs.value?.pending)
+    &&!archivePrefs.value?.pending&&!settingsApplying.value&&!archivePrefsBusy.value)
 async function loadArchivePrefState():Promise<void>{
   const identity=activeSession.value,activation=activationEpoch
   const current=()=>isBrowserActive()&&activation===activationEpoch&&identity===activeSession.value
@@ -574,8 +574,15 @@ async function syncArchivePrefState():Promise<void>{
       :result.state==='uploaded'?'Настройки архива подтверждены сервером.'
         :'Настройки архива получены с сервера.'
   }catch(e){
-    if(current())
+    if(current()){
       archivePrefsNotice.value='Изменения сохранены локально, но не подтверждены сервером: '+reason(e)
+      // A failed response can leave an exact signed pending command in the
+      // encrypted outbox. Re-read it before enabling another edit.
+      try{
+        const local=await localArchivePreferences()
+        if(current())archivePrefs.value=local
+      }catch{if(current())archivePrefs.value=null}
+    }
   }finally{
     if(epoch===archivePrefsEpoch)archivePrefsBusy.value=false
   }
@@ -2450,10 +2457,19 @@ function suspendBrowser():void{
   folderError.value='';folderNotice.value='';folderSyncStatus.value='';archiveNotice.value='';archivePrefsNotice.value='';archivePrefsConflict.value=false
   status.value='';error.value='';syncFeedback.value='';settingsError.value='';privateSearchError.value='';archivePendingError.value='';archiveBatchNotice.value='';archiveBatchProgress.value=0
 }
-onMounted(resumeBrowser)
+function browserReconnected():void{
+  if(isBrowserActive())void loadArchivePrefState()
+}
+onMounted(()=>{
+  resumeBrowser()
+  window.addEventListener('online',browserReconnected)
+})
 onActivated(()=>{if(!browserTabActive.value)resumeBrowser()})
 onDeactivated(suspendBrowser)
-onBeforeUnmount(suspendBrowser)
+onBeforeUnmount(()=>{
+  window.removeEventListener('online',browserReconnected)
+  suspendBrowser()
+})
 watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
 </script>
 

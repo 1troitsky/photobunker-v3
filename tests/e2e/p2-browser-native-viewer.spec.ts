@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {chooseEncryptedFile} from './helpers/browser-import'
+import {openBrowserSettings,closeBrowserSettings} from './support/browser-ui'
 
 test('Native Viewer uses the real Browser order, volatile thumbnails and direct protected sharing',async({page,context})=>{
   test.setTimeout(150000)
@@ -66,4 +67,23 @@ test('Native Viewer uses the real Browser order, volatile thumbnails and direct 
   await expect(page).toHaveURL(/\/browser$/)
   await expect(page.getByTestId('browser-tab-personal')).toHaveAttribute('aria-selected','true')
   await expect(rows).toHaveCount(3)
+  // Filter and search are independent controls; closing search must not
+  // reset a chosen media type. Display settings need no Apply or network.
+  await page.getByTestId('browser-filter-video').click()
+  await expect(rows).toHaveCount(0)
+  await page.getByTestId('browser-header-search').click()
+  await page.getByTestId('browser-header-search').click()
+  await expect(page.getByTestId('browser-filter-video')).toHaveAttribute('aria-pressed','true')
+  await page.getByTestId('browser-filter-all').click()
+  await openBrowserSettings(page)
+  await page.getByTestId('browser-sort').selectOption('name')
+  await expect(page.getByRole('dialog',{name:'Настройки Browser'}).getByRole('button',{name:'Применить',exact:true})).toHaveCount(0)
+  await closeBrowserSettings(page)
+  await expect(rows).toHaveCount(3)
+  await expect(rows.first()).toContainText('FILM-0.png')
+  await context.setOffline(false)
+  await page.reload()
+  await openBrowserSettings(page)
+  await expect(page.getByTestId('browser-sort')).toHaveValue('name')
+  await closeBrowserSettings(page)
 })
