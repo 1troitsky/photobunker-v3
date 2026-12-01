@@ -467,8 +467,49 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
     await expect(sheet).toBeVisible()
     await sheet.locator('#media-share-peer-id').fill(peer.id)
     await sheet.getByRole('button',{name:'Проверить получателя медиа'}).click()
+    const fullAction=sheet.getByRole('button',{name:'Передать медиа',exact:true})
+    await expect(fullAction).toBeEnabled({timeout:30000})
+    await fullAction.click()
+    await expect(sheet.getByText(/Разрешение сохранено:/)).toBeVisible({timeout:30000})
+    const fullId=await owner.evaluate(async()=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const row=(await g.listOutgoingMediaGrants()).find(x=>JSON.parse(x.contract).version===5)
+      if(!row||row.state!=='sent')throw Error('full_grant_not_confirmed')
+      return row.id
+    })
+    const full=await member.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const data=await g.readReceivedMediaGrant(id)
+      const bitmap=await createImageBitmap(data.blob)
+      const size=[bitmap.width,bitmap.height];bitmap.close()
+      return size
+    },fullId)
+    expect(full).toEqual([320,240])
+    // Switch the signed ceiling using the actual Native Rules controls.
+    await owner.goto('/assignments/'+id+'/edit')
+    const edit=owner.getByTestId('fieldwork-assignment-editor')
+    await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+    await expect(edit.locator('[name="viewAllowed"]')).toBeChecked()
+    await edit.locator('[name="thumbnailsOnly"]').check()
+    await owner.getByTestId('assignment-editor-save').click()
+    const waitMode=async(mode:string)=>expect.poll(async()=>owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
+      const row=await a.getServerAssignmentForEdit(id)
+      return p.signedViewMode(row)
+    },id),{timeout:30000}).toBe(mode)
+    await waitMode('preview')
+    await expect.poll(()=>member.evaluate(async grantId=>
+      (await fetch('/media-shares/v1/grants/'+grantId,{headers:{Accept:'application/json'}})).status,fullId)).toBe(410)
+    await owner.goto('/browser?assignmentId='+id)
+    await expect(row).toBeVisible({timeout:30000})
+    await row.getByTestId('browser-file-menu-toggle').click()
+    await owner.getByTestId('browser-media-share-action').click()
+    await sheet.locator('#media-share-peer-id').fill(peer.id)
+    await sheet.getByRole('button',{name:'Проверить получателя медиа'}).click()
     const previewAction=sheet.getByTestId('media-send-assignment-preview')
     await expect(previewAction).toBeEnabled({timeout:30000})
+    await expect(fullAction).toBeDisabled()
     owner.once('dialog',d=>d.accept())
     await previewAction.click()
     await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
@@ -501,6 +542,23 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
     },grant)
     expect(received).toEqual({size:[80,80],name:'preview.jpg',description:null,tags:[],
       originalManifest:404,originalChunk:404})
+    await owner.goto('/assignments/'+id+'/edit')
+    await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+    await expect(edit.locator('[name="thumbnailsOnly"]')).toBeChecked()
+    await edit.locator('[name="viewAllowed"]').uncheck()
+    await owner.getByTestId('assignment-editor-save').click()
+    await waitMode('none')
+    await expect.poll(()=>member.evaluate(async grantId=>
+      (await fetch('/media-shares/v1/grants/'+grantId,{headers:{Accept:'application/json'}})).status,grant.grantId)).toBe(410)
+    await owner.reload()
+    await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+    await expect(edit.locator('[name="viewAllowed"]')).not.toBeChecked()
+    await expect(edit.locator('[name="thumbnailsOnly"]')).toBeHidden()
+    await edit.locator('[name="viewAllowed"]').check()
+    await owner.getByTestId('assignment-editor-save').click()
+    await waitMode('full')
+    await expect.poll(()=>member.evaluate(async grantId=>
+      (await fetch('/media-shares/v1/grants/'+grantId,{headers:{Accept:'application/json'}})).status,grant.grantId)).toBe(200)
     await owner.evaluate(async({id,peerId})=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const person=(await a.listAssignmentParticipants(id)).find(x=>x.recipientAccountId===peerId)!
