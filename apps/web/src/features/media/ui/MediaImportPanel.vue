@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {displayedLanguage} from '../../../ui/fieldwork/visual-preferences'
+import {t} from '../../../ui/fieldwork/ui-language'
 import { formatGPS } from '../../../ui/fieldwork/format-gps'
 import { computed,nextTick,onMounted,onUnmounted,ref,watch } from 'vue'
 import { activeSession } from '../../identity/application/session'
@@ -312,7 +314,7 @@ onUnmounted(()=>{
   <form class="dialog-content" data-testid="media-import-https-form" novalidate @submit.prevent="importHttpsLink">
     <label class="upload-destination">Папка назначения
       <select id="media-import-destination" v-model="targetFolder" data-testid="media-import-destination"
-        aria-label="Выбрать папку для загрузки" :disabled="busy||remoteBusy">
+        :aria-label="t('Выбрать папку для загрузки')" :disabled="busy||remoteBusy">
         <option value="">{{props.rootLabel}}</option>
         <option v-for="folder in props.destinationFolders" :key="folder.id" :value="folder.id">{{folder.label}}</option>
       </select>
@@ -320,85 +322,85 @@ onUnmounted(()=>{
     <label class="upload-dropzone" :class="{dragging}" data-testid="media-import-dropzone"
       @dragover.prevent="dragging=!busy&&!remoteBusy" @dragleave="leaveDropzone" @drop.prevent="dropFiles">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
-      <strong>Выбрать файлы с устройства</strong><small>Фото, видео, аудио · можно перетащить сюда</small>
+      <strong>{{ t('Выбрать файлы с устройства') }}</strong><small>{{ t('Фото, видео, аудио · можно перетащить сюда') }}</small>
       <input data-testid="media-import-file" type="file" multiple
         accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mp4,audio/mpeg,audio/webm,audio/wav,audio/x-wav,audio/aac,audio/ogg"
         :disabled="busy||remoteBusy" @change="chooseFile">
     </label>
-    <div class="upload-divider">или</div>
+    <div class="upload-divider">{{ t('или') }}</div>
     <label class="url-row">Загрузить по ссылке
       <input id="media-import-https-url" ref="linkInput" v-model="remoteLink" data-testid="media-import-https-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="https://example.com/file.mp4" :disabled="busy||remoteBusy">
     </label>
     <button class="primary-action" type="submit" data-testid="media-import-https-submit"
-      :disabled="busy||remoteBusy||!activeSession?.online">Загрузить по ссылке</button>
+      :disabled="busy||remoteBusy||!activeSession?.online">{{ t('Загрузить по ссылке') }}</button>
     <p class="upload-feedback" :class="{error}" :role="error?'alert':'status'" aria-live="polite"
       :data-error-code="error||undefined" :data-testid="remoteBusy?'media-import-https-progress':undefined">
-      <template v-if="error">{{visibleImportError}}</template>
-      <template v-else-if="remoteStage==='downloading'">{{remoteDownloaded?'Получено '+Math.round(remoteDownloaded/1024)+' КиБ':'Загрузка…'}}</template>
-      <template v-else-if="remoteStage==='encrypting'">Скачано. Шифрование на устройстве…</template>
-      <template v-else>{{notice}}</template>
+      <template v-if="error">{{ t(visibleImportError) }}</template>
+      <template v-else-if="remoteStage==='downloading'">{{remoteDownloaded?t('Получено ')+Math.round(remoteDownloaded/1024)+t(' КиБ'):t('Загрузка…')}}</template>
+      <template v-else-if="remoteStage==='encrypting'">{{ t('Скачано. Шифрование на устройстве…') }}</template>
+      <template v-else>{{ t(notice) }}</template>
     </p>
     <button v-if="remoteStage==='downloading'" type="button" data-testid="media-import-https-cancel"
-      @click="cancelHttpsImport">Отменить скачивание</button>
+      @click="cancelHttpsImport">{{ t('Отменить скачивание') }}</button>
     <div class="upload-note">
-      <span>Могут потребоваться проверки прав, лимитов, шифрования и безопасной серверной загрузки.</span>
-      <span>На вашем устройстве лимит {{deviceLimitMiB}} МиБ на файл. По ссылке — {{linkLimitMiB}} МиБ.</span>
+      <span>{{ t('Могут потребоваться проверки прав, лимитов, шифрования и безопасной серверной загрузки.') }}</span>
+      <span>{{ t('На вашем устройстве лимит') }} {{deviceLimitMiB}} МиБ на файл. По ссылке — {{linkLimitMiB}} МиБ.</span>
     </div>
     <Teleport defer to="#browser-import-settings">
       <section class="media-import-tools" data-testid="browser-import-tools">
-        <p v-if="catalogError" role="alert" class="error-text">{{catalogError}}</p>
+        <p v-if="catalogError" role="alert" class="error-text">{{ t(catalogError) }}</p>
     <div class="foundation-card">
-      <h3>Приватные метаданные импорта</h3>
-      <label for="media-import-category">Категория</label>
+      <h3>{{ t('Приватные метаданные импорта') }}</h3>
+      <label for="media-import-category">{{ t('Категория') }}</label>
       <input id="media-import-category" v-model="privateCategory" maxlength="64" autocomplete="off">
-      <label for="media-import-description">Описание</label>
+      <label for="media-import-description">{{ t('Описание') }}</label>
       <textarea id="media-import-description" v-model="privateDescription" maxlength="4000" rows="3"/>
-      <label for="media-import-tags">Приватные теги (через запятую)</label>
+      <label for="media-import-tags">{{ t('Приватные теги (через запятую)') }}</label>
       <input id="media-import-tags" v-model="privateTags" maxlength="600" autocomplete="off">
       <div class="action-row">
-        <button type="button" :disabled="gpsLoading||busy" @click="obtainImportGps">Получить текущий GPS</button>
-        <button v-if="privateGps" type="button" @click="privateGps=null">Очистить GPS</button>
+        <button type="button" :disabled="gpsLoading||busy" @click="obtainImportGps">{{ t('Получить текущий GPS') }}</button>
+        <button v-if="privateGps" type="button" @click="privateGps=null">{{ t('Очистить GPS') }}</button>
       </div>
-      <p v-if="privateGps" class="muted">GPS текущего устройства, не подтверждение места создания импортируемого файла.</p>
-      <p v-if="gpsError" role="alert" class="error-text">{{ gpsError }}</p>
-      <p class="muted">Значения шифруются вместе с файлом. После импорта нельзя выдать ключ заданию, если его свежие подписанные требования к метаданным не выполнены.</p>
+      <p v-if="privateGps" class="muted">{{ t('GPS текущего устройства, не подтверждение места создания импортируемого файла.') }}</p>
+      <p v-if="gpsError" role="alert" class="error-text">{{ t(gpsError) }}</p>
+      <p class="muted">{{ t('Значения шифруются вместе с файлом. После импорта нельзя выдать ключ заданию, если его свежие подписанные требования к метаданным не выполнены.') }}</p>
     </div>
-<div class="action-row"><button type="button" :disabled="busy||remoteBusy" @click="sync">Отправить медиа</button><button type="button" :disabled="busy||remoteBusy" @click="refresh">Обновить</button></div>    <h3>Зашифровано на этом устройстве</h3>
-    <p v-if="!local.length" class="muted">Нет импортированных файлов.</p>
+<div class="action-row"><button type="button" :disabled="busy||remoteBusy" @click="sync">{{ t('Отправить медиа') }}</button><button type="button" :disabled="busy||remoteBusy" @click="refresh">{{ t('Обновить') }}</button></div>    <h3>{{ t('Зашифровано на этом устройстве') }}</h3>
+    <p v-if="!local.length" class="muted">{{ t('Нет импортированных файлов.') }}</p>
     <div v-for="row in local" :key="row.key" class="photo-row">
       <div>
         <strong>{{ row.mediaType }} · {{ row.mediaId.slice(0,8) }}</strong>
-        <small>{{ row.state }} · {{ row.plainBytes.toLocaleString('ru-RU') }} байт</small>
+        <small>{{ row.state }} · {{ row.plainBytes.toLocaleString(displayedLanguage) }} байт</small>
         <small v-if="row.lastError" class="muted">{{ row.lastError }}</small>
       </div>
-      <button type="button" :disabled="busy" @click="preview(row.mediaId,'local')">Открыть</button>
+      <button type="button" :disabled="busy" @click="preview(row.mediaId,'local')">{{ t('Открыть') }}</button>
     </div>
-    <h3>Подтверждено в облаке</h3>
-    <p v-if="!activeSession?.online" class="muted">Текущие облачные файлы без подтверждённой сессии неизвестны.</p>
-    <p v-else-if="!cloud.length" class="muted">Нет подтверждённых файлов.</p>
+    <h3>{{ t('Подтверждено в облаке') }}</h3>
+    <p v-if="!activeSession?.online" class="muted">{{ t('Текущие облачные файлы без подтверждённой сессии неизвестны.') }}</p>
+    <p v-else-if="!cloud.length" class="muted">{{ t('Нет подтверждённых файлов.') }}</p>
     <div v-for="row in cloud" :key="row.mediaId" class="photo-row">
       <div>
         <strong>{{ row.mediaType }} · {{ row.mediaId.slice(0,8) }}</strong>
-        <small>{{ row.plainBytes.toLocaleString('ru-RU') }} байт · до {{ new Date(row.expiresAt).toLocaleDateString('ru-RU') }}</small>
+        <small>{{ row.plainBytes.toLocaleString(displayedLanguage) }} байт · до {{ new Date(row.expiresAt).toLocaleDateString(displayedLanguage) }}</small>
       </div>
-      <button type="button" :disabled="busy" @click="preview(row.mediaId,'cloud')">Проверить из облака</button>
+      <button type="button" :disabled="busy" @click="preview(row.mediaId,'cloud')">{{ t('Проверить из облака') }}</button>
     </div>
     <button v-if="cursor" type="button" :disabled="busy||pagingBusy"
-      data-testid="media-import-more" @click="more">Ещё файлы</button>
+      data-testid="media-import-more" @click="more">{{ t('Ещё файлы') }}</button>
     <MediaSharePanel v-if="props.shareEmbedded"
       :local-media="local" @open-media="previewReceived"/>
     <MediaVersionPanel :local-media="local"/>
     <div v-if="selectedUrl&&metadata" class="foundation-card" data-testid="media-decrypted-preview">
-      <h3>Расшифровано локально: {{ metadata.fileName }}</h3>
+      <h3>{{ t('Расшифровано локально:') }} {{ metadata.fileName }}</h3>
       <img v-if="metadata.mime.startsWith('image/')" :src="selectedUrl" alt="Личный файл" class="decrypted-preview">
       <video v-else-if="metadata.mime.startsWith('video/')" :src="selectedUrl" controls playsinline preload="metadata" class="decrypted-preview"/>
       <audio v-else-if="metadata.mime.startsWith('audio/')" :src="selectedUrl" controls preload="metadata"/>
-      <p v-if="metadata.category" class="muted">Категория: {{ metadata.category }}</p>
-      <p v-if="metadata.description" class="muted">Описание: {{ metadata.description }}</p>
-      <p v-if="metadata.tags?.length" class="muted">Теги: {{ metadata.tags.join(', ') }}</p>
+      <p v-if="metadata.category" class="muted">{{ t('Категория:') }} {{ metadata.category }}</p>
+      <p v-if="metadata.description" class="muted">{{ t('Описание:') }} {{ metadata.description }}</p>
+      <p v-if="metadata.tags?.length" class="muted">{{ t('Теги:') }} {{ metadata.tags.join(', ') }}</p>
       <p v-if="metadata.gps" class="muted">GPS: {{ formatGPS(metadata.gps) }}</p>
-      <p class="muted">Имя, формат и приватные поля расшифрованы из AES-GCM метаданных, не из серверного каталога.</p>
-      <button type="button" @click="clearPreview">Закрыть</button>
+      <p class="muted">{{ t('Имя, формат и приватные поля расшифрованы из AES-GCM метаданных, не из серверного каталога.') }}</p>
+      <button type="button" @click="clearPreview">{{ t('Закрыть') }}</button>
     </div>
 
       </section>
