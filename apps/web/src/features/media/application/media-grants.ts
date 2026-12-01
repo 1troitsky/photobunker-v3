@@ -9,7 +9,9 @@ import {sha} from '../../local-storage/infrastructure/cipher'
 import {
   ensureOwnExchangeKey,pinnedPeer,
 } from '../../sharing/key-directory'
-import {listLocalMedia,verifyReceipt} from './media-outbox'
+import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox} from './media-outbox'
+import {makeBrowserFolderThumbnail} from '../../browser/application/browser-folder-thumbnail'
+import {assertAssignmentPhotoPreview,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
 import {requireSafeDerivativeCandidate} from './safe-derivatives'
 import type {MediaReceipt} from './media-outbox'
 import {
@@ -21,6 +23,7 @@ const enc=new TextEncoder()
 const GRANT_DOMAIN='pb3.media-grant.v1\n'
 const SCOPED_GRANT_DOMAIN='pb3.media-grant.v2\n'
 const SAFE_GRANT_DOMAIN='pb3.media-grant.v3\n'
+const PREVIEW_GRANT_DOMAIN='pb3.media-grant.v4\n'
 const REVOKE_DOMAIN='pb3.media-revoke.v1\n'
 const URI='/media-shares/v1'
 /**
@@ -57,12 +60,12 @@ export type MediaEnvelope={
   ephemeralSpki:string;salt:string;iv:string;ciphertext:string
 }
 export type MediaGrantContract={
-  version:1|2|3;grantId:string;mediaId:string
+  version:1|2|3|4;grantId:string;mediaId:string
   ownerAccountId:string;recipientAccountId:string
   assignmentId?:string
   sourceMediaId?:string;sourceContractHash?:string
   recipientKeyDigest:string;mediaContractHash:string
-  scope:'read'|'safe_read';expiresAt:number;envelope:MediaEnvelope
+  scope:'read'|'safe_read'|'preview_read';expiresAt:number;envelope:MediaEnvelope
 }
 export type OutgoingMediaGrant={
   id:string;ownerAccountId:string;recipientAccountId:string
@@ -72,7 +75,7 @@ export type OutgoingMediaGrant={
 }
 export type ReceivedMediaGrant={
   grantId:string;mediaId:string;ownerAccountId:string
-  mediaType:MediaType;expiresAt:number;scope?:'read'|'safe_read'
+  mediaType:MediaType;expiresAt:number;scope?:'read'|'safe_read'|'preview_read'
 }
 type RecipientDetail={
   grantId:string;mediaId:string;ownerAccountId:string
@@ -99,6 +102,10 @@ function wrappingInfo(scope:{
   assignmentId?:string;sourceMediaId?:string;sourceContractHash?:string
 }):string{
   const {assignmentId,sourceMediaId,sourceContractHash,...base}=scope
+  if(assignmentId&&sourceMediaId&&sourceContractHash)
+    return 'pb3.media-recipient-dek.v4\n'+JSON.stringify({
+      version:4,scope:'preview_read',...base,assignmentId,sourceMediaId,sourceContractHash,
+    })
   if(sourceMediaId&&sourceContractHash)
     return 'pb3.media-recipient-dek.v3\n'+JSON.stringify({
       version:3,scope:'safe_read',...base,sourceMediaId,sourceContractHash,
@@ -117,20 +124,20 @@ export function parseMediaGrantContract(input:unknown):MediaGrantContract{
   const c=input as MediaGrantContract
   if(Object.keys(c).sort().join('|')!==[
     'version','grantId','mediaId','ownerAccountId','recipientAccountId',
-    ...(c.version===2?['assignmentId']:[]),
-    ...(c.version===3?['sourceMediaId','sourceContractHash']:[]),
+    ...(c.version===2||c.version===4?['assignmentId']:[]),
+    ...(c.version===3||c.version===4?['sourceMediaId','sourceContractHash']:[]),
     'recipientKeyDigest','mediaContractHash','scope','expiresAt','envelope',
   ].sort().join('|')
-    ||(c.version!==1&&c.version!==2&&c.version!==3)
-    ||c.scope!==(c.version===3?'safe_read':'read')
-    ||(c.version===3
+    ||(c.version!==1&&c.version!==2&&c.version!==3&&c.version!==4)
+    ||c.scope!==(c.version===4?'preview_read':c.version===3?'safe_read':'read')
+    ||(c.version===3||c.version===4
       ?typeof c.sourceMediaId!=='string'
         ||!/^([0-9a-f]{8}-[0-9a-f-]{27,})$/.test(c.sourceMediaId)
         ||c.sourceMediaId===c.mediaId
         ||typeof c.sourceContractHash!=='string'
         ||!/^[a-f0-9]{64}$/.test(c.sourceContractHash)
       :c.sourceMediaId!==undefined||c.sourceContractHash!==undefined)
-    ||(c.version===2
+    ||(c.version===2||c.version===4
       ?typeof c.assignmentId!=='string'
         ||!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/.test(c.assignmentId)
       :c.assignmentId!==undefined)
@@ -164,6 +171,13 @@ export async function queueMediaRecipientGrant(
   mediaId:string,recipientAccountId:string,assignmentId?:string,
   maxExpiresAt?:number|null,safeSourceMediaId?:string,
 ):Promise<string>{
+  return queueGrant(mediaId,recipientAccountId,assignmentId,maxExpiresAt,safeSourceMediaId)
+}
+async function queueGrant(
+  mediaId:string,recipientAccountId:string,assignmentId?:string,
+  maxExpiresAt?:number|null,safeSourceMediaId?:string,
+  previewSource?:{mediaId:string;contractHash:string},
+):Promise<string>{
   const session=requireSession()
   if(session.accountId===recipientAccountId)
     throw Error('media_grant.cannot_share_self')
@@ -174,8 +188,13 @@ export async function queueMediaRecipientGrant(
   const peer=await pinnedPeer(recipientAccountId)
   const local=await listLocalMedia()
   const row=local.find(x=>x.mediaId===mediaId)
-  const source=safeSourceMediaId
-    ?local.find(x=>x.mediaId===safeSourceMediaId):null
+  const sourceId=previewSource?.mediaId??safeSourceMediaId
+  const source=sourceId?local.find(x=>x.mediaId===sourceId):null
+  if(previewSource&&(!assignmentId||!source||source.state!=='synced'||!row
+    ||source.mediaType!=='photo'||row.mediaType!=='photo'||source.mediaId===row.mediaId
+    ||row.plainBytes>ASSIGNMENT_PREVIEW_MAX_BYTES
+    ||previewSource.contractHash!==await sha(enc.encode(JSON.stringify(source.contract)))))
+    throw Error('assignment.preview_source_invalid')
   if(candidate&&(!source||source.state!=='synced'
     ||row?.mediaType!=='photo'||source.mediaType!=='photo'))
     throw Error('media_grant.safe_photos_must_be_synced')
@@ -200,7 +219,7 @@ export async function queueMediaRecipientGrant(
     ...(candidate?{
       sourceMediaId:candidate.sourceMediaId,
       sourceContractHash:candidate.sourceContractHash,
-    }:{}),
+    }:previewSource?{sourceMediaId:previewSource.mediaId,sourceContractHash:previewSource.contractHash}:{}),
   }
   const info=wrappingInfo(scope)
   const pair=await crypto.subtle.generateKey(
@@ -214,26 +233,26 @@ export async function queueMediaRecipientGrant(
       name:'AES-GCM',iv,additionalData:enc.encode(info),tagLength:128,
     },derived,raw)))
   const contract:MediaGrantContract={
-    version:candidate?3:assignmentId?2:1,grantId,mediaId,
+    version:previewSource?4:candidate?3:assignmentId?2:1,grantId,mediaId,
     ownerAccountId:session.accountId,recipientAccountId,
     ...(assignmentId?{assignmentId}:{}),
     ...(candidate?{
       sourceMediaId:candidate.sourceMediaId,
       sourceContractHash:candidate.sourceContractHash,
-    }:{}),
+    }:previewSource?{sourceMediaId:previewSource.mediaId,sourceContractHash:previewSource.contractHash}:{}),
     recipientKeyDigest:peer.descriptorHash,mediaContractHash,
-    scope:candidate?'safe_read':'read',expiresAt,
+    scope:previewSource?'preview_read':candidate?'safe_read':'read',expiresAt,
     envelope:{ephemeralSpki,salt:b64(salt),iv:b64(iv),ciphertext},
   }
   const json=JSON.stringify(contract)
   const signature=await sign(await importSigner(session.pkg.accountPkcs8),
-    (candidate?SAFE_GRANT_DOMAIN:
+    (previewSource?PREVIEW_GRANT_DOMAIN:candidate?SAFE_GRANT_DOMAIN:
       assignmentId?SCOPED_GRANT_DOMAIN:GRANT_DOMAIN)+json)
   same(session)
   await db.grants.put({
     id:grantId,ownerAccountId:session.accountId,
     recipientAccountId,mediaId,contract:json,signature,state:'queued',
-    ...(assignmentId&&row.capture?{captureProof:{...row.capture}}:{}),
+    ...(assignmentId&&!previewSource&&row.capture?{captureProof:{...row.capture}}:{}),
   })
   void flushMediaGrants()
   return grantId
@@ -247,6 +266,40 @@ export async function queueMediaSafeRecipientGrant(
 ):Promise<string>{
   return queueMediaRecipientGrant(
     safeMediaId,recipientAccountId,undefined,undefined,sourceMediaId)
+}
+/** Explicit online owner-to-confirmed-member preview creation. The original
+ * DEK is never wrapped for the recipient. Call only after a visible user
+ * action; membership never creates a grant automatically. */
+export async function queueAssignmentPhotoPreview(
+  assignmentId:string,sourceMediaId:string,recipientAccountId:string,
+):Promise<{mediaId:string;grantId:string}>{
+  const session=requireSession()
+  if(!session.online||!navigator.onLine||session.accountId===recipientAccountId)
+    throw Error('media_grant.online_acl_required')
+  const a=await import('../../assignments/application/assignment-outbox')
+  const item=await a.getServerAssignmentForEdit(assignmentId)
+  if(item.ownerAccountId!==session.accountId||item.state!=='active'
+    ||!a.assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.preview_source_invalid')
+  await pinnedPeer(recipientAccountId)
+  const local=await listLocalMedia()
+  const source=local.find(x=>x.mediaId===sourceMediaId)
+  if(!source||source.state!=='synced'||source.mediaType!=='photo'
+    ||source.expiresAt<=Date.now())throw Error('assignment.preview_source_invalid')
+  const scope=await import('../../assignments/application/assignment-edit-guard')
+  if(!scope.assignmentEditScopes(source).includes(assignmentId))
+    throw Error('assignment.preview_source_invalid')
+  const original=await readLocalMedia(sourceMediaId)
+  const tiny=await makeBrowserFolderThumbnail(original.blob,80)
+  await assertAssignmentPhotoPreview(tiny)
+  same(session)
+  const mediaId=await enqueueEncryptedMedia(new File([tiny],ASSIGNMENT_PREVIEW_FILENAME,{type:'image/jpeg'}),
+    undefined,{},()=>same(session))
+  await flushMediaOutbox()
+  same(session)
+  const grantId=await queueGrant(mediaId,recipientAccountId,assignmentId,
+    Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt),
+    undefined,{mediaId:sourceMediaId,contractHash:await sha(enc.encode(JSON.stringify(source.contract)))})
+  return {mediaId,grantId}
 }
 export async function listOutgoingMediaGrants():Promise<OutgoingMediaGrant[]>{
   const session=requireSession()
@@ -334,7 +387,7 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
   const peer=await pinnedPeer(contract.ownerAccountId)
   if(peer.accountSpki!==detail.ownerAccountSpki
     ||!await verify(await importSpki(peer.accountSpki),
-      (contract.version===3?SAFE_GRANT_DOMAIN:
+      (contract.version===4?PREVIEW_GRANT_DOMAIN:contract.version===3?SAFE_GRANT_DOMAIN:
         contract.version===2?SCOPED_GRANT_DOMAIN:GRANT_DOMAIN)
         +detail.contract,detail.signature))
     throw Error('media_grant.unauthenticated_owner')
@@ -351,7 +404,8 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
   if(JSON.stringify(media)!==detail.mediaContract
     ||media.expiresAt<=Date.now()
     ||contract.expiresAt>media.expiresAt
-    ||(contract.version===3&&media.mediaType!=='photo'))
+    ||((contract.version===3||contract.version===4)&&media.mediaType!=='photo')
+    ||(contract.version===4&&media.plainBytes>ASSIGNMENT_PREVIEW_MAX_BYTES))
     throw Error('media_grant.invalid_media_contract')
   await verifyReceipt(media,detail.receipt)
   const info=wrappingInfo({
@@ -360,8 +414,8 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
     mediaId:contract.mediaId,grantId,
     expiresAt:contract.expiresAt,
     mediaContractHash:contract.mediaContractHash,
-    ...(contract.version===2?{assignmentId:contract.assignmentId}:{}),
-    ...(contract.version===3?{
+    ...(contract.version===2||contract.version===4?{assignmentId:contract.assignmentId}:{}),
+    ...(contract.version===3||contract.version===4?{
       sourceMediaId:contract.sourceMediaId,
       sourceContractHash:contract.sourceContractHash,
     }:{}),
@@ -394,7 +448,12 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
     chunks.push(response.blob)
   }
   same(session)
-  return decryptMediaChunksWithDEK(media,chunks,dek,()=>same(session))
+  const result=await decryptMediaChunksWithDEK(media,chunks,dek,()=>same(session))
+  if(contract.version===4){
+    await assertAssignmentPhotoPreview(result.blob,result.metadata)
+    same(session)
+  }
+  return result
 }
 export async function revokeMediaGrant(grantId:string):Promise<void>{
   const session=requireSession()

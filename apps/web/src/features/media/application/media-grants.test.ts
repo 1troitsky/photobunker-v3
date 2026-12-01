@@ -58,6 +58,15 @@ describe('P1-11 immutable owner-signed media recipient scope',()=>{
       rawDEK:'never',
     })).toThrow()
   })
+  it('requires separate v4 preview scope with both assignment and source bindings',()=>{
+    const c:MediaGrantContract={...fixture(),version:4,scope:'preview_read',
+      assignmentId:uuid(5),sourceMediaId:uuid(8),sourceContractHash:'c'.repeat(64)}
+    expect(parseMediaGrantContract(c)).toEqual(c)
+    for(const bad of [{...c,scope:'read'},{...c,scope:'safe_read'},
+      {...c,assignmentId:undefined},{...c,sourceMediaId:undefined},
+      {...c,sourceMediaId:c.mediaId},{...c,version:3},{...c,version:2},
+      {...c,originalDEK:'plaintext'}])expect(()=>parseMediaGrantContract(bad)).toThrow()
+  })
   it('accepts only v3 signed source-bound safe_read with two distinct photos',()=>{
     const c:MediaGrantContract={
       ...fixture(),version:3,scope:'safe_read',
