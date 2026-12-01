@@ -61,7 +61,7 @@ import { listLocalPhotos } from '../features/photo-sync/application/p1-photo'
 import type { StoredPhoto } from '../features/photo-sync/application/p1-photo'
 import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
-import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant,queueContributorCuratorGrant,listOutgoingMediaGrants} from '../features/media/application/media-grants'
+import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant,queueContributorCuratorGrant,listOutgoingMediaGrants,listOwnerReportReviews,type OwnerReportReview} from '../features/media/application/media-grants'
 
 import {signedEditAllowed,signedReplaceOriginal,signedViewMode,signedShareAllowed,type AssignmentViewMode} from '../features/assignments/domain/assignment-file-access'
 import {signedNumberFiles,assignmentFileName} from '../features/assignments/domain/assignment-file-number'
@@ -98,6 +98,7 @@ const monthlyUsage=ref<AssignmentMonthlyUsage|null>(null)
 const photos=ref<StoredPhoto[]>([])
 const mediaFiles=ref<StoredMedia[]>([])
 const mediaSubmissions=ref<AssignmentMediaSubmission[]>([])
+const ownerReportReviews=ref<Record<string,OwnerReportReview[]>>({})
 const mediaNextCursor=ref<string|null>(null)
 const loadingMoreMedia=ref(false)
 const verifiedMediaReceipts=ref<Record<string,boolean>>({})
@@ -390,7 +391,7 @@ function resetSensitive():void {
   teamNames.value={}
   cachedRemovalNotices.value=[]
   removalNoticesError.value='';operations.value=[];photos.value=[]
-  mediaFiles.value=[];mediaSubmissions.value=[];verifiedMediaReceipts.value={}
+  mediaFiles.value=[];mediaSubmissions.value=[];verifiedMediaReceipts.value={};ownerReportReviews.value={}
   mediaNextCursor.value=null
   monthlyUsage.value=null;pendingMixed.value={}
   submissions.value=[];photoNextCursor.value=null;verifiedPhotoReceipts.value={}
@@ -720,7 +721,7 @@ function choose(assignmentId:string):void{
   ownerCheck.value=null
   contributorCheck.value=null;recipientId.value=''
   submissions.value=[];photoNextCursor.value=null;verifiedPhotoReceipts.value={}
-  mediaSubmissions.value=[];verifiedMediaReceipts.value={}
+  mediaSubmissions.value=[];verifiedMediaReceipts.value={};ownerReportReviews.value={}
   mediaNextCursor.value=null
   cleanPreview()
 }
@@ -1092,6 +1093,15 @@ async function shareReportWithCurator(media:StoredMedia):Promise<void>{
     else notice.value=t('Разрешение ожидает подтверждения сервера.')
   })
 }
+async function loadReportReviews(entry:AssignmentMediaSubmission):Promise<void>{
+  await operate(async()=>{
+    const target=selected.value,session=activeSession.value,epoch=activationEpoch
+    if(!target?.isOwner||!verifiedMediaReceipts.value[entry.submissionId])throw Error('assignment.receipt_unverified')
+    const reviews=await listOwnerReportReviews(target.id,entry)
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==session||selectedId.value!==target.id)return
+    ownerReportReviews.value={...ownerReportReviews.value,[entry.submissionId]:reviews}
+  })
+}
 async function openMediaSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
     // The owner must have independently pinned the contributor fingerprint.
@@ -1447,7 +1457,10 @@ onBeforeUnmount(suspendAssignments)
               <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
               <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
               <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <small v-for="review in ownerReportReviews[entry.submissionId]||[]" :key="review.grantId" data-testid="owner-report-review">{{review.reviewerAccountId.slice(0,8)}} · {{t(review.decision==='approved'?'Принято куратором':'На доработку')}}</small>
+              <small v-if="ownerReportReviews[entry.submissionId]?.length===0">{{t('Нет действующих решений куратора')}}</small>
             </div>
+            <button v-if="verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="loadReportReviews(entry)" data-testid="owner-report-reviews">{{t('Решения кураторов')}}</button>
             <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
             <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">{{ t('Открыть медиа задания') }}</button>
           </div>

@@ -679,3 +679,44 @@ export async function queueContributorCuratorGrant(assignmentId:string,mediaId:s
   return queueGrant(mediaId,curatorId,assignmentId,Math.min(p.expiresAt,item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity),
     undefined,undefined,false,undefined,undefined,true)
 }
+
+export type OwnerReportReview={grantId:string;reviewerAccountId:string;decision:MediaReviewDecision}
+/** Verify both independent signatures against pinned keys, not a server
+ * status label. A receipt cannot be substituted across reports or grants. */
+export async function listOwnerReportReviews(assignmentId:string,entry:import('../../assignments/application/assignment-outbox').AssignmentMediaSubmission):Promise<OwnerReportReview[]>{
+  const session=requireSession()
+  if(!session.online||!navigator.onLine)throw Error('media_grant.online_acl_required')
+  const a=await import('../../assignments/application/assignment-outbox')
+  const owner=await a.getServerAssignmentForEdit(assignmentId)
+  if(owner.ownerAccountId!==session.accountId)throw Error('assignment.invalid_review')
+  const roster=await a.listAssignmentParticipants(assignmentId)
+  const contributor=await pinnedPeer(entry.contributorAccountId)
+  const result:OwnerReportReview[]=[]
+  let after:string|null=null
+  for(let i=0;i<100;i++){
+    const page:{items:Array<ReviewReceipt&{grantId:string;grantContract:string;grantSignature:string}>;nextCursor:string|null}
+      =await jsonApi('/assignments/v1/'+encodeURIComponent(assignmentId)+'/media-submissions/'+encodeURIComponent(entry.submissionId)+'/reviews'+(after?'?after='+encodeURIComponent(after):''))
+    same(session)
+    if(!Array.isArray(page.items)||page.items.length>50)throw Error('assignment.invalid_review')
+    let previous=after
+    for(const row of page.items){
+      const g=parseMediaGrantContract(JSON.parse(row.grantContract))
+      if(g.version!==6||g.grantId!==row.grantId||(previous!==null&&g.grantId<=previous)
+        ||g.assignmentId!==assignmentId||g.mediaId!==entry.mediaId||g.mediaContractHash!==entry.mediaContractHash
+        ||g.ownerAccountId!==entry.contributorAccountId||g.expiresAt<=Date.now()
+        ||!roster.some(x=>x.recipientAccountId===g.recipientAccountId&&x.role==='curator'&&x.state==='accepted')
+        ||!await verify(await importSpki(contributor.accountSpki),CURATOR_GRANT_DOMAIN+row.grantContract,row.grantSignature))
+        throw Error('assignment.invalid_review')
+      const peer=await pinnedPeer(g.recipientAccountId)
+      const decision=await verifyReviewReceipt(row,row.grantContract,peer.accountSpki)
+      same(session)
+      result.push({grantId:g.grantId,reviewerAccountId:g.recipientAccountId,decision})
+      previous=g.grantId
+    }
+    if(page.nextCursor===null)return result
+    if(typeof page.nextCursor!=='string'||!/^[a-f0-9-]{36}$/.test(page.nextCursor)
+      ||(after!==null&&page.nextCursor<=after)||(previous!==null&&page.nextCursor<previous))throw Error('assignment.invalid_review')
+    after=page.nextCursor
+  }
+  throw Error('assignment.invalid_review')
+}

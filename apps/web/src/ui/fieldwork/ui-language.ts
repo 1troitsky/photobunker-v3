@@ -1273,6 +1273,8 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "assignment.confirmed_report_required": "An acknowledged report and its active owner grant are required.",
   "assignment.curator_pin_required": "Confirm the curator's fingerprint in Contacts first.",
   "assignment.curator_grant_denied": "Curator access denied.",
+  "Нет действующих решений куратора": "No active curator decisions",
+  "Решения кураторов": "Curator decisions",
   "assignment.invalid_role": "Invalid assignment role.",
   "Команда зашифрована и сохранена. Синхронизация проверяется отдельно.": "Team encrypted and saved. Sync is verified separately.",
   "Команда сохранена на устройстве. Приглашения можно отправить после синхронизации.": "Team saved on device. Invitations can be sent after sync.",
