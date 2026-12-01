@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {signedEditAllowed,signedReplaceOriginal} from './assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal,signedViewMode} from './assignment-file-access'
 import {signedNumberFiles} from './assignment-file-number'
 import {signedImportAllowed} from './assignment-import-policy'
 import {assignmentEditScopes} from '../application/assignment-edit-guard'
@@ -16,7 +16,8 @@ describe('Signed assignment editing policy',()=>{
     expect(signedImportAllowed(snapshot(9,false))).toBe(false)
     for(const bad of [undefined,null,'false',0])expect(()=>signedEditAllowed(snapshot(9,bad))).toThrow('assignment.invalid_edit_policy')
     expect(signedEditAllowed(snapshot(10,true))).toBe(true)
-    expect(()=>signedEditAllowed(snapshot(11,true))).toThrow('assignment.invalid_edit_policy')
+    expect(signedEditAllowed(snapshot(11,true))).toBe(true)
+    expect(()=>signedEditAllowed(snapshot(12,true))).toThrow('assignment.invalid_edit_policy')
   })
   it('retains legacy originals and validates v10 opt-in independently',()=>{
     expect(signedReplaceOriginal({policyRevision:1})).toBe(false)
@@ -37,5 +38,16 @@ describe('Signed assignment editing policy',()=>{
     expect(assignmentEditScopes({assignmentImport:{contract:JSON.stringify({assignmentId:id})}})).toEqual([id])
     expect(assignmentEditScopes({capture:{contract:'broken'}})).toEqual(['invalid'])
     expect(assignmentEditScopes({assignmentId:'../unsafe'})).toEqual(['invalid'])
+  })
+})
+
+describe('v11 member viewing ceiling',()=>{
+  it('keeps legacy full access and fails closed for unknown or malformed modes',()=>{
+    expect(signedViewMode({policyRevision:1})).toBe('full')
+    for(let version=1;version<=10;version++)expect(signedViewMode(snapshot(version,true))).toBe('full')
+    for(const viewMode of ['none','preview','full'] as const)
+      expect(signedViewMode({policyRevision:2,policyAmendmentContract:JSON.stringify({version:11,viewMode})})).toBe(viewMode)
+    for(const version of [11,12])for(const viewMode of [null,true,'all'])
+      expect(()=>signedViewMode({policyRevision:2,policyAmendmentContract:JSON.stringify({version,viewMode})})).toThrow()
   })
 })
