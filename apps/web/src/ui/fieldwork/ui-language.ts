@@ -1285,7 +1285,11 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Редактирование информации": "Edit information",
   "Сохранить копию": "Save copy",
   "Отменить": "Undo",
-  "Отменить действие": "Undo"
+  "Отменить действие": "Undo",
+  "Вид списка": "List view",
+  "Компактный": "Compact",
+  "Расширенный": "Expanded",
+  "Общий прогресс": "Overall progress"
 })
 export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
