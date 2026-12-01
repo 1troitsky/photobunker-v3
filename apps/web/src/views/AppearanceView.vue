@@ -244,7 +244,7 @@ onBeforeRouteLeave((to,from) => {
         class="appearance-section" aria-labelledby="launch-title" data-testid="appearance-launch-field">
         <h2 id="launch-title">{{ t('Стартовая страница') }}</h2>
         <div class="appearance-panel">
-          <p class="launch-hint">Какой раздел открывать при запуске {{brand.name}}. Прямые ссылки на файлы и задания сохраняются.</p>
+          <p class="launch-hint">{{ t('Какой раздел открывать при запуске') }} {{brand.name}}. {{ t('Прямые ссылки на файлы и задания сохраняются.') }}</p>
           <div class="launch-options" role="radiogroup" :aria-label="t('Стартовая страница')">
             <label v-for="option in launchChoices" :key="option.id" class="launch-option"
               :class="{chosen:draftLaunch===option.id}">
@@ -284,16 +284,16 @@ onBeforeRouteLeave((to,from) => {
               <div class="dock-actions">
                 <button type="button" :disabled="index===0"
                   :data-testid="'dock-up-'+entry.id"
-                  :aria-label="'Поднять: '+entry.name"
+                  :aria-label="t('Поднять:')+' '+t(entry.name)"
                   @click="move(entry.id,-1)">↑</button>
                 <button type="button" :disabled="index===draft.length-1"
                   :data-testid="'dock-down-'+entry.id"
-                  :aria-label="'Опустить: '+entry.name"
+                  :aria-label="t('Опустить:')+' '+t(entry.name)"
                   @click="move(entry.id,1)">↓</button>
                 <button v-if="entry.id!=='settings'" type="button"
                   :disabled="draft.length<=3"
                   :data-testid="'dock-remove-'+entry.id"
-                  :aria-label="'Убрать: '+entry.name"
+                  :aria-label="t('Убрать:')+' '+t(entry.name)"
                   @click="remove(entry.id)">×</button>
               </div>
             </div>
