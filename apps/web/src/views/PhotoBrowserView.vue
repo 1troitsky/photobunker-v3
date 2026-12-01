@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {RouterLink,useRoute,useRouter} from 'vue-router'
+import {onBeforeRouteLeave,RouterLink,useRoute,useRouter} from 'vue-router'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import BrowserCatalogRows,{type BrowserCatalogRow} from '../features/browser/ui/BrowserCatalogRows.vue'
 import {browserShellActions,clearBrowserShellActions}
   from '../features/browser/application/browser-shell-actions'
@@ -2278,11 +2279,24 @@ watch([activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,sel
     openSettings:openBrowserSettings,
   }
 },{immediate:true})
+let browserTabMounted=false
+onBeforeRouteLeave((_to,from)=>{
+  dockTabMemory.save('browser',{
+    route:from.fullPath,filter:filter.value,sort:sort.value,view:view.value,
+    treeExpanded:[...treeExpanded.value],search:search.value,searchOpen:searchOpen.value,
+    searchFolderScope:searchFolderScope.value,searchSelectedFolder:searchSelectedFolder.value,
+    folderId:requestedFolderReturn!==undefined?requestedFolderReturn:selectedFolder.value,
+    archiveTab:archiveTab.value,primarySection:primarySection.value,scrollTop:dockScrollTop(),
+  })
+})
 onMounted(()=>{
+  browserTabMounted=true
   retentionClock.value=Date.now()
   retentionTimer=setInterval(()=>{retentionClock.value=Date.now()},60000)
   const identity=activeSession.value
   const restored=identity?takeBrowserReturn(identity.accountId,identity.deviceId):null
+  const saved=dockTabMemory.read('browser')
+  const tabState=!restored&&saved?.route===route.fullPath?saved:undefined
   if(restored){
     filter.value=restored.filter;sort.value=restored.sort;view.value=restored.view
     treeExpanded.value=[...restored.treeExpanded??[]]
@@ -2298,17 +2312,30 @@ onMounted(()=>{
     }
     requestedFolderReturn=restored.folderId
     scrollReturnKey=restored.fileKey
+  }else if(tabState){
+    filter.value=tabState.filter;sort.value=tabState.sort;view.value=tabState.view
+    treeExpanded.value=[...tabState.treeExpanded];search.value=tabState.search
+    searchOpen.value=tabState.searchOpen;searchFolderScope.value=tabState.searchFolderScope
+    searchSelectedFolder.value=tabState.searchSelectedFolder
+    archiveTab.value=tabState.archiveTab;primarySection.value=tabState.primarySection
+    requestedFolderReturn=tabState.folderId
   }else if(assignmentScope.value!==null){
     primarySection.value='assignments'
   }else if(identity){
     choosePrimarySection(browserOpenFirst.value)
   }
   schedulePrivateSearch()
-  void loadFolders();void loadMergeBackups();void loadArchivePrefState()
-  if(identity)void loadAssignmentFolders()
-  void refreshArchivePending();void refresh()
+  const foldersLoaded=loadFolders();void loadMergeBackups();void loadArchivePrefState()
+  const assignmentFoldersLoaded=identity?loadAssignmentFolders():Promise.resolve()
+  void refreshArchivePending();const catalogLoaded=refresh()
+  if(tabState)void Promise.allSettled([foldersLoaded,assignmentFoldersLoaded,catalogLoaded]).then(async()=>{
+    await nextTick()
+    if(browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
+      restoreDockScroll(tabState.scrollTop)
+  })
 })
 onUnmounted(()=>{
+  browserTabMounted=false
   folderDeleteIntent=null
   ++assignmentFolderLoad
   shareFocusReturnKey=null
