@@ -9,7 +9,7 @@ const assignmentId='33333333-3333-4333-8333-333333333333'
 const inviteId='44444444-4444-4444-8444-444444444444'
 
 describe('P1-23 fail-closed signed invitation roster',()=>{
-  async function fixture(role:'contributor'|'viewer'='contributor'){
+  async function fixture(role:'contributor'|'viewer'|'curator'='contributor'){
     const {pkg}=await freshPackage(ownerId)
     const expiresAt=Date.now()+86_400_000
     const contract=JSON.stringify({
@@ -37,6 +37,11 @@ describe('P1-23 fail-closed signed invitation roster',()=>{
   })
   it('authenticates a viewer role and rejects promotion by changing only the roster',async()=>{
     const {pkg,item,page}=await fixture('viewer')
+    await expect(verifyAssignmentParticipantRoster(page,assignmentId,ownerId,pkg.accountSpki)).resolves.toBeUndefined()
+    await expect(verifyAssignmentParticipantRoster({...page,items:[{...item,role:'contributor'}]},assignmentId,ownerId,pkg.accountSpki)).rejects.toThrow()
+  })
+  it('verifies a signed curator without granting contributor authority',async()=>{
+    const {pkg,item,page}=await fixture('curator')
     await expect(verifyAssignmentParticipantRoster(page,assignmentId,ownerId,pkg.accountSpki)).resolves.toBeUndefined()
     await expect(verifyAssignmentParticipantRoster({...page,items:[{...item,role:'contributor'}]},assignmentId,ownerId,pkg.accountSpki)).rejects.toThrow()
   })

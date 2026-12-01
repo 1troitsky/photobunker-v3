@@ -120,7 +120,7 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     },{peerId:peer.id,fingerprint:peer.fingerprint})
     await origin.evaluate(async({id,peerId})=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      await a.queueAssignmentInvitation(id,peerId);await a.flushAssignmentOutbox()
+      await a.queueAssignmentInvitation(id,peerId,'curator');await a.flushAssignmentOutbox()
     },{id:assignmentId,peerId:peer.id})
     await expect.poll(()=>recipient.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
@@ -133,8 +133,15 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     },assignmentId)
     await expect.poll(()=>origin.evaluate(async({id,peerId})=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      return (await a.listAssignmentParticipants(id)).some(x=>x.recipientAccountId===peerId&&x.state==='accepted')
+      return (await a.listAssignmentParticipants(id)).some(x=>x.recipientAccountId===peerId&&x.state==='accepted'&&x.role==='curator')
     },{id:assignmentId,peerId:peer.id}),{timeout:30000}).toBe(true)
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.listAllServerAssignments()
+      const policies=await a.listVerifiedCapturePolicies()
+      try{await a.signedMediaCaptureIntent(id,'photo',Date.now());return 'unexpected_capture'}
+      catch(e){return {listed:policies.some(x=>x.assignmentId===id),error:e instanceof Error?e.message:String(e)}}
+    },assignmentId),{timeout:30000}).toEqual({listed:false,error:'assignment.capture_role_required'})
     const photo=await origin.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const m=await import('/src/features/media/application/media-outbox.ts')
@@ -177,6 +184,19 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       const size=[image.width,image.height];image.close();return size
     },full.id)
     expect(fullSize).toEqual([320,240])
+    await recipient.goto('/browser?assignmentId='+assignmentId)
+    await recipient.getByTestId('browser-received-'+full.id).click({timeout:30000})
+    const review=recipient.getByTestId('assignment-curator-review')
+    await expect(review).toBeVisible({timeout:30000})
+    recipient.once('dialog',d=>d.accept())
+    await review.getByRole('button',{name:'Принять материал',exact:true}).click()
+    await expect(review.getByRole('status')).toHaveText('Принято куратором',{timeout:30000})
+    const outgoing=sheet.locator('.photo-row').filter({hasText:full.id.slice(0,8)})
+    await outgoing.getByRole('button',{name:'Решение куратора',exact:true}).click()
+    await expect(outgoing.getByText('Принято куратором',{exact:true})).toBeVisible()
+    await recipient.reload()
+    await recipient.getByTestId('browser-received-'+full.id).click({timeout:30000})
+    await expect(recipient.getByTestId('assignment-curator-review').getByRole('status')).toHaveText('Принято куратором',{timeout:30000})
     await origin.goto('/assignments/'+assignmentId+'/edit')
     await expect(origin.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     const edit=origin.getByTestId('fieldwork-assignment-editor')
