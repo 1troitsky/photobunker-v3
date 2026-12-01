@@ -29,6 +29,7 @@ test('Native Viewer uses the real Browser order, volatile thumbnails and direct 
   await expect(rows).toHaveCount(3)
   const keys=await rows.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')!.slice('browser-row-'.length)))
   await rows.first().locator('.entry-open').click()
+  await page.getByRole('dialog').getByRole('link',{name:'Открыть файл',exact:true}).click()
   await expect(page.getByTestId('file-viewer-image')).toBeVisible()
   const strip=page.getByTestId('viewer-thumbnail-strip')
   await expect(strip.locator('button')).toHaveCount(3)

@@ -745,7 +745,12 @@ const shareDialog=ref<HTMLDialogElement|null>(null)
 const shareOpen=ref(false)
 const sharePhotoRows=computed(()=>current.value?.protocol==='photo'?photoLocal.value.filter(x=>x.photoId===current.value?.id&&x.state==='synced'):[])
 const shareMediaRows=computed(()=>current.value?.protocol==='media'?mediaLocal.value.filter(x=>x.mediaId===current.value?.id&&x.state==='synced'):[])
-const canShareFile=computed(()=>!!fileUrl.value&&!!activeSession.value?.online&&(sharePhotoRows.value.length+shareMediaRows.value.length===1))
+const viewerOnline=ref(typeof navigator==='undefined'||navigator.onLine)
+function updateViewerOnline():void{
+  viewerOnline.value=navigator.onLine
+  if(!viewerOnline.value)closeShare()
+}
+const canShareFile=computed(()=>viewerOnline.value&&!!fileUrl.value&&!!activeSession.value?.online&&(sharePhotoRows.value.length+shareMediaRows.value.length===1))
 function closeShare():void{
   const wasOpen=shareOpen.value
   shareOpen.value=false
@@ -2654,6 +2659,8 @@ function warnBeforeViewerUnload(event:BeforeUnloadEvent):void{
   event.returnValue=''
 }
 onMounted(()=>{
+  window.addEventListener('online',updateViewerOnline)
+  window.addEventListener('offline',updateViewerOnline)
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('beforeunload',warnBeforeViewerUnload)
 })
@@ -2664,6 +2671,8 @@ onUnmounted(()=>{
   closeEditorDialog()
   setViewerShellActions(null)
   compositionObserver?.disconnect()
+  window.removeEventListener('online',updateViewerOnline)
+  window.removeEventListener('offline',updateViewerOnline)
   window.removeEventListener('keydown',onKeyDown)
   window.removeEventListener('beforeunload',warnBeforeViewerUnload)
   clearBlob();clearIndex()

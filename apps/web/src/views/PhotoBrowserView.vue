@@ -16,7 +16,7 @@ import {mayCopyPersonalMediaSource}
 import {
   readBrowserOpeningSection,saveBrowserOpeningSection,
   readBrowserFoldersFirst,saveBrowserFoldersFirst,
-  readBrowserDefaultView,
+  readBrowserDefaultView,readBrowserSort,saveBrowserSort,
 } from '../features/browser/application/browser-display-preferences'
 import type {BrowserOpeningSection}
   from '../features/browser/application/browser-display-preferences'
@@ -188,7 +188,7 @@ const catalogDisplayMetadata=computed(()=>{
 const photoCursor=ref<string|null>(null)
 const mediaCursor=ref<string|null>(null)
 const filter=ref<CatalogFilter>('all')
-const sort=ref<CatalogSort>('newest')
+const sort=ref<CatalogSort>(readBrowserSort())
 const view=ref<CatalogView>(readBrowserDefaultView())
 const treeExpanded=ref<string[]>([])
 const search=ref('')
@@ -275,11 +275,6 @@ const shareMediaId=ref<string|null>(null)
 const shareFileKey=ref<string|null>(null)
 let shareFocusReturnKey:string|null=null
 const browserSettingsOpen=ref(false)
-type BrowserSettingsDraft={
-  opening:BrowserOpeningSection;sort:CatalogSort;foldersFirst:boolean;daysLeft:boolean;
-  archive:ArchivePreferenceValues;archiveChanges:Partial<ArchivePreferenceValues>
-}
-const settingsDraft=ref<BrowserSettingsDraft|null>(null)
 const settingsApplying=ref(false)
 const settingsError=ref('')
 const searchOpen=ref(false)
@@ -287,15 +282,18 @@ const showRemainingDays=ref(readBrowserDaysLeft())
 const browserOpenFirst=ref<BrowserOpeningSection>(readBrowserOpeningSection())
 const foldersFirst=ref(readBrowserFoldersFirst())
 function updateBrowserOpenFirst(next:BrowserOpeningSection):void{
-  if(saveBrowserOpeningSection(next))browserOpenFirst.value=next
+  browserOpenFirst.value=next
+  saveBrowserOpeningSection(next)
 }
 function updateBrowserFoldersFirst(value:boolean):void{
-  if(saveBrowserFoldersFirst(value))foldersFirst.value=value
+  foldersFirst.value=value
+  saveBrowserFoldersFirst(value)
 }
 const retentionClock=ref(Date.now())
 let retentionTimer:ReturnType<typeof setInterval>|null=null
 function updateRemainingDays(enabled:boolean):void{
-  if(saveBrowserDaysLeft(enabled))showRemainingDays.value=enabled
+  showRemainingDays.value=enabled
+  saveBrowserDaysLeft(enabled)
 }
 function retentionLabel(expiresAt:number):string{
   return browserRetentionLabel(
@@ -582,40 +580,29 @@ async function syncArchivePrefState():Promise<void>{
     if(epoch===archivePrefsEpoch)archivePrefsBusy.value=false
   }
 }
-function setArchivePref(key:keyof ArchivePreferenceValues,value:boolean):void{
-  const draft=settingsDraft.value
-  if(!draft)return
-  draft.archive[key]=value
-  if(archivePrefsShown.value[key]===value)delete draft.archiveChanges[key]
-  else draft.archiveChanges[key]=value
-}
-async function applyBrowserSettings():Promise<void>{
-  const draft=settingsDraft.value
-  const identity=activeSession.value
-  if(!identity||!draft||settingsApplying.value)return
+async function setArchivePref(key:keyof ArchivePreferenceValues,value:boolean):Promise<void>{
+  const identity=activeSession.value,activation=activationEpoch
+  if(!identity||!archivePrefs.value||settingsApplying.value||archivePrefsBusy.value||archivePrefs.value.pending)return
   settingsApplying.value=true
   settingsError.value=''
   try{
-    if(Object.keys(draft.archiveChanges).length){
-      const updated=await editArchivePreferences(draft.archiveChanges)
-      if(!sameSessionDevice(identity,activeSession.value))return
-      archivePrefs.value=updated
-      archivePrefsNotice.value='Настройки архива ожидают подтверждения сервера.'
-      archivePrefsConflict.value=false
-      if(activeSession.value?.online&&navigator.onLine)void syncArchivePrefState()
-    }
-    updateBrowserOpenFirst(draft.opening==='archive'&&!draft.archive.useArchive?'personal':draft.opening)
-    updateBrowserFoldersFirst(draft.foldersFirst)
-    updateRemainingDays(draft.daysLeft)
-    sort.value=draft.sort
-    settingsApplying.value=false
-    closeBrowserSettings()
+    const updated=await editArchivePreferences({[key]:value})
+    if(!isBrowserActive()||activation!==activationEpoch||!sameSessionDevice(identity,activeSession.value))return
+    archivePrefs.value=updated
+    archivePrefsNotice.value='Настройки архива ожидают подтверждения сервера.'
+    archivePrefsConflict.value=false
+    if(!archivePrefsShown.value.useArchive&&browserOpenFirst.value==='archive')updateBrowserOpenFirst('personal')
+    if(activeSession.value?.online&&navigator.onLine)void syncArchivePrefState()
   }catch(e){
-    if(sameSessionDevice(identity,activeSession.value))
+    if(activation===activationEpoch&&sameSessionDevice(identity,activeSession.value))
       settingsError.value='Не удалось применить настройки: '+reason(e)
   }finally{
-    settingsApplying.value=false
+    if(activation===activationEpoch)settingsApplying.value=false
   }
+}
+function updateBrowserSort(next:CatalogSort):void{
+  sort.value=next
+  saveBrowserSort(next)
 }
 async function acceptServerArchivePrefs():Promise<void>{
   if(archivePrefsBusy.value||!activeSession.value?.online
@@ -2290,18 +2277,13 @@ function focusPrivateSearch():void{
   if(searchOpen.value)void nextTick(()=>document.querySelector<HTMLInputElement>(
     '[data-testid="browser-search"]',
   )?.focus())
-  else{search.value='';filter.value='all'}
+  else{search.value=''}
 }
 function openBrowserSettings():void{
   if(!activeSession.value)return
   createFolderOpen.value=false
   uploadSheetOpen.value=false
   settingsError.value=''
-  settingsDraft.value={
-    opening:browserOpenFirst.value,
-    sort:sort.value,foldersFirst:foldersFirst.value,daysLeft:showRemainingDays.value,
-    archive:{...archivePrefsShown.value},archiveChanges:{},
-  }
   browserSettingsOpen.value=true
   void nextTick(()=>{
     document.querySelector<HTMLButtonElement>(
@@ -2311,7 +2293,6 @@ function openBrowserSettings():void{
 function closeBrowserSettings():void{
   if(settingsApplying.value)return
   browserSettingsOpen.value=false
-  settingsDraft.value=null
   void nextTick(()=>{
     document.querySelector<HTMLButtonElement>(
       '[data-testid="browser-header-more"]')?.focus()
@@ -2460,7 +2441,7 @@ function suspendBrowser():void{
   archiveEntries.value=[];archiveCursor.value=null;archiveWriteEnabled.value=false;archiveCleanupEnabled.value=false
   createFolderOpen.value=false;createFolderParent.value='';newFolderName.value=''
   editingFolderId.value=null;editFolderName.value='';pendingFolderDelete.value=null
-  uploadSheetOpen.value=false;importMounted.value=false;browserSettingsOpen.value=false;settingsDraft.value=null
+  uploadSheetOpen.value=false;importMounted.value=false;browserSettingsOpen.value=false
   moveTarget.value=null;moveDestination.value='';archiveConfirmation.value=null
   selectedKeys.value=[];selectionMode.value=false;bulkActionsOpen.value=false;bulkDestination.value=''
   treeExpanded.value=[];searchOpen.value=false;assignmentScope.value=null
@@ -2694,19 +2675,18 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             :aria-label="t('Закрыть настройки Browser')" @click="closeBrowserSettings">✕</button>
         </header>
         <div class="dialog-content">
-        <template v-if="settingsDraft">
         <label for="browser-pref-open-first">{{ t('Открывать первым') }}
-          <select id="browser-pref-open-first" v-model="settingsDraft.opening"
+          <select id="browser-pref-open-first" :value="browserOpenFirst" @change="updateBrowserOpenFirst(($event.target as HTMLSelectElement).value as BrowserOpeningSection)"
             data-testid="browser-pref-open-first">
             <option value="all">{{ t('Все') }}</option>
             <option value="personal">{{ t('Мои фото') }}</option>
             <option value="assignments">{{ t('Задания') }}</option>
-              <option value="archive" :disabled="!settingsDraft.archive.useArchive">{{ t('Архив') }}</option>
+              <option value="archive" :disabled="!archivePrefsShown.useArchive">{{ t('Архив') }}</option>
           </select>
         </label>
         <label>
           <span>{{ t('Сортировка') }}</span>
-          <select v-model="settingsDraft.sort" data-testid="browser-sort">
+          <select :value="sort" @change="updateBrowserSort(($event.target as HTMLSelectElement).value as CatalogSort)" data-testid="browser-sort">
             <option value="newest">{{ t('Сначала новые') }}</option>
             <option value="oldest">{{ t('Сначала старые') }}</option>
             <option value="name">{{ t('По названию') }}</option>
@@ -2715,22 +2695,22 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           </select>
         </label>
         <label class="settings-row"><span><strong>{{ t('Папки всегда сверху') }}</strong><small>{{ t('Независимо от сортировки') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-folders-first"
-            v-model="settingsDraft.foldersFirst"></label>
+            :checked="foldersFirst" @change="updateBrowserFoldersFirst(($event.target as HTMLInputElement).checked)"></label>
         <label class="settings-row"><span><strong>{{ t('Показывать оставшиеся дни') }}</strong><small>{{ t('Вместо даты удаления') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-days-left"
-            v-model="settingsDraft.daysLeft"></label>
+            :checked="showRemainingDays" @change="updateRemainingDays(($event.target as HTMLInputElement).checked)"></label>
         <label class="settings-row"><span><strong>{{ t('Использовать архив') }}</strong><small>{{ t('При выключении файлы удаляются сразу') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-use-archive"
-            :checked="settingsDraft.archive.useArchive"
-            :disabled="archivePrefsBusy||!!archivePrefs?.pending"
+            :checked="archivePrefsShown.useArchive"
+            :disabled="!archivePrefs||settingsApplying||archivePrefsBusy||!!archivePrefs?.pending"
             @change="setArchivePref('useArchive',($event.target as HTMLInputElement).checked)"></label>
         <label class="settings-row"><span><strong>{{ t('Автоудаление из архива через 7 дней') }}</strong><small>{{ t('После перемещения в архив') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-auto-delete"
-            :checked="settingsDraft.archive.autoDeleteAfter7Days"
-            :disabled="!settingsDraft.archive.useArchive||archivePrefsBusy||!!archivePrefs?.pending"
+            :checked="archivePrefsShown.autoDeleteAfter7Days"
+            :disabled="!archivePrefs||!archivePrefsShown.useArchive||settingsApplying||archivePrefsBusy||!!archivePrefs?.pending"
             @change="setArchivePref('autoDeleteAfter7Days',($event.target as HTMLInputElement).checked)"></label>
-        <button class="primary-action" type="button" :disabled="settingsApplying
-          ||(archivePrefsBusy||!!archivePrefs?.pending)&&Object.keys(settingsDraft.archiveChanges).length>0"
-          @click="applyBrowserSettings">{{ t('Применить') }}</button>
+        <p v-if="!archivePrefsConfirmed" class="muted">{{ t('Настройки архива ожидают подтверждения сервера.') }}</p>
+        <p v-if="archivePrefsNotice" role="status">{{ t(archivePrefsNotice) }}</p>
+        <button v-if="archivePrefsConflict" type="button" :disabled="archivePrefsBusy||!activeSession.online"
+          @click="acceptServerArchivePrefs">{{ t('Принять настройки сервера') }}</button>
         <p v-if="settingsError" role="alert">{{ t(settingsError) }}</p>
-        </template>
         </div>
       </section></div></Teleport>
       <Teleport v-if="browserTabActive" to="body">
@@ -2847,6 +2827,11 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               :value="folder.id">{{ folder.label }}</option>
           </select>
         </label>
+      </div>
+      <p v-if="privateSearchBusy||privateExpansionBusy" class="browser-sr-only" role="status">{{ t('Поиск…') }}</p>
+      <p v-if="privateSearchError" role="alert">{{ t(privateSearchError) }}</p>
+      </div>
+      <div class="search-controls">
         <div class="type-filters" role="group" :aria-label="t('Типы файлов')">
           <button v-for="tab in (['all','photo','video','audio'] as const)" :key="tab"
             type="button" :data-type="tab" :aria-pressed="filter===tab"
@@ -2855,9 +2840,6 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             {{ tab==='all'?t('Все файлы'):tab==='photo'?t('Фото'):tab==='video'?t('Видео'):t('Аудио') }}
           </button>
         </div>
-      </div>
-      <p v-if="privateSearchBusy||privateExpansionBusy" class="browser-sr-only" role="status">{{ t('Поиск…') }}</p>
-      <p v-if="privateSearchError" role="alert">{{ t(privateSearchError) }}</p>
       </div>
       <div class="selection-bar"
         v-if="selectionMode&&folderReady&&!folderError"

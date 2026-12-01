@@ -40,7 +40,7 @@ export async function searchBrowser(page:Page,value:string):Promise<void>{
 export async function sortBrowser(page:Page,value:string):Promise<void>{
   await openBrowserSettings(page)
   await page.getByTestId('browser-sort').selectOption(value)
-  await page.getByRole('dialog',{name:'Настройки Browser'}).getByRole('button',{name:'Применить',exact:true}).click()
+  await closeBrowserSettings(page)
 }
 export async function filterBrowser(page:Page,value:'all'|'photo'|'video'|'audio'):Promise<void>{
   if(!await page.getByTestId('browser-filter-'+value).isVisible())
