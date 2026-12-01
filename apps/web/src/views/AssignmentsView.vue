@@ -166,7 +166,7 @@ const sorting=ref<SortOrder>('created')
 const sortDraft=ref<SortOrder>('created')
 function openSettings():void{
   if(!assignmentTabActive||activeSheet.value)return
-  rememberOpener(document.querySelector('.shell-header button[aria-label="'+t('Настройки заданий')+'"]'))
+  rememberOpener(document.querySelector('[data-testid="assignment-header-more"]'))
   sortDraft.value=sorting.value
   settingsOpen.value=true
 }
@@ -1085,7 +1085,7 @@ onBeforeUnmount(suspendAssignments)
 
 <template>
 <section ref="assignmentPage" class="approved-assignments content-inner" data-testid="assignments-page">
-<div class="page-heading"><h1>{{ t('Задания') }}</h1><div class="task-counters" :aria-label="t('Статистика заданий')"><div><strong>{{count}}</strong><small>{{ t('Всего') }}</small></div><div><strong>{{activeCount}}</strong><small>{{ t('Активных') }}</small></div><div><strong>{{finishedCount}}</strong><small>{{ t('Готово') }}</small></div></div></div>
+<div class="page-heading native-counters"><div class="task-counters" :aria-label="t('Статистика заданий')"><div><strong>{{count}}</strong><small>{{ t('Всего') }}</small></div><div><strong>{{activeCount}}</strong><small>{{ t('Активных') }}</small></div><div><strong>{{finishedCount}}</strong><small>{{ t('Готово') }}</small></div></div></div>
 <nav class="list-tabs" role="tablist" :aria-label="t('Фильтр заданий')"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{ t(item.label) }}</button></nav>
 <label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" :aria-label="t('Поиск заданий')" :placeholder="t('Поиск по заданиям')" autocomplete="off"></label>
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
