@@ -43,3 +43,7 @@ A future implementation PR must cite at least one edge ID (e.g. N-07) and journe
 - For security-related flows verify *real* ACL, tokens, Local-First persistence and failed/expired/revoked states; do not accept screenshots or demo fixtures as proof.
 
 **Scope of this PR:** investigation, traceability and future test contracts only. No backend/frontend changes, source reformatting, merge to main, or claims of a completed visual/browser/device audit.
+
+## Owner-approved visual revision — 2026-12-01
+
+[Native UI](NATIVE-UI-20261201.md) supersedes the historical visual rules for the six approved screens. The exact PB2 source tree remains immutable; functional, security and local-first contracts are retained.
