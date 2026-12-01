@@ -1975,6 +1975,69 @@ final class AssignmentV1Test extends TestCase
         return $this->signed('owner','pb3.assignment-policy.v8',$body);
     }
 
+    private function signedEditPolicy(mixed $allow,int $from=1):array
+    {
+        $v8=$this->signedNumberPolicy(true,$from);
+        $body=json_decode($v8['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=9;$body['allowEdit']=$allow;
+        return $this->signed('owner','pb3.assignment-policy.v9',$body);
+    }
+
+    public function test_v9_editing_policy_denies_owned_and_submitted_version_links_without_mutating_originals():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedEditPolicy('false'))->assertUnprocessable();
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $media=function(string $role){
+            $m=$this->mediaAndGrant('video');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$this->people[$role]['account'],'device_id'=>$this->people[$role]['device'],
+            ]);
+            return $m;
+        };
+        $root=$media('owner');$next=$media('owner');$third=$media('owner');
+        $personal=$media('owner');$personalNext=$media('owner');
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>2,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$root['id'],'mediaContractHash'=>$root['hash'],'mediaType'=>'video'];
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$claim))->assertCreated();
+        $revision=function(string $role,array $root,array $head,array $next,int $from=1){
+            return $this->signed($role,'pb3.media-revision.v1',[
+                'version'=>1,'linkId'=>(string)Str::uuid(),'operationId'=>(string)Str::uuid(),
+                'accountId'=>$this->people[$role]['account'],'rootMediaId'=>$root['id'],
+                'previousMediaId'=>$head['id'],'newMediaId'=>$next['id'],
+                'rootContractHash'=>$root['hash'],'previousContractHash'=>$head['hash'],
+                'newContractHash'=>$next['hash'],'fromRevision'=>$from,'toRevision'=>$from+1,
+            ]);
+        };
+        $blocked=$revision('owner',$root,$root,$next);
+        $this->postJson('/media/v1/revisions',$blocked)->assertConflict();
+        $this->postJson('/media/v1/revisions',$revision('owner',$personal,$personal,$personalNext))->assertCreated();
+        $this->as('recipient');
+        $submitted=$this->signedP2PhotoGrantFixture();
+        $this->postJson($url.'/media-submissions',$this->signedP2PhotoSubmit($submitted))->assertCreated();
+        $newPhoto=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$newPhoto['grantId'])->delete();
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$submitted,$newPhoto))->assertConflict();
+        $this->as('owner');
+        $this->assertDatabaseCount('media_revision_links_v1',1);
+        $this->postJson($url.'/policy',$this->signedEditPolicy(true,2))->assertOk();
+        $this->postJson('/media/v1/revisions',$blocked)->assertCreated();
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false,3))->assertOk();
+        $this->postJson('/media/v1/revisions',$blocked)->assertOk()->assertJsonPath('unchanged',true);
+        $this->postJson('/media/v1/revisions',$revision('owner',$root,$next,$third,2))->assertConflict();
+        $this->assertDatabaseCount('media_revision_links_v1',2);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$root['id'],'state'=>'active','contract_hash'=>$root['hash']]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$submitted['id'],'state'=>'active','contract_hash'=>$submitted['hash']]);
+    }
+
     public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
     {
         $this->createAssignment();
