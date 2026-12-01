@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {t} from '../ui/fieldwork/ui-language'
+import {t,localText} from '../ui/fieldwork/ui-language'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { activeSession, beginRegistration, finishRegistration, restoreAccount, sessionBootstrapPending } from '../features/identity/application/session'
@@ -253,7 +253,7 @@ async function loadFile(e:Event):Promise<void>{
     <div v-if="isHome" class="welcome-view" data-testid="welcome-main">
       <div class="welcome-brand">
         <div class="welcome-logo" aria-hidden="true">
-          <svg viewBox="0 0 72 72" fill="none"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="#18d65c" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="#a9f2b9" stroke-width="2.6" stroke-linecap="round"/></svg>
+          <svg viewBox="0 0 72 72" fill="none"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="var(--ui-accent-fill)" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="var(--ui-accent-text)" stroke-width="2.6" stroke-linecap="round"/></svg>
         </div>
         <div class="welcome-brand-name">{{brand.name}}</div>
       </div>
@@ -266,7 +266,7 @@ async function loadFile(e:Event):Promise<void>{
           <RouterLink class="welcome-link primary" to="/welcome/create">{{ t('Создать аккаунт') }}</RouterLink>
           <RouterLink class="welcome-link recover" to="/welcome/recover">{{ t('Восстановить аккаунт') }}</RouterLink>
         </nav>
-      <section class="carousel" :aria-label="'Почему '+brand.name" aria-roledescription="carousel"
+      <section class="carousel" :aria-label="localText('Почему ','Why ')+brand.name" aria-roledescription="carousel"
         :style="{'--slide-accent':current.accent}"
         @mouseenter="onCarouselMouseEnter" @mouseleave="onCarouselMouseLeave"
         @focusin="onCarouselFocusIn" @focusout="onCarouselFocusOut"
@@ -283,11 +283,11 @@ async function loadFile(e:Event):Promise<void>{
               <template v-else><path d="M91 8 36 31v33c0 33 23 50 55 60 32-10 55-27 55-60V31z"/><path d="M91 39v36M91 89v3"/><path d="m38 103-13 13m119-13 13 13"/></template>
             </svg>
           </div>
-          <div class="carousel-copy"><h2>{{t(current.title)}}</h2><p>{{t(current.desc)}}</p></div>
+          <div class="carousel-copy"><h2>{{t(current.title)}}</h2><p>{{current.art==='gallery'?localText(current.desc,'Photos captured in '+brand.name+' are not saved to the standard gallery. Work with files inside a protected workspace.'):current.art==='crypto'?localText(current.desc,brand.name+' uses on-device encryption and keys under your control, rather than trusting a server administrator.'):t(current.desc)}}</p></div>
         </div>
         <div class="carousel-dots" role="group" :aria-label="t('Выбор слайда')">
           <button v-for="(feature,i) in features" :key="feature.art" type="button"
-            class="carousel-dot" :class="{active:slide===i}" :aria-label="'Показать слайд '+(i+1)"
+            class="carousel-dot" :class="{active:slide===i}" :aria-label="localText('Показать слайд ','Show slide ')+(i+1)"
             :aria-current="slide===i?'true':undefined" @click="choose(i)"></button>
         </div>
       </section>
@@ -296,8 +296,8 @@ async function loadFile(e:Event):Promise<void>{
     <div v-else class="auth-view" data-testid="welcome-auth">
       <header class="auth-header">
         <RouterLink class="auth-back" to="/welcome" :aria-label="t('Назад')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></RouterLink>
-        <div><h1>{{isRecover?'Восстановить аккаунт':'Создать аккаунт'}}</h1>
-          <p>{{isRecover?'Введите Recovery Key или выберите сохранённый файл.':'Создайте ключ для входа и восстановления доступа.'}}</p>
+        <div><h1>{{isRecover?t('Восстановить аккаунт'):t('Создать аккаунт')}}</h1>
+          <p>{{isRecover?localText('Введите Recovery Key или выберите сохранённый файл.','Enter your Recovery Key or choose the saved file.'):localText('Создайте ключ для входа и восстановления доступа.','Create a key to sign in and recover access.')}}</p>
         </div>
       </header>
       <div v-if="busy" class="auth-loading" role="status" data-testid="welcome-loading">
