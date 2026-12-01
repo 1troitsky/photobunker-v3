@@ -209,11 +209,19 @@ onMounted(()=>{void initialize();checkDelivery()})
   max-height: 73dvh;
   margin: 0 auto;
   padding: 0;
-  border: 0;
+  border:0;
   border-radius: 12px 12px 0 0;
-  background: transparent;
-  color: inherit;
+  background:transparent;
+  color:inherit;
 }
-.notification-delivery-dialog::backdrop { background: #000b; }
+.notification-delivery-dialog::backdrop { background:#000b; }
 .notification-delivery-dialog .sheet { max-height: 73dvh; }
+
+.approved-notifications .section-heading h1{font-size:24px}
+.approved-notifications .section-heading p,.approved-notifications .group p,.approved-notifications .notification-check-row{font-size:15px;color:var(--ui-muted)}
+.approved-notifications .group h2{font-size:20px;color:var(--ui-text)}
+.approved-notifications .panel{background:transparent;border-radius:0;border-bottom:1px solid var(--ui-border)}
+.approved-notifications .plain-action{min-height:48px;font-size:16px;border-radius:24px}
+.approved-notifications .back-link{width:44px;height:44px}
+.notification-delivery-dialog{border-radius:30px 30px 0 0}
 </style>
