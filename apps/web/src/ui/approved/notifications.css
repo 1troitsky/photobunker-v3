@@ -119,3 +119,14 @@
 @media (prefers-reduced-motion:no-preference) {
   .approved-notifications .inbox-event { transition:background-color 120ms ease-out; }
 }
+
+/* Native secondary inbox sizing; keep read state and all event actions. */
+.approved-notifications.content{padding:12px 16px 24px}
+.inbox-heading{font-size:24px}
+.inbox-tabs button{min-height:44px;font-size:16px;border-radius:22px}
+.inbox-event{min-height:76px}
+.event-icon{width:48px;height:48px;border-radius:50%;flex:0 0 48px}
+.event-icon svg{width:25px;height:25px}
+.event-title{font-size:18px}
+.event-body{font-size:15px;line-height:1.45}
+.event-card{border-radius:0;background:transparent;border-bottom:1px solid var(--ui-border)}
