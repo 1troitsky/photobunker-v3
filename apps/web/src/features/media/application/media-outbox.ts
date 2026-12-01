@@ -396,6 +396,35 @@ export async function ownerReplacementSource(mediaId:string):Promise<{sourceCont
   same(session)
   return {sourceContractHash,sourceExpiresAt:contract.expiresAt}
 }
+export type CloudMediaGrantSource={
+  mediaId:string;expiresAt:number;mediaType:MediaType;plainBytes:number;
+  contract:MediaContract;assignmentIds:string[];ownerAssignmentId:string|null
+}
+/** Owner-authenticated, online-only manifest. No original bytes are fetched
+ * or cached. Routing hints cannot authorize a grant: creation rechecks scope. */
+export async function readCloudMediaGrantSource(mediaId:string):Promise<CloudMediaGrantSource>{
+  const session=requireSession()
+  if(!session.online||!navigator.onLine)throw Error('identity.offline')
+  const response=await jsonApi<{
+    mediaId:string;contract:string;signature:string;receipt:MediaReceipt;
+    shareAssignmentIds:string[];shareOwnerAssignmentId:string|null
+  }>(apiPath(mediaId)+'/manifests?shareSource=1')
+  same(session)
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+  if(response.mediaId!==mediaId||typeof response.contract!=='string'||response.contract.length>80000
+    ||typeof response.signature!=='string'||!Array.isArray(response.shareAssignmentIds)
+    ||response.shareAssignmentIds.some(id=>typeof id!=='string'||!uuid.test(id))
+    ||new Set(response.shareAssignmentIds).size!==response.shareAssignmentIds.length
+    ||response.shareOwnerAssignmentId!==null&&!response.shareAssignmentIds.includes(response.shareOwnerAssignmentId))
+    throw Error('media.manifest_invalid')
+  const contract=JSON.parse(response.contract) as MediaContract
+  validateMediaContract(contract,{accountId:session.accountId,mediaId})
+  if(JSON.stringify(contract)!==response.contract||contract.expiresAt<=Date.now())throw Error('media.manifest_invalid')
+  await verifyReceipt(contract,response.receipt)
+  same(session)
+  return {mediaId,expiresAt:contract.expiresAt,mediaType:contract.mediaType,plainBytes:contract.plainBytes,
+    contract,assignmentIds:response.shareAssignmentIds,ownerAssignmentId:response.shareOwnerAssignmentId}
+}
 export async function readCloudMediaMetadata(mediaId:string):Promise<MediaMetadata>{
   const session=requireSession()
   if(!session.online)throw Error('identity.offline')

@@ -750,7 +750,9 @@ function updateViewerOnline():void{
   viewerOnline.value=navigator.onLine
   if(!viewerOnline.value)closeShare()
 }
-const canShareFile=computed(()=>viewerOnline.value&&!!fileUrl.value&&!!activeSession.value?.online&&(sharePhotoRows.value.length+shareMediaRows.value.length===1))
+const canShareFile=computed(()=>viewerOnline.value&&!!fileUrl.value&&!!activeSession.value?.online&&(
+  sharePhotoRows.value.length+shareMediaRows.value.length===1
+  ||current.value?.protocol==='media'&&preview.value?.origin==='cloud'))
 function closeShare():void{
   const wasOpen=shareOpen.value
   shareOpen.value=false

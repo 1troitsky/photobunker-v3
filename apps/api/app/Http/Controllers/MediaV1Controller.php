@@ -332,10 +332,22 @@ final class MediaV1Controller extends Controller
     {
         [$account]=$this->identity->actor($request);
         $m=$this->record($mediaId,$account->id,true);
+        $share=[];
+        if($request->query('shareSource')==='1'){
+            abort_if(DB::table('browser_archive_entries_v1')->where('kind','media')
+                ->where('asset_id',$mediaId)->whereIn('state',['archived','deleting'])->exists(),410);
+            $ids=\App\Assignments\AssignmentFileAccess::mediaScopeIds($account->id,[$mediaId]);
+            sort($ids,SORT_STRING);
+            $binding=DB::table('assignment_owned_media_v1')->where('media_id',$mediaId)
+                ->where('owner_account_id',$account->id)
+                ->where('media_contract_hash',$m->contract_hash)->first();
+            $share=['shareAssignmentIds'=>$ids,'shareOwnerAssignmentId'=>$binding?->assignment_id];
+        }
         return $this->identity->json([
             'mediaId'=>$mediaId,
             'contract'=>$m->contract_json,'signature'=>$m->signature,
             'receipt'=>json_decode($m->receipt,true),
+            ...$share,
         ]);
     }
 

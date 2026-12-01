@@ -10,7 +10,7 @@ import {signedViewMode} from '../../assignments/domain/assignment-file-access'
 import {
   ensureOwnExchangeKey,pinnedPeer,
 } from '../../sharing/key-directory'
-import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox} from './media-outbox'
+import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox,readCloudMediaGrantSource,type CloudMediaGrantSource} from './media-outbox'
 import {makeBrowserFolderThumbnail} from '../../browser/application/browser-folder-thumbnail'
 import {assertAssignmentPhotoPreview,stripAssignmentPhotoPreviewMetadata,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
 import {requireSafeDerivativeCandidate} from './safe-derivatives'
@@ -181,6 +181,7 @@ async function queueGrant(
   mediaId:string,recipientAccountId:string,assignmentId?:string,
   maxExpiresAt?:number|null,safeSourceMediaId?:string,
   previewSource?:{mediaId:string;contractHash:string},memberGrant=false,
+  cloudSource?:CloudMediaGrantSource,
 ):Promise<string>{
   const session=requireSession()
   if(session.accountId===recipientAccountId)
@@ -191,7 +192,10 @@ async function queueGrant(
     ?await requireSafeDerivativeCandidate(safeSourceMediaId,mediaId):null
   const peer=await pinnedPeer(recipientAccountId)
   const local=await listLocalMedia()
-  const row=local.find(x=>x.mediaId===mediaId)
+  const localRow=local.find(x=>x.mediaId===mediaId)
+  const row=cloudSource??localRow
+  if(cloudSource&&(cloudSource.mediaId!==mediaId||candidate||previewSource
+    ||assignmentId!==undefined&&!memberGrant))throw Error('media_grant.invalid_scope')
   const sourceId=previewSource?.mediaId??safeSourceMediaId
   const source=sourceId?local.find(x=>x.mediaId===sourceId):null
   if(previewSource&&(!assignmentId||!source||source.state!=='synced'||!row
@@ -202,7 +206,7 @@ async function queueGrant(
   if(candidate&&(!source||source.state!=='synced'
     ||row?.mediaType!=='photo'||source.mediaType!=='photo'))
     throw Error('media_grant.safe_photos_must_be_synced')
-  if(!row||row.state!=='synced'||row.expiresAt<=Date.now())
+  if(!row||(!cloudSource&&localRow?.state!=='synced')||row.expiresAt<=Date.now())
     throw Error('media_grant.media_must_be_synced')
   validateMediaContract(row.contract,{
     accountId:session.accountId,mediaId,
@@ -256,7 +260,7 @@ async function queueGrant(
   await db.grants.put({
     id:grantId,ownerAccountId:session.accountId,
     recipientAccountId,mediaId,contract:json,signature,state:'queued',
-    ...(assignmentId&&!previewSource&&!memberGrant&&row.capture?{captureProof:{...row.capture}}:{}),
+    ...(assignmentId&&!previewSource&&!memberGrant&&localRow?.capture?{captureProof:{...localRow.capture}}:{}),
   })
   void flushMediaGrants()
   return grantId
@@ -297,6 +301,31 @@ export async function queueAssignmentMemberMediaGrant(
   return queueGrant(mediaId,recipientAccountId,assignmentId,
     Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,row.expiresAt),
     undefined,undefined,true)
+}
+/** Explicit cloud-only grant. Re-fetch scope at the moment of sending, never
+ * infer personal ownership from missing local data or an expired catalog alias. */
+export async function queueCloudMediaRecipientGrant(mediaId:string,recipientAccountId:string):Promise<string>{
+  const session=requireSession()
+  const source=await readCloudMediaGrantSource(mediaId)
+  same(session)
+  if(source.assignmentIds.length===0)
+    return queueGrant(mediaId,recipientAccountId,undefined,undefined,undefined,undefined,false,source)
+  if(source.assignmentIds.length!==1||source.ownerAssignmentId!==source.assignmentIds[0])
+    throw Error('assignment.view_restricted')
+  const assignmentId=source.ownerAssignmentId
+  const a=await import('../../assignments/application/assignment-outbox')
+  const item=await a.getServerAssignmentForEdit(assignmentId)
+  if(item.ownerAccountId!==session.accountId||item.state!=='active'
+    ||!a.assignmentFilesOpenAt(item,Date.now())||signedViewMode(item)!=='full')
+    throw Error('assignment.view_restricted')
+  await pinnedPeer(recipientAccountId)
+  const roster=await a.listAssignmentParticipants(assignmentId)
+  if(!roster.some(x=>x.recipientAccountId===recipientAccountId&&x.role==='contributor'&&x.state==='accepted'))
+    throw Error('assignment.preview_member_required')
+  same(session)
+  return queueGrant(mediaId,recipientAccountId,assignmentId,
+    Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt),
+    undefined,undefined,true,source)
 }
 export async function queueAssignmentPhotoPreview(
   assignmentId:string,sourceMediaId:string,recipientAccountId:string,

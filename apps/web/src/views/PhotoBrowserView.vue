@@ -2204,7 +2204,7 @@ function openPhotoShare(item:CatalogItem):void{
   })
 }
 function openMediaShare(item:CatalogItem):void{
-  if(!activeSession.value||item.source!=='media'||!item.local)return
+  if(!activeSession.value||item.source!=='media'||(!item.local&&!item.cloud))return
   sharePhotoId.value=null
   shareFocusReturnKey=null
   shareMediaId.value=item.id
@@ -2973,7 +2973,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                     <button v-if="item.source==='photo'" type="button" :disabled="!item.local"
                       :aria-label="t('Поделиться файлом ')+item.id" data-testid="browser-photo-share-action"
                       @click="openPhotoShare(item)">{{ t('Поделиться') }}</button>
-                    <button v-else type="button" :disabled="!item.local"
+                    <button v-else type="button" :disabled="!item.local&&!item.cloud"
                       :aria-label="t('Поделиться файлом ')+item.id" data-testid="browser-media-share-action"
                       @click="openMediaShare(item)">{{ t('Поделиться') }}</button>
                     <RouterLink v-if="canEditViaPrivateCopy(item)"

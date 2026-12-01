@@ -10,13 +10,13 @@ import {
 import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
-  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,
+  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,queueCloudMediaRecipientGrant,
   readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,
 } from '../application/media-grants'
 import type {
   ReceivedMediaGrant,OutgoingMediaGrant,
 } from '../application/media-grants'
-import type {StoredMedia} from '../application/media-outbox'
+import {readCloudMediaGrantSource,type StoredMedia,type CloudMediaGrantSource} from '../application/media-outbox'
 import {listSafeDerivativeCandidates} from '../application/safe-derivatives'
 import type {SafeDerivativeCandidate} from '../application/safe-derivatives'
 import {prepareContributorReviewSource} from '../application/public-card-contributor-source'
@@ -57,6 +57,13 @@ const acknowledgedOwner=ref(false)
 const outgoing=ref<OutgoingMediaGrant[]>([])
 const incoming=ref<ReceivedMediaGrant[]>([])
 const memberModes=ref<Record<string,AssignmentViewMode>>({})
+const cloudSource=ref<CloudMediaGrantSource|null>(null)
+const cloudAllowed=computed(()=>!!cloudSource.value&&(
+  cloudSource.value.assignmentIds.length===0||
+  cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
+    &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
+    &&memberModes.value[cloudSource.value.ownerAssignmentId]==='full'))
+const selectedCloudOnly=computed(()=>!!props.selectedMediaId&&!scopedLocalMedia.value.some(x=>x.state==='synced'))
 const safeCandidates=ref<SafeDerivativeCandidate[]>([])
 const scopedLocalMedia=computed(()=>props.selectedMediaId
   ?props.localMedia.filter(media=>media.mediaId===props.selectedMediaId)
@@ -138,9 +145,16 @@ async function hydrate():Promise<void>{
     safeCandidates.value=localSafe
     incoming.value=received
     const modes:Record<string,AssignmentViewMode>={}
+    cloudSource.value=null
     if(session.online){
       const a=await import('../../assignments/application/assignment-outbox')
       const ids=[...new Set(props.localMedia.map(ownedAssignmentId).filter((x):x is string=>!!x))]
+      if(selectedCloudOnly.value&&props.selectedMediaId){
+        const source=await readCloudMediaGrantSource(props.selectedMediaId)
+        if(!latest())return
+        cloudSource.value=source
+        if(source.ownerAssignmentId&&!ids.includes(source.ownerAssignmentId))ids.push(source.ownerAssignmentId)
+      }
       for(const id of ids){
         try{modes[id]=signedViewMode(await a.getServerAssignmentForEdit(id))}
         catch{modes[id]='none'}
@@ -190,8 +204,10 @@ function send(mediaId:string):void{
     const session=activeSession.value,epoch=identityEpoch
     const row=props.localMedia.find(x=>x.mediaId===mediaId)
     const id=row?ownedAssignmentId(row):null
-    const grantId=id?await queueAssignmentMemberMediaGrant(id,mediaId,peer.id)
-      :await queueMediaRecipientGrant(mediaId,peer.id)
+    const grantId=selectedCloudOnly.value&&mediaId===cloudSource.value?.mediaId
+      ?await queueCloudMediaRecipientGrant(mediaId,peer.id)
+      :id?await queueAssignmentMemberMediaGrant(id,mediaId,peer.id)
+        :await queueMediaRecipientGrant(mediaId,peer.id)
     if(!currentIdentity(session,epoch))return
     const pending=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
@@ -538,7 +554,7 @@ watch(activeSession,(next,previous)=>{
   acknowledgedRecipient.value=false
   acknowledgedOwner.value=false
   recipientPeer.value=null;ownerPeer.value=null
-  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={}
+  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null
   busy.value=false
   error.value=''
   status.value=''
@@ -600,7 +616,7 @@ onUnmounted(()=>{
       <span v-else class="status-text">Ключ получателя подтверждён</span>
     </div>
     <template v-if="recipientPeer?.confirmed">
-      <h4>Локально подтверждённые файлы</h4>
+      <h4>{{t('Подтверждённые файлы')}}</h4>
       <p class="muted">Кнопка «Передать медиа» выдаёт полный DEK выбранного
         файла. Если это оригинал, получатель увидит его БЕЗ масок.
         Для закрытой копии используйте отдельное действие Safe ниже.</p>
@@ -612,6 +628,12 @@ onUnmounted(()=>{
         <button v-if="previewAssignmentId(media)" type="button"
           :disabled="busy||!activeSession?.online||!previewAllowed(media)" data-testid="media-send-assignment-preview"
           @click="sendAssignmentPreview(media)">{{ t('Передать только превью 80×80') }}</button>
+      </div>
+      <div v-if="selectedCloudOnly&&cloudSource" class="photo-row" data-testid="media-cloud-share-source">
+        <code>{{cloudSource.mediaType}} · {{cloudSource.mediaId.slice(0,8)}} · {{t('Облако')}}</code>
+        <button type="button" :disabled="busy||!cloudAllowed||!activeSession?.online"
+          @click="send(cloudSource.mediaId)">Передать медиа</button>
+        <p v-if="!cloudAllowed" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
       </div>
     </template>
     <template v-if="scopedSafeCandidates.length||recipientPeer?.confirmed">
