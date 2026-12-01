@@ -778,11 +778,10 @@ watch(descriptionEnabled,v=>{
 const resetForm=undo
 async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.value&&(dirtyPreview.value||(activeTab.value==='rules'&&previewRevision.value===0)))await savePreview()}
 const editorShellOwner={}
-const editorShellPath=route.path
-watch([busy,activeSession,editable],()=>{
-  if(route.path!==editorShellPath){clearAssignmentEditorShellActions(editorShellOwner);return}
+watch([()=>route.path,busy,activeSession,editable],()=>{
+  if(route.name!=='assignment-edit'){clearAssignmentEditorShellActions(editorShellOwner);return}
   assignmentEditorShellActions.value={
-    owner:editorShellOwner,path:editorShellPath,busy:busy.value,
+    owner:editorShellOwner,path:route.path,busy:busy.value,
     canSave:editable.value,
     save:()=>{void submitForm()},reset:()=>{void resetForm()},
   }
