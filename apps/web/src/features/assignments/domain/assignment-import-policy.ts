@@ -5,6 +5,6 @@ export function signedImportAllowed(item:{policyRevision:number;policyAmendmentC
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const c=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
   if([1,2,3,4,5,6].includes(c.version as number))return true
-  if(c.version!==7||typeof c.allowImport!=='boolean')throw Error('assignment.invalid_import_policy')
+  if((c.version!==7&&c.version!==8)||typeof c.allowImport!=='boolean')throw Error('assignment.invalid_import_policy')
   return c.allowImport
 }

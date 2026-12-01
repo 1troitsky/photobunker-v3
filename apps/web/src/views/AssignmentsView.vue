@@ -63,12 +63,13 @@ import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
 import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant} from '../features/media/application/media-grants'
 
+import {signedNumberFiles,assignmentFileName} from '../features/assignments/domain/assignment-file-number'
 import {signedImportAllowed} from '../features/assignments/domain/assignment-import-policy'
 
 type VisibleAssignment={
   id:string;ownerAccountId:string;data:PrivateAssignment|null
   state:string;revision:number;policyRevision:number;privateRevision:number
-  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean
+  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean;numberFiles:boolean
   videoRequirements:CaptureRequirements;audioRequirements:CaptureRequirements
   photoAdvanced:AdvancedRules;videoAdvanced:AdvancedRules;audioAdvanced:AdvancedRules
   localState?:string;goal:number|null;videoGoal:number|null;audioGoal:number|null
@@ -255,13 +256,14 @@ function canOpenBrowser(assignment:VisibleAssignment):boolean{
   const now=Date.now()
   return (assignment.filesAccessUntil??Infinity)>now
     &&(assignment.assignmentAccessUntil??Infinity)>now
-    &&((verifiedFileCount(assignment)??0)>0
+    &&(assignment.isOwner||((verifiedFileCount(assignment)??0)>0
       ||localAssignmentPhotos.value.has(assignment.id)
       ||mediaFiles.value.some(file=>{
-        if(!file.capture||file.expiresAt<=now)return false
-        try{return (JSON.parse(file.capture.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
+        const proof=file.assignmentImport??file.capture
+        if(!proof||file.expiresAt<=now||file.ownerAssignmentState==='conflict')return false
+        try{return (JSON.parse(proof.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
         catch{return false}
-      }))
+      })))
 }
 async function duplicateAssignment():Promise<void>{
   const assignment=selected.value
@@ -278,7 +280,7 @@ async function duplicateAssignment():Promise<void>{
       teamId:data.version===3||data.version===4?data.teamId??undefined:undefined,
       cameraPreset:data.version===4?data.cameraPreset:null,
       initialPolicy:{
-        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,
+        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,numberFiles:assignment.numberFiles,
         videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,
         photoAdvanced:assignment.photoAdvanced,
         videoRequirements:assignment.videoRequirements,audioRequirements:assignment.audioRequirements,
@@ -434,7 +436,7 @@ async function hydrate():Promise<void>{
       audioRequirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false},
       photoAdvanced:EMPTY_ADVANCED_RULES,videoAdvanced:EMPTY_ADVANCED_RULES,
       audioAdvanced:EMPTY_ADVANCED_RULES,
-      allowedMedia:['photo'],allowImport:true,
+      allowedMedia:['photo'],allowImport:true,numberFiles:false,
       localState:item.state,goal:item.photoGoal,videoGoal:null,audioGoal:null,
       confirmedPhotos:null,confirmedVideos:null,confirmedAudio:null,
       createdAt:item.createdAt,isOwner:true,startsAt:item.startsAt,endsAt:item.endsAt,
@@ -574,7 +576,7 @@ async function hydrate():Promise<void>{
         ?(item.confirmedVideoCount??null):0,
       confirmedAudio:offline?null:assignmentFilesOpenAt(item,Date.now())
         ?(item.confirmedAudioCount??null):0,
-      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),
+      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),numberFiles:signedNumberFiles(item),
       createdAt:previous?.createdAt??item.startsAt,
       filesAccessUntil:item.filesAccessUntil??null,
       assignmentAccessUntil:item.assignmentAccessUntil??null,
@@ -1396,7 +1398,7 @@ onBeforeUnmount(suspendAssignments)
           <p v-if="!submissions.length&&!mediaSubmissions.length" class="muted">{{ t('Нет подтверждённых отправок или доступа по E2EE grant.') }}</p>
           <div v-for="entry in submissions" :key="entry.submissionId" class="photo-row">
             <div>
-              <strong>{{ entry.photoId.slice(0,8) }}</strong>
+              <strong>{{ assignmentFileName(selected.id,entry.assignmentFileNumber,'.jpg')||entry.photoId.slice(0,8) }}</strong>
               <small>{{ verifiedPhotoReceipts[entry.submissionId]?t('Подпись отправки проверена'):t('Подпись отправки не проверена') }}</small>
               <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
@@ -1409,7 +1411,7 @@ onBeforeUnmount(suspendAssignments)
           </button>
           <div v-for="entry in mediaSubmissions" :key="entry.submissionId" class="photo-row" data-testid="assignment-media-submission">
             <div>
-              <strong>{{ entry.mediaType==='video'?t('Видео'):entry.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ entry.mediaId.slice(0,8) }}</strong>
+              <strong>{{ entry.mediaType==='video'?t('Видео'):entry.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ assignmentFileName(selected.id,entry.assignmentFileNumber)||entry.mediaId.slice(0,8) }}</strong>
               <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
               <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
               <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>

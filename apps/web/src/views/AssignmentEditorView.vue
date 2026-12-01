@@ -864,6 +864,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
   <p v-if="previewError" class="validation-error" role="alert">{{previewError}}</p>
   <p v-if="previewNotice" role="status">{{previewNotice}}</p>
 </AssignmentPublicCardRules>
+<div class="rule-group"><h2>{{ t('Нумерация') }}</h2><label class="rule-row"><span><strong>{{ t('AssignmentID как часть имени файла') }}</strong><small>{{ t('Единый порядковый номер после принятия файла сервером. Исходное имя сохраняется зашифрованным.') }}</small></span><input class="switch" type="checkbox" role="switch" name="numberFiles" v-model="draft.numberFiles" :disabled="!editable||busy"></label></div>
 <div class="rule-group"><h2>{{ t('Импорт') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить загрузку файлов из других источников') }}</strong><small>{{ t('При запрете принимаются только материалы с подписанной привязкой съёмки к заданию.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" v-model="draft.allowImport" :disabled="!editable||busy"></label></div>
 <div class="rule-group"><h2>{{ t('Категории') }}</h2><label class="rule-row"><span><strong>{{ t('Категория обязательна') }}</strong><small>{{ t('Без категории файл считается незаполненным') }}</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Ограничить список категорий') }}</strong><small>{{ t('Разрешить только категории из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">{{ t('Разрешённые категории') }}<textarea name="categories" rows="3" :placeholder="t('По одной категории в строке')" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>
 <div class="rule-group"><h2>{{ t('Теги') }}</h2><label class="rule-row"><span><strong>{{ t('Теги обязательны') }}</strong><small>{{ t('Фотография должна содержать каждый тег из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="tagsEnabled">{{ t('Обязательные теги') }}<textarea name="requiredTags" rows="3" :placeholder="t('По одному тегу в строке')" v-model="draft.photoTags" :disabled="!editable||busy"></textarea></label></div>
@@ -871,7 +872,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>
   <p class="hint">{{ t('Просмотр, передача и редактирование материалов регулируются подписанными разрешениями. Дополнительные ограничения задания пока не поддерживаются.') }}</p>
-  <p class="hint">{{ t('Автоматическое удаление оригиналов и нумерация по заданию пока недоступны.') }}</p>
+  <p class="hint">{{ t('Автоматическое удаление оригиналов пока недоступно.') }}</p>
 </div>
 </section>
 </template>

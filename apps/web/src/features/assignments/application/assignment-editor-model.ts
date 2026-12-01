@@ -1,12 +1,13 @@
 import { queueAssignmentPolicyChange, signedAllowedAssignmentMedia, signedAdvancedRequirements,
   signedMediaRequirements, signedPolicyGoals, signedPolicyRequirements } from './assignment-outbox'
 import type { AssignmentListing, AllowedAssignmentMedia } from './assignment-outbox'
+import {signedNumberFiles} from '../domain/assignment-file-number'
 import {signedImportAllowed} from '../domain/assignment-import-policy'
 import { parseRulesCsv } from '../domain/advanced-rules'
 
 export type EditorDraft={
   photoGoal:string;videoGoal:string;audioGoal:string
-  photo:boolean;video:boolean;audio:boolean;allowImport:boolean
+  photo:boolean;video:boolean;audio:boolean;allowImport:boolean;numberFiles:boolean
   photoRequiredCategory:boolean;photoDescriptionMin:number;photoGps:boolean
   videoRequiredCategory:boolean;videoDescriptionMin:number;videoGps:boolean
   audioRequiredCategory:boolean;audioDescriptionMin:number;audioGps:boolean
@@ -15,7 +16,7 @@ export type EditorDraft={
   audioCategories:string;audioTags:string
 }
 export const blankEditorDraft=():EditorDraft=>({
-  photoGoal:'',videoGoal:'',audioGoal:'',photo:true,video:false,audio:false,allowImport:true,
+  photoGoal:'',videoGoal:'',audioGoal:'',photo:true,video:false,audio:false,allowImport:true,numberFiles:false,
   photoRequiredCategory:false,photoDescriptionMin:0,photoGps:false,
   videoRequiredCategory:false,videoDescriptionMin:0,videoGps:false,
   audioRequiredCategory:false,audioDescriptionMin:0,audioGps:false,
@@ -40,7 +41,7 @@ export function editorDraftFromListing(row:AssignmentListing):EditorDraft{
     videoGoal:goals.videoGoal===null?'':String(goals.videoGoal),
     audioGoal:goals.audioGoal===null?'':String(goals.audioGoal),
     photo:kinds.includes('photo'),video:kinds.includes('video'),audio:kinds.includes('audio'),
-    allowImport:signedImportAllowed(row),
+    allowImport:signedImportAllowed(row),numberFiles:signedNumberFiles(row),
     photoRequiredCategory:common.requiredCategory,
     photoDescriptionMin:common.descriptionMinLength,photoGps:common.requiredGps,
     videoRequiredCategory:video.requiredCategory,
@@ -103,7 +104,7 @@ export function buildEditorPolicy(
     photoGoal:draft.photo?positiveGoal(draft.photoGoal,9999):null,
     videoGoal:draft.video?positiveGoal(draft.videoGoal,999):null,
     audioGoal:draft.audio?positiveGoal(draft.audioGoal,999):null,
-    allowedMedia,allowImport:draft.allowImport,
+    allowedMedia,allowImport:draft.allowImport,numberFiles:draft.numberFiles,
     requiredCategory:draft.photo&&draft.photoRequiredCategory,
     descriptionMinLength:draft.photo?minLength(draft.photoDescriptionMin):0,
     requiredGps:draft.photo&&draft.photoGps,
