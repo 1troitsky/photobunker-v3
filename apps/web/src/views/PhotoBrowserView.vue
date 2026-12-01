@@ -87,6 +87,7 @@ import type {ArchivePending} from '../features/browser/application/archive-outbo
 import type {ArchiveEntry,ArchiveAction} from '../features/browser/application/browser-archive'
 
 const route=useRoute(),router=useRouter()
+const tabMemoryLease=dockTabMemory.lease()
 // A display filter over already authorized files, never a file access grant.
 function readAssignmentScope(value:unknown):string|null{
   if(value===undefined)return null
@@ -2281,7 +2282,7 @@ watch([activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,sel
 },{immediate:true})
 let browserTabMounted=false
 onBeforeRouteLeave((_to,from)=>{
-  dockTabMemory.save('browser',{
+  dockTabMemory.save(tabMemoryLease,'browser',{
     route:from.fullPath,filter:filter.value,sort:sort.value,view:view.value,
     treeExpanded:[...treeExpanded.value],search:search.value,searchOpen:searchOpen.value,
     searchFolderScope:searchFolderScope.value,searchSelectedFolder:searchSelectedFolder.value,
@@ -2295,7 +2296,7 @@ onMounted(()=>{
   retentionTimer=setInterval(()=>{retentionClock.value=Date.now()},60000)
   const identity=activeSession.value
   const restored=identity?takeBrowserReturn(identity.accountId,identity.deviceId):null
-  const saved=dockTabMemory.read('browser')
+  const saved=dockTabMemory.read(tabMemoryLease,'browser')
   const tabState=!restored&&saved?.route===route.fullPath?saved:undefined
   if(restored){
     filter.value=restored.filter;sort.value=restored.sort;view.value=restored.view
@@ -2330,7 +2331,7 @@ onMounted(()=>{
   void refreshArchivePending();const catalogLoaded=refresh()
   if(tabState)void Promise.allSettled([foldersLoaded,assignmentFoldersLoaded,catalogLoaded]).then(async()=>{
     await nextTick()
-    if(browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
+    if(dockTabMemory.valid(tabMemoryLease)&&browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
       restoreDockScroll(tabState.scrollTop)
   })
 })
