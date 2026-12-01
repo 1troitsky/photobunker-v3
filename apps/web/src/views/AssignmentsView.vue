@@ -78,6 +78,7 @@ type SafetyCheck={accountId:string;fingerprint:string;confirmed:boolean}
 type Submission=AssignmentPhotoSubmission
 
 const route=useRoute(),router=useRouter()
+const tabMemoryLease=dockTabMemory.lease()
 const assignments=ref<VisibleAssignment[]>([])
 const invites=ref<ReceivedAssignmentInvite[]>([])
 const removalNotices=ref<CheckedAssignmentRemovalNotice[]>([])
@@ -1021,19 +1022,19 @@ watch(settingsOpen,open=>{if(open)void refreshUsage()})
 watch(workOpen,open=>{if(open&&selected.value?.isOwner)void loadSubmissions()})
 let assignmentTabMounted=false
 onBeforeRouteLeave(()=>{
-  dockTabMemory.save('assignments',{filter:filters.value,sorting:sorting.value,search:search.value,
+  dockTabMemory.save(tabMemoryLease,'assignments',{filter:filters.value,sorting:sorting.value,search:search.value,
     showSearch:showSearch.value,detailId:activeSheet.value==='detail'?selectedId.value:null,scrollTop:dockScrollTop()})
 })
 onMounted(()=>{
   assignmentTabMounted=true
-  const saved=dockTabMemory.read('assignments'),identity=activeSession.value
+  const saved=dockTabMemory.read(tabMemoryLease,'assignments'),identity=activeSession.value
   if(saved){filters.value=saved.filter;sorting.value=saved.sorting;search.value=saved.search;showSearch.value=saved.showSearch}
   void refresh().then(async()=>{
-    if(!saved||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
+    if(!saved||!dockTabMemory.valid(tabMemoryLease)||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
     // A fresh explicit assignment link wins over a suspended detail.
     if(!selectedId.value&&!route.query.assignmentId&&!route.query.created&&saved.detailId&&assignments.value.some(row=>row.id===saved.detailId))choose(saved.detailId)
     await nextTick()
-    if(assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))restoreDockScroll(saved.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))restoreDockScroll(saved.scrollTop)
   })
 })
 onUnmounted(()=>{assignmentTabMounted=false;cleanPreview()})
