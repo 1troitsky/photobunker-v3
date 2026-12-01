@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatGPS } from '../ui/fieldwork/format-gps'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {useDialogFocus} from '../ui/fieldwork/dialog-focus'
 import { assignmentMonthlyPlanLabel } from '../features/assignments/application/monthly-usage'
 import type {MixedCreationIntent,MixedCreationStage} from '../features/assignments/domain/mixed-creation'
 import { RouterLink,useRoute,useRouter } from 'vue-router'
@@ -153,6 +154,8 @@ type SortOrder='created'|'files'|'deadline'
 const sorting=ref<SortOrder>('created')
 const sortDraft=ref<SortOrder>('created')
 function openSettings():void{
+  if(activeSheet.value)return
+  rememberOpener(document.querySelector('.shell-header button[aria-label="Настройки заданий"]'))
   sortDraft.value=sorting.value
   settingsOpen.value=true
 }
@@ -161,6 +164,9 @@ function applySorting():void{
   settingsOpen.value=false
 }
 const selected=computed(()=>assignments.value.find(a=>a.id===selectedId.value)??null)
+const assignmentPage=ref<HTMLElement|null>(null)
+const activeSheet=computed(()=>!activeSession.value?null:settingsOpen.value?'settings':selected.value?menuOpen.value?'menu':workOpen.value?'work':'detail':null)
+const {rememberOpener,onDialogKeydown}=useDialogFocus(activeSheet,assignmentPage)
 const localAssignmentPhotos=computed(()=>{
   const byAssignment=new Map<string,number>()
   const add=(id:unknown)=>{
@@ -359,7 +365,7 @@ function resetSensitive():void {
   mediaNextCursor.value=null
   monthlyUsage.value=null;pendingMixed.value={}
   submissions.value=[];photoNextCursor.value=null;verifiedPhotoReceipts.value={}
-  selectedId.value='';ownerCheck.value=null
+  selectedId.value='';settingsOpen.value=false;menuOpen.value=false;workOpen.value=false;ownerCheck.value=null
   contributorCheck.value=null;showingOfflineSnapshot.value=false;cleanPreview()
 }
 function explain(e:unknown):string{
@@ -1016,14 +1022,14 @@ onUnmounted(cleanPreview)
 </script>
 
 <template>
-<section class="approved-assignments content-inner" data-testid="assignments-page">
+<section ref="assignmentPage" class="approved-assignments content-inner" data-testid="assignments-page">
 <div class="page-heading"><h1>Задания</h1><div class="task-counters" aria-label="Статистика заданий"><div><strong>{{count}}</strong><small>Всего</small></div><div><strong>{{activeCount}}</strong><small>Активных</small></div><div><strong>{{finishedCount}}</strong><small>Готово</small></div></div></div>
 <nav class="list-tabs" role="tablist" aria-label="Фильтр заданий"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{item.label}}</button></nav>
 <label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" aria-label="Поиск заданий" placeholder="Поиск по заданиям" autocomplete="off"></label>
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">Создать или восстановить аккаунт</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
 <article v-for="assignment in visible" :key="assignment.id" class="task-card" :data-testid="'assignment-card-'+assignment.id">
-<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||'Зашифрованное задание'}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?'Не принято':assignment.localState==='retry'?'Повтор отправки':assignment.localState==='queued'?'В очереди':assignment.state==='finished'?'Завершено':assignment.startsAt>Date.now()?'Запланировано':'В работе'}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?'Владелец':'Исполнитель'}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="'Действия: '+(assignment.data?.title||assignment.id)" @click="choose(assignment.id);menuOpen=true">•••</button></div>
+<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="rememberOpener($event.currentTarget);workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||'Зашифрованное задание'}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?'Не принято':assignment.localState==='retry'?'Повтор отправки':assignment.localState==='queued'?'В очереди':assignment.state==='finished'?'Завершено':assignment.startsAt>Date.now()?'Запланировано':'В работе'}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?'Владелец':'Исполнитель'}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="'Действия: '+(assignment.data?.title||assignment.id)" @click="rememberOpener($event.currentTarget);choose(assignment.id);menuOpen=true">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
   <div><small>Начало</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
@@ -1050,9 +1056,9 @@ onUnmounted(cleanPreview)
 </article>
 <div v-if="!visible.length" class="empty-state">Задания не найдены</div>
 </div>
-<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Настройки заданий"><div class="dialog-heading"><strong>Настройки заданий</strong><button type="button" aria-label="Закрыть" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">Сортировка<select v-model="sortDraft" id="sort-select"><option value="created">Дата создания</option><option disabled>Дата изменения</option><option value="files">Количество материалов</option><option value="deadline">Дата завершения</option></select></label><button type="button" @click="applySorting">Применить</button><button type="button" :disabled="busy||syncing" @click="synchronize">Синхронизировать</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
+<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" aria-label="Настройки заданий" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>Настройки заданий</strong><button type="button" aria-label="Закрыть" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">Сортировка<select v-model="sortDraft" id="sort-select"><option value="created">Дата создания</option><option disabled>Дата изменения</option><option value="files">Количество материалов</option><option value="deadline">Дата завершения</option></select></label><button type="button" @click="applySorting">Применить</button><button type="button" :disabled="busy||syncing" @click="synchronize">Синхронизировать</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
 <div v-if="selected&&menuOpen" class="dialog-overlay" @click.self="choose('')" @keydown.esc.stop="choose('')">
-  <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Действия с заданием'">
+  <section class="dialog-sheet" data-assignment-sheet="menu" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Действия с заданием'" @keydown="onDialogKeydown">
     <div class="dialog-heading"><strong>{{selected.data?.title||'Задание'}}</strong><button type="button" aria-label="Закрыть" @click="choose('')">✕</button></div>
     <div class="dialog-content">
       <button type="button" @click="menuOpen=false">Открыть задание</button>
@@ -1063,7 +1069,7 @@ onUnmounted(cleanPreview)
   </section>
 </div>
 <div v-if="selected&&!workOpen&&!menuOpen" class="dialog-overlay" @keydown.esc.stop="choose('')" @click.self="choose('')">
-  <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'">
+  <section class="dialog-sheet" data-assignment-sheet="detail" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'" @keydown="onDialogKeydown">
     <div class="dialog-heading">
       <strong>{{selected.data?.title||'Задание'}}</strong>
       <button type="button" aria-label="Закрыть" @click="choose('')">✕</button>
@@ -1084,7 +1090,7 @@ onUnmounted(cleanPreview)
   </section>
 </div>
 <template v-if="activeSession">
-      <div v-if="selected&&workOpen" class="dialog-overlay"><section class="dialog-sheet"><div class="dialog-content assignment-detail">
+      <div v-if="selected&&workOpen" class="dialog-overlay" @keydown.esc.stop="choose('')"><section class="dialog-sheet" data-assignment-sheet="work" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Участники и материалы'" @keydown="onDialogKeydown"><div class="dialog-content assignment-detail">
         <div class="assignment-detail-title">
           <h2>{{ selected.data?.title||'Зашифрованное задание' }}</h2>
           <button type="button" @click="choose('')">Закрыть</button>
