@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
@@ -42,7 +43,7 @@ const sizeChoices: readonly {value:TextSize;label:string}[] = [
  {value:'small',label:'Мелкий'}, {value:'normal',label:'Обычный'}, {value:'large',label:'Крупный'},
 ]
 const languageChoices: readonly {value:Language;label:string}[] = [
- {value:'ru',label:'Русский'}, {value:'en',label:'English'},
+ {value:'auto',label:'Автоматически'}, {value:'en',label:'English'}, {value:'ru',label:'Русский'},
 ]
 function changeVisual():void{
   notice.value='';error.value=''
@@ -64,7 +65,7 @@ watch(() => route.query.field, () => { void focusRequestedField() })
 const draft = ref<DockId[]>([...(resumed?.dock??savedDock.value)])
 const draftLaunch = ref<LaunchPage>(resumed?.launch??savedLaunch.value)
 const notice = ref('')
-const error = ref(suspended&&!resumed?'Сохранённые настройки изменились. Черновик оформления не применён.':'')
+const error = ref(suspended&&!resumed?t('Сохранённые настройки изменились. Черновик оформления не применён.'):'')
 const dragging = ref<DockId | null>(null)
 const dirty = computed(() =>
   JSON.stringify(draft.value) !== JSON.stringify(savedDock.value)
@@ -131,10 +132,10 @@ function cancel(): void {
 function save(): void {
   if (!dirty.value) return
   if (!saveCompleteAppearance(draft.value,draftLaunch.value,draftVisual.value)) {
-    error.value='Не удалось сохранить оформление на этом устройстве. Настройки не изменены.'
+    error.value=t('Не удалось сохранить оформление на этом устройстве. Настройки не изменены.')
     return
   }
-  notice.value='Сохранено на этом устройстве.'
+  notice.value=t('Сохранено на этом устройстве.')
   error.value=''
 }
 function updateLaunch(): void {
@@ -155,23 +156,23 @@ onBeforeRouteLeave((to,from) => {
   }
   dockTabMemory.take(tabLease,'appearance')
   if (!dirty.value) return true
-  return window.confirm('Изменения оформления не сохранены. Выйти без сохранения?')
+  return window.confirm(t('Изменения оформления не сохранены. Выйти без сохранения?'))
 })
 </script>
 
 <template>
   <section class="appearance-page" data-testid="appearance-page">
     <header class="appearance-heading">
-      <h1>Оформление</h1>
-      <p>Внешний вид и поведение интерфейса</p>
+      <h1>{{ t('Оформление') }}</h1>
+      <p>{{ t('Внешний вид и поведение интерфейса') }}</p>
     </header>
 
     <div class="appearance-body">
       <section id="setting-field-theme" ref="themeSection" tabindex="-1"
         class="appearance-section" aria-labelledby="theme-title" data-testid="appearance-theme-field">
-        <h2 id="theme-title">Тема</h2>
+        <h2 id="theme-title">{{ t('Тема') }}</h2>
         <div class="option-panel">
-          <div class="theme-grid" role="group" aria-label="Тема">
+          <div class="theme-grid" role="group" :aria-label="t('Тема')">
             <button v-for="option in themeChoices" :key="option.value" type="button"
               class="theme-card" :aria-pressed="draftVisual.theme===option.value"
               :data-testid="'appearance-theme-'+option.value"
@@ -180,19 +181,19 @@ onBeforeRouteLeave((to,from) => {
                 <span class="mini-bar"></span><span class="mini-line"></span>
                 <span class="mini-line short"></span><span class="mini-hl"></span>
               </span>
-              <span class="theme-label"><span>{{ option.label }}</span>
+              <span class="theme-label"><span>{{ t(option.label) }}</span>
                 <span v-if="draftVisual.theme===option.value" class="picked" aria-hidden="true">✓</span>
               </span>
             </button>
           </div>
-          <p class="option-help">Системная тема следует настройкам устройства.</p>
+          <p class="option-help">{{ t('Системная тема следует настройкам устройства.') }}</p>
         </div>
       </section>
       <section id="setting-field-accent" ref="accentSection" tabindex="-1"
         class="appearance-section" aria-labelledby="accent-title" data-testid="appearance-accent-field">
-        <h2 id="accent-title">Основной цвет</h2>
+        <h2 id="accent-title">{{ t('Основной цвет') }}</h2>
         <div class="option-panel">
-          <div class="color-grid" role="group" aria-label="Основной цвет">
+          <div class="color-grid" role="group" :aria-label="t('Основной цвет')">
             <button v-for="option in accentChoices" :key="option.value" type="button"
               class="color-button" :aria-pressed="draftVisual.accent===option.value"
               :data-testid="'appearance-accent-'+option.value"
@@ -203,56 +204,56 @@ onBeforeRouteLeave((to,from) => {
                   <path d="m4 12 5 5L20 6"/>
                 </svg>
               </span>
-              <span>{{option.label}}</span>
+              <span>{{t(option.label)}}</span>
             </button>
           </div>
-          <p class="option-help">Меняется только цветовой акцент интерфейса.</p>
+          <p class="option-help">{{ t('Меняется только цветовой акцент интерфейса.') }}</p>
         </div>
       </section>
       <section id="setting-field-size" ref="sizeSection" tabindex="-1"
         class="appearance-section" aria-labelledby="size-title" data-testid="appearance-size-field">
-        <h2 id="size-title">Размер текста</h2>
+        <h2 id="size-title">{{ t('Размер текста') }}</h2>
         <div class="option-panel">
-          <div class="segment" role="group" aria-label="Размер текста">
+          <div class="segment" role="group" :aria-label="t('Размер текста')">
             <button v-for="option in sizeChoices" :key="option.value" type="button"
               class="seg-button" :aria-pressed="draftVisual.size===option.value"
               :data-testid="'appearance-size-'+option.value"
-              @click="draftVisual.size=option.value;changeVisual()">{{option.label}}</button>
+              @click="draftVisual.size=option.value;changeVisual()">{{t(option.label)}}</button>
           </div>
-          <div class="example-text">Это пример текста в выбранном размере.</div>
+          <div class="example-text">{{ t('Это пример текста в выбранном размере.') }}</div>
         </div>
       </section>
       <section id="setting-field-language" ref="languageSection" tabindex="-1"
         class="appearance-section" aria-labelledby="language-title" data-testid="appearance-language-field">
-        <h2 id="language-title">Язык</h2>
-        <div class="option-list" role="group" aria-label="Язык">
+        <h2 id="language-title">{{ t('Язык') }}</h2>
+        <div class="option-list" role="group" :aria-label="t('Язык')">
           <button v-for="option in languageChoices" :key="option.value" type="button"
             class="option-row" :aria-pressed="draftVisual.language===option.value"
             :data-testid="'appearance-language-'+option.value"
             @click="draftVisual.language=option.value;changeVisual()">
             <span class="option-icon" aria-hidden="true">◎</span>
-            <span class="option-copy"><strong>{{option.label}}</strong>
+            <span class="option-copy"><strong>{{t(option.label)}}</strong>
               <small>{{option.value==='ru'?'RU':'EN'}}</small>
             </span>
             <span v-if="draftVisual.language===option.value" class="option-mark" aria-hidden="true">✓</span>
           </button>
         </div>
-        <p class="option-help">Настройка языка интерфейса на устройстве. Полный перевод всех экранов ещё не завершён.</p>
+        <p class="option-help">{{ t('Настройка языка интерфейса на устройстве. Полный перевод всех экранов ещё не завершён.') }}</p>
       </section>
       <section id="setting-field-launch" ref="launchSection" tabindex="-1"
         class="appearance-section" aria-labelledby="launch-title" data-testid="appearance-launch-field">
-        <h2 id="launch-title">Стартовая страница</h2>
+        <h2 id="launch-title">{{ t('Стартовая страница') }}</h2>
         <div class="appearance-panel">
           <p class="launch-hint">Какой раздел открывать при запуске {{brand.name}}. Прямые ссылки на файлы и задания сохраняются.</p>
-          <div class="launch-options" role="radiogroup" aria-label="Стартовая страница">
+          <div class="launch-options" role="radiogroup" :aria-label="t('Стартовая страница')">
             <label v-for="option in launchChoices" :key="option.id" class="launch-option"
               :class="{chosen:draftLaunch===option.id}">
               <input v-model="draftLaunch" type="radio" name="launch-page"
                 :value="option.id" :data-testid="'launch-page-'+option.id"
                 @change="updateLaunch">
               <span class="launch-option-content">
-                <strong>{{ option.label }}</strong>
-                <small>{{ option.description }}</small>
+                <strong>{{ t(option.label) }}</strong>
+                <small>{{ t(option.description) }}</small>
               </span>
             </label>
           </div>
@@ -263,23 +264,23 @@ onBeforeRouteLeave((to,from) => {
         class="appearance-section" aria-labelledby="dock-title" data-testid="appearance-dock-field">
         <div class="dock-heading">
           <div>
-            <h2 id="dock-title">Настройка нижней панели</h2>
-            <p>Выбери разделы и их порядок. Профиль и настройки всегда остаются в панели.</p>
+            <h2 id="dock-title">{{ t('Настройка нижней панели') }}</h2>
+            <p>{{ t('Выбери разделы и их порядок. Профиль и настройки всегда остаются в панели.') }}</p>
           </div>
           <span class="dock-count" data-testid="dock-count">{{ draft.length }} / 6</span>
         </div>
 
         <div class="appearance-panel">
-          <h3>В панели</h3>
+          <h3>{{ t('В панели') }}</h3>
           <div class="dock-list">
             <div v-for="(entry,index) in chosen" :key="entry.id"
               class="dock-line" :data-testid="'dock-row-'+entry.id"
               draggable="true" @dragstart="onDragStart($event,entry.id)"
               @dragover.prevent @drop="onDrop($event,entry.id)"
               @dragend="dragging=null">
-              <span class="dock-grip" title="Переместить строку" aria-hidden="true">⋮⋮</span>
-              <span class="dock-label">{{ entry.name }}</span>
-              <span v-if="entry.id==='settings'" class="required-label">Обязательно</span>
+              <span class="dock-grip" :title="t('Переместить строку')" aria-hidden="true">⋮⋮</span>
+              <span class="dock-label">{{ t(entry.name) }}</span>
+              <span v-if="entry.id==='settings'" class="required-label">{{ t('Обязательно') }}</span>
               <div class="dock-actions">
                 <button type="button" :disabled="index===0"
                   :data-testid="'dock-up-'+entry.id"
@@ -298,23 +299,23 @@ onBeforeRouteLeave((to,from) => {
             </div>
           </div>
 
-          <h3 class="available-heading">Добавить раздел</h3>
+          <h3 class="available-heading">{{ t('Добавить раздел') }}</h3>
           <div class="available-list">
             <button v-for="entry in otherChoices" :key="entry.id" type="button"
               class="dock-add" :disabled="entry.to===null||draft.length>=6"
               :data-testid="'dock-add-'+entry.id"
               @click="add(entry.id)">
-              <span>{{ entry.name }}<small v-if="entry.to===null">Ещё не подключено</small></span>
+              <span>{{ t(entry.name) }}<small v-if="entry.to===null">{{ t('Ещё не подключено') }}</small></span>
               <span class="dock-plus" aria-hidden="true">{{ entry.to===null ? '—' : '+' }}</span>
             </button>
-            <p v-if="otherChoices.length===0" class="empty-state">Все доступные разделы добавлены.</p>
+            <p v-if="otherChoices.length===0" class="empty-state">{{ t('Все доступные разделы добавлены.') }}</p>
           </div>
 
           <div class="appearance-meta">
             <button type="button" class="reset-action" @click="resetToDefault">
-              Вернуть стандартный порядок
+              {{ t('Вернуть стандартный порядок') }}
             </button>
-            <span>От 3 до 6 разделов</span>
+            <span>{{ t('От 3 до 6 разделов') }}</span>
           </div>
         </div>
       </section>
@@ -322,12 +323,12 @@ onBeforeRouteLeave((to,from) => {
     </div>
 
     <div class="appearance-actions">
-      <button type="button" class="cancel" @click="cancel">Отмена</button>
-      <button type="button" class="save" :disabled="!dirty" @click="save">Сохранить</button>
+      <button type="button" class="cancel" @click="cancel">{{ t('Отмена') }}</button>
+      <button type="button" class="save" :disabled="!dirty" @click="save">{{ t('Сохранить') }}</button>
     </div>
     <p v-if="notice" role="status" class="save-notice">{{ notice }}</p>
     <p v-if="error" role="alert" class="save-error">{{ error }}</p>
-    <p class="storage-notice">Dock, стартовая страница и оформление сохраняются одним действием на этом устройстве. Перенос между устройствами пока не подключён.</p>
+    <p class="storage-notice">{{ t('Dock, стартовая страница и оформление сохраняются одним действием на этом устройстве. Перенос между устройствами пока не подключён.') }}</p>
   </section>
 </template>
 
