@@ -115,3 +115,21 @@ test('Anonymous public card failure is localized without exposing a file',async(
   await expect(page.getByText('This file is unavailable via the public link.',{exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'Download file',exact:true})).toBeDisabled()
 })
+
+
+test('English contacts and notification settings retain real controls and honest delivery status',async({page})=>{
+  await page.goto('/settings')
+  await page.getByRole('button',{name:'Create key',exact:true}).click()
+  await page.getByLabel('I saved the recovery key').check()
+  await page.getByRole('button',{name:'Finish registration'}).click()
+  await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+  await page.goto('/contacts')
+  await expect(page.getByRole('tablist',{name:'Contacts and teams'})).toBeVisible()
+  await page.goto('/notifications/settings')
+  const settings=page.getByTestId('notification-settings-page')
+  await expect(settings.getByRole('heading',{name:'Notification settings',exact:true})).toBeVisible()
+  await expect(settings.getByText('System push is not available yet.',{exact:true})).toBeVisible()
+  await expect(settings.getByTestId('notification-setting-quiet-enabled')).toBeVisible()
+  await page.goto('/messages')
+  await expect(page.getByTestId('messages-compose')).toHaveAttribute('aria-label','New message')
+})
