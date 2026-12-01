@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test'
 test('Cloud-only P2 grant after device recovery shares manifest keys without fetching original data',async({browser})=>{
-  test.setTimeout(360000)
+  test.setTimeout(420000)
   const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
   const [origin,recipient,recovered]=await Promise.all(contexts.map(c=>c.newPage()))
   async function enroll(page:Page){
@@ -387,5 +387,47 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     await openAssignmentShare(photo)
     await expect(action).toBeDisabled()
     await expect(preview).toBeEnabled({timeout:30000})
+    // Change an accepted curator to Viewer using the actual Native editor.
+    await origin.goto('/assignments/'+assignmentId+'/edit')
+    await expect(origin.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await edit.getByRole('tab',{name:'Участники',exact:true}).click()
+    const member=edit.getByTestId('editor-participant-'+peer.id)
+    await expect(member).toContainText('Куратор',{timeout:30000})
+    await member.getByRole('button').click()
+    await origin.getByTestId('assignment-member-role').selectOption('viewer')
+    origin.once('dialog',d=>d.accept())
+    await origin.getByTestId('assignment-member-role-save').click()
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const i=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id)
+      return i?{state:i.state,role:i.role}:null
+    },assignmentId),{timeout:30000}).toEqual({state:'pending',role:'viewer'})
+    await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,tiny.id)).toBe(410)
+    await recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.queueAssignmentAcceptance((await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!)
+      await a.flushAssignmentOutbox()
+    },assignmentId)
+    await expect.poll(()=>origin.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentParticipants(id)).some(x=>x.recipientAccountId===peerId&&x.state==='accepted'&&x.role==='viewer')
+    },{id:assignmentId,peerId:peer.id}),{timeout:30000}).toBe(true)
+    // Reacceptance cannot revive old keys or scoped grants.
+    await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,tiny.id)).toBe(410)
+    await recovered.getByTestId('browser-media-share-close').click()
+    await openAssignmentShare(photo)
+    await expect(preview).toBeEnabled({timeout:30000})
+    recovered.once('dialog',d=>d.accept())
+    await preview.click()
+    await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
+    const newPreview=await recovered.evaluate(async({source,oldId})=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      return (await g.listOutgoingMediaGrants()).find(x=>x.id!==oldId&&x.state==='sent'&&JSON.parse(x.contract).sourceMediaId===source)?.id
+    },{source:photo,oldId:tiny.id})
+    expect(newPreview).toBeTruthy()
+    await recipient.goto('/browser?assignmentId='+assignmentId)
+    await recipient.getByTestId('browser-received-'+newPreview).click({timeout:30000})
+    await expect(recipient.getByTestId('received-image')).toBeVisible({timeout:30000})
+    await expect(recipient.getByTestId('assignment-curator-review')).toHaveCount(0)
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })

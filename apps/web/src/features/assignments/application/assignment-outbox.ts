@@ -1514,10 +1514,10 @@ export async function getCachedAssignmentForEdit(id:string):Promise<AssignmentLi
 
 /** A cached signed invite grants local capture only to contributors.
  * Server-side live membership is checked independently at upload/submission. */
-async function requireCaptureRole(item:AssignmentListing):Promise<void>{
+async function requireCaptureRole(item:AssignmentListing,verifiedFeed?:ReceivedAssignmentInvite[]):Promise<void>{
   const session=requireSession()
   if(item.ownerAccountId===session.accountId)return
-  const invites=session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites()
+  const invites=verifiedFeed??(session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites())
   const invite=invites.find(i=>i.assignmentId===item.assignmentId&&i.ownerAccountId===item.ownerAccountId&&i.state==='accepted')
   if(!invite)throw Error('assignment.capture_role_required')
   await verifyAssignmentInvite(invite,true)
@@ -1527,14 +1527,13 @@ async function requireCaptureRole(item:AssignmentListing):Promise<void>{
 export async function listVerifiedCapturePolicies():Promise<AssignmentListing[]>{
   const rows=await listCachedAssignmentSnapshots()
   const session=requireSession()
-  if(session.online&&navigator.onLine&&rows.some(item=>item.ownerAccountId!==session.accountId)){
-    await listAssignmentInvites()
-    assertSame(session)
-  }
+  const feed=rows.some(item=>item.ownerAccountId!==session.accountId)
+    ?session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites():[]
+  assertSame(session)
   const allowed:AssignmentListing[]=[]
   for(const item of rows){
     if(item.state!=='active'||!assignmentFilesOpenAt(item,Date.now())||!schedulePermitsAt(item,Date.now()))continue
-    try{await requireCaptureRole(item);allowed.push(item)}catch{/* no signed capture authority */}
+    try{await requireCaptureRole(item,feed);allowed.push(item)}catch{/* no signed capture authority */}
   }
   return allowed
 }
