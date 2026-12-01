@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {t} from '../ui/fieldwork/ui-language'
+import {assignmentEditorShellActions,clearAssignmentEditorShellActions} from '../features/assignments/application/assignment-shell-actions'
 import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
@@ -776,12 +777,24 @@ watch(descriptionEnabled,v=>{
 })
 const resetForm=undo
 async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.value&&(dirtyPreview.value||(activeTab.value==='rules'&&previewRevision.value===0)))await savePreview()}
+const editorShellOwner={}
+const editorShellPath=route.path
+watch([busy,activeSession,editable],()=>{
+  if(route.path!==editorShellPath){clearAssignmentEditorShellActions(editorShellOwner);return}
+  assignmentEditorShellActions.value={
+    owner:editorShellOwner,path:editorShellPath,busy:busy.value,
+    canSave:editable.value,
+    save:()=>{void submitForm()},reset:()=>{void resetForm()},
+  }
+},{immediate:true})
+onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
+
 
 </script>
 <template>
 <section class="approved-assignment-editor app" data-testid="fieldwork-assignment-editor">
 <div class="app-main" id="editor-content"><div class="content-inner">
-<div class="editor-heading"><h1>{{ t('Редактирование задания') }}</h1><span v-if="busy||dirty||dirtyPreview" id="draft-state">{{busy?t('Сохранение…'):t('Есть изменения')}}</span></div>
+<div v-if="busy||dirty||dirtyPreview" class="editor-heading native-draft-state"><span id="draft-state">{{busy?t('Сохранение…'):t('Есть изменения')}}</span></div>
 <div v-if="editorStatus" class="form-section" role="status">
   <p>{{ t(editorStatus) }}</p>
   <button v-if="restoringDraft||pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">{{ t('Обновить задание') }}</button>
@@ -836,7 +849,7 @@ async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.
 </template>
 <p v-if="error" class="validation-error" id="form-error" role="alert">{{ t(error) }}</p><p v-if="notice" role="status">{{ t(notice) }}</p>
 </div></div>
-<footer v-if="listing" class="editor-footer"><div class="footer-caption"><small id="draft-caption">{{ t('Изменения задания') }}</small><button type="button" @click="resetForm">{{ t('Отмена') }}</button></div><button class="primary-save" type="button" @click="submitForm" :disabled="!editable">{{busy?t('Сохранение…'):t('Сохранить изменения')}} <span aria-hidden="true">✓</span></button></footer>
+
 <div v-if="inviteSheet" class="dialog-overlay" @click.self="inviteSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Добавить участника')"><div class="dialog-heading"><strong>{{ t('Добавить участника') }}</strong><button type="button" @click="inviteSheet=false">✕</button></div><div class="dialog-content"><label class="field">{{ t('Поиск по контактам') }}<input v-model="contactSearch" type="search"></label>
 <div class="search-results" v-for="group in [{title:'Участники команды',rows:teamContacts},{title:'Контакты',rows:otherContacts}]" :key="group.title">
   <template v-if="group.rows.length">
