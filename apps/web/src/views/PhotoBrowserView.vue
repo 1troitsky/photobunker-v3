@@ -28,6 +28,7 @@ import {
 } from '../features/browser/application/browser-return-context'
 import SharePanel from '../features/sharing/SharePanel.vue'
 import {sameSessionDevice} from '../features/identity/application/session-device'
+import {assignmentFileName} from '../features/assignments/domain/assignment-file-number'
 import MediaImportPanel from '../features/media/ui/MediaImportPanel.vue'
 import MediaSharePanel from '../features/media/ui/MediaSharePanel.vue'
 import {activeSession,reauthenticate} from '../features/identity/application/session'
@@ -164,6 +165,17 @@ const localPhotos=ref<StoredPhoto[]>([])
 const cloudPhotos=ref<CloudPhoto[]>([])
 const localMedia=ref<StoredMedia[]>([])
 const cloudMedia=ref<CloudMedia[]>([])
+const catalogDisplayMetadata=computed(()=>{
+  const names={...catalogMetadata.value}
+  for(const [prefix,rows] of [['photo:',cloudPhotos.value],['media:',cloudMedia.value]] as const){
+    for(const row of rows){
+      const key=prefix+('photoId' in row?row.photoId:row.mediaId)
+      const name=assignmentFileName(row.assignmentId,row.assignmentFileNumber,names[key]?.name)
+      if(name)names[key]={...names[key],name}
+    }
+  }
+  return names
+})
 const photoCursor=ref<string|null>(null)
 const mediaCursor=ref<string|null>(null)
 const filter=ref<CatalogFilter>('all')
@@ -1017,7 +1029,7 @@ const searchScope=computed(()=>{
   return scopeCatalogFolders(scopedRows,folderWorkspace.value.placements,selectedFolder.value,false)
 })
 const visible=computed(()=>filterCatalog(searchScope.value,{
-  type:'all',query:search.value,sort:sort.value,names:catalogMetadata.value,
+  type:'all',query:search.value,sort:sort.value,names:catalogDisplayMetadata.value,
   privateMatches:privateSearchResult.value?.query===normalizePrivateSearch(search.value)
     ?privateSearchResult.value.matches:undefined,
 }))
@@ -1095,7 +1107,7 @@ const catalogRows=computed(()=>{
       const folderRank=Number('file' in a)-Number('file' in b)
       if(folderRank)return folderRank
     }
-    return compareCatalogEntries(sortFields(a),sortFields(b),sort.value,catalogMetadata.value)
+    return compareCatalogEntries(sortFields(a),sortFields(b),sort.value,catalogDisplayMetadata.value)
   })
   for(const siblings of groups.values())order(siblings)
   return order(root)
@@ -1378,7 +1390,7 @@ async function archiveAction(item:CatalogItem,action:ArchiveAction,confirmed=fal
       &&(!archivePrefsConfirmed.value||archivePrefsShown.value.useArchive))
     return
   if(!confirmed&&action!=='restore'){
-    const name=catalogMetadata.value[item.key]?.name??item.id.slice(0,8)
+    const name=catalogDisplayMetadata.value[item.key]?.name??item.id.slice(0,8)
     requestArchiveConfirmation(action,action==='delete'
       ?'Удалить «'+name+'»? Восстановление невозможно.'
       :'Переместить «'+name+'» в архив? Срок хранения сохранится.',
@@ -2896,7 +2908,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                 <button v-if="view==='tree'&&!searchOpen" type="button" class="tree-expand" disabled aria-hidden="true" tabindex="-1"></button>
                 <input v-if="selectionMode&&folderReady&&!folderError&&canSelectCatalogItem(item)"
                   class="entry-check" type="checkbox" :checked="selectedKeys.includes(item.key)"
-                    :aria-label="t('Выбрать ')+(catalogMetadata[item.key]?.name||item.id.slice(0,8))"
+                    :aria-label="t('Выбрать ')+(catalogDisplayMetadata[item.key]?.name||item.id.slice(0,8))"
                     @change="toggleItem(item.key,($event.target as HTMLInputElement).checked)">
                 <RouterLink class="entry-open" :to="'/browser/file/'+item.source+'/'+item.id"
                   @click.capture="onCatalogItemClick(item,$event)">
@@ -2907,7 +2919,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   <span v-else class="file-mark" :class="item.type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use :href="'#browser-glyph-'+item.type"/></svg></span>
                 </span>
                 <span class="entry-copy">
-                  <strong>{{catalogMetadata[item.key]?.name||item.id.slice(0,8)}}</strong>
+                  <strong>{{catalogDisplayMetadata[item.key]?.name||item.id.slice(0,8)}}</strong>
                   <small>
                     <template v-if="item.createdAt">{{ catalogDate(item.createdAt) }} · </template>
                     <template v-if="item.type!=='photo'">{{item.type==='video'?t('Видео'):t('Аудио')}} · </template>
@@ -2926,7 +2938,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                   <div class="browser-file-menu-root" :data-testid="'browser-file-menu-'+item.key">
                   <button type="button" class="entry-more browser-file-menu-toggle"
                     data-testid="browser-file-menu-toggle" :title="t('Действия')"
-                    :aria-label="t('Действия: ')+(catalogMetadata[item.key]?.name||item.id.slice(0,8))"
+                    :aria-label="t('Действия: ')+(catalogDisplayMetadata[item.key]?.name||item.id.slice(0,8))"
                     :aria-expanded="fileMenuKey===item.key"
                     aria-haspopup="dialog" @click.stop="toggleFileMenu(item.key)">
                     <span aria-hidden="true">•••</span>
@@ -2936,7 +2948,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                     :aria-label="t('Действия с файлом ')+item.id"
                     role="dialog" data-testid="browser-file-menu-panel"
                     @keydown.esc.stop.prevent="fileMenuEscape(item.key)" @keydown.tab="itemMenuTab">
-                    <header class="dialog-heading"><strong>{{catalogMetadata[item.key]?.name||item.id.slice(0,8)}}</strong><button type="button" :aria-label="t('Закрыть меню файла')" @click="fileMenuEscape(item.key)">✕</button></header><div class="dialog-content">
+                    <header class="dialog-heading"><strong>{{catalogDisplayMetadata[item.key]?.name||item.id.slice(0,8)}}</strong><button type="button" :aria-label="t('Закрыть меню файла')" @click="fileMenuEscape(item.key)">✕</button></header><div class="dialog-content">
                   <RouterLink v-if="archivedByKey.get(item.key)?.state!=='deleting'"
                     :to="{name:'browser-viewer',params:{protocol:item.source,id:item.id}}"
                     :aria-label="t('Полный просмотр файла ')+item.id"
@@ -3080,7 +3092,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             @keydown.esc.prevent.stop="closeQuickPreview" @keydown.tab="itemMenuTab">
             <header class="dialog-heading">
               <strong id="browser-preview-title">{{quickPreview
-                ?catalogMetadata[quickPreview.key]?.name||quickPreview.id.slice(0,8)
+                ?catalogDisplayMetadata[quickPreview.key]?.name||quickPreview.id.slice(0,8)
                 :t('Полученный снимок')}}</strong>
               <button type="button" :aria-label="t('Закрыть')" @click="closeQuickPreview">✕</button>
             </header>

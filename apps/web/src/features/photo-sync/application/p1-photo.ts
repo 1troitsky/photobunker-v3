@@ -263,7 +263,7 @@ export async function readLocalPhotoMetadata(photoId:string,fresh=false):Promise
   return withPhotoEdits(photoId,await parsePrivateMetadata(plaintext),fresh)
 }
 
-export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null;assignmentId?:string}
+export interface CloudPhoto {photoId:string;expiresAt:number;metadataAssetId:string|null;assignmentId?:string;assignmentFileNumber?:number}
 export async function listCloudPhotos(after?:string,assignmentId?:string):Promise<{items:CloudPhoto[];nextCursor:string|null}> {
   const s=requireSession()
   if(!s.online)throw new Error('identity.offline')

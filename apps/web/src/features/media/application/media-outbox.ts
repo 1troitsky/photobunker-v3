@@ -39,7 +39,7 @@ export type StoredMedia={
 }
 export type CloudMedia={
   mediaId:string;mediaType:MediaType;plainBytes:number;expiresAt:number
-  assignmentId?:string
+  assignmentId?:string;assignmentFileNumber?:number
 }
 export type MediaReceipt={
   mediaId:string;operationId:string;mediaType:MediaType;expiresAt:number
@@ -203,14 +203,14 @@ export async function listCloudMedia(after?:string):Promise<{
   return result
 }
 export async function readLocalMedia(mediaId:string):Promise<{
-  blob:Blob;metadata:MediaMetadata;capture?:SignedMediaCapture
+  blob:Blob;metadata:MediaMetadata;capture?:SignedMediaCapture;assignmentImport?:SignedMediaCapture
 }>{
   const session=requireSession()
   const item=await db.files.get(session.accountId+'/'+mediaId)
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
   const result=await decryptMediaChunks(session.pkg,item.contract,
     item.chunks.map(c=>c.blob),()=>same(session))
-  return {...result,capture:item.capture}
+  return {...result,capture:item.capture,assignmentImport:item.assignmentImport}
 }
 /**
  * Private metadata lookup avoids decrypting data chunks in the Browser.

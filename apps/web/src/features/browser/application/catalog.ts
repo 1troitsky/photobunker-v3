@@ -92,6 +92,7 @@ export function filterCatalog(
   return rows
     .filter(row=>(options.type==='all'||row.type===options.type)
       &&(!query||row.id.toLowerCase().includes(query)
+        ||options.names?.[row.key]?.name?.toLowerCase().includes(query)
         ||options.privateMatches?.has(row.key)===true))
     .sort((a,b)=>compareCatalogEntries(a,b,options.sort,options.names))
 }

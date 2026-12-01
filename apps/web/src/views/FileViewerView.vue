@@ -22,6 +22,7 @@ import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type
   from '../features/local-storage/application/private-content-revision'
 import {getCachedAssignmentForEdit,getServerAssignmentForEdit,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
+import {assignmentFileName} from '../features/assignments/domain/assignment-file-number'
 import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
 import {validateAdvancedFields} from '../features/assignments/domain/advanced-rules'
@@ -346,6 +347,12 @@ const notice=ref('')
 const fileUrl=ref('')
 const fileBlob=ref<Blob|null>(null)
 const preview=ref<Preview|null>(null)
+const numberedPreviewName=computed(()=>{
+  const target=current.value,p=preview.value
+  if(!target||!p)return ''
+  const row=target.protocol==='photo'?photoCloud.value.find(x=>x.photoId===target.id):mediaCloud.value.find(x=>x.mediaId===target.id)
+  return assignmentFileName(row?.assignmentId,row?.assignmentFileNumber,p.name)??p.name
+})
 const privateCopyDraft=ref<PersonalMediaCopyDraft>({
   name:'',description:'',category:'',tags:[],coordinates:'',
 })
@@ -1735,7 +1742,8 @@ async function openFile():Promise<void>{
       }
       blob=result.blob
       const m=result.metadata
-      const localAssignmentMedia=!!result.capture
+      const localAssignmentMedia=!!result.capture||!!result.assignmentImport
+        ||mediaCloud.value.some(row=>row.mediaId===target.id&&row.assignmentId!==undefined)
       const type:CatalogType=m.mime.startsWith('image/')?'photo'
         :m.mime.startsWith('video/')?'video'
           :m.mime.startsWith('audio/')?'audio'
@@ -2110,7 +2118,7 @@ function confirmDownload():void{
     ||intent.url!==fileUrl.value||!fileBlob.value||!preview.value)return
   const anchor=document.createElement('a')
   anchor.href=intent.url
-  anchor.download=safeDownloadName(preview.value.name,'file')
+  anchor.download=safeDownloadName(numberedPreviewName.value,'file')
   anchor.rel='noopener'
   document.body.appendChild(anchor)
   anchor.click()
@@ -3341,7 +3349,7 @@ onUnmounted(()=>{
         <div class="description-card"><strong>{{ t('Полное описание') }}</strong><p>{{preview.description||t('Описание отсутствует')}}</p></div>
         <dl>
           <div><dt>NAME-ID</dt><dd>{{current.id}}</dd></div>
-          <div><dt>{{ t('Название') }}</dt><dd>{{preview.name}}</dd></div>
+          <div><dt>{{ t('Название') }}</dt><dd>{{numberedPreviewName}}</dd></div>
           <div><dt>{{ t('Тип') }}</dt><dd>{{preview.type==='photo'?t('Фото'):preview.type==='video'?t('Видео'):t('Аудио')}}</dd></div>
           <div><dt>{{ t('Формат') }}</dt><dd>{{preview.mime}}</dd></div>
           <div v-if="preview.type==='photo'&&photoDimensions"><dt>{{ t('Разрешение') }}</dt><dd>{{photoDimensions}}</dd></div>
