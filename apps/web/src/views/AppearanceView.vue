@@ -441,4 +441,20 @@ onBeforeRouteLeave((to,from) => {
 .appearance-page .theme-card:focus-visible,.appearance-page .color-button:focus-visible,.appearance-page .seg-button:focus-visible,.appearance-page .option-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 :global(:root[data-ui-scheme="light"]) .appearance-page .option-panel,:global(:root[data-ui-scheme="light"]) .appearance-page .option-list{background:#fff}
+/* Native appearance controls preserve existing preview/commit boundaries. */
+.appearance-page{padding:12px 16px 26px}
+.appearance-heading h1{font-size:24px}
+.appearance-heading p,.visual-hint,.launch-hint,.dock-heading p,.option-help{font-size:15px;line-height:1.45}
+.appearance-body{margin-top:22px;gap:25px}
+.appearance-section h2{font-size:20px}
+.visual-choice,.launch-option,.dock-add{border-radius:16px;font-size:16px;min-height:50px}
+.launch-option-content strong,.dock-label{font-size:17px}
+.launch-option-content small,.dock-add small{font-size:13px}
+.appearance-panel{padding:0;border:0;background:transparent}
+.appearance-panel h3{font-size:15px}
+.dock-line{border:0;border-bottom:1px solid var(--ui-border);border-radius:0;background:transparent;min-height:58px;padding:6px 0}
+.dock-actions button{width:44px;height:44px;border-radius:50%;font-size:20px}
+.appearance-actions button{min-height:50px;border-radius:25px;font-size:17px}
+.appearance-meta,.storage-notice{font-size:14px}
+@media(max-width:375px){.dock-actions{gap:0}.dock-actions button{width:40px;height:44px}.dock-label{font-size:15px}}
 </style>
