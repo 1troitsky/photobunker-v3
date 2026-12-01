@@ -1835,3 +1835,28 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
   .browser-batch-toolbar>button,
   .browser-batch-actions-root>button{padding:7px 8px;font-size:11px}
 }
+
+/* Native secondary messaging surfaces. Matrix remains unconnected; no new delivery behavior. */
+.messages-page{padding:12px 16px 24px}
+.messages-title{flex-wrap:wrap;gap:5px}
+.messages-title h1{font-size:21px}
+.messages-local-tag{font-size:12px}
+.messages-tools button{min-height:44px;border-radius:22px;font-size:15px}
+.messages-tabs{gap:4px;border:0;margin:14px 0 8px}
+.messages-tabs button{min-height:44px;border:0;border-radius:22px;font-size:16px}
+.messages-tabs button.selected{background:var(--ui-control);color:var(--ui-text)}
+.messages-search input{min-height:50px;border:0;border-radius:25px;background:var(--ui-control);font-size:18px;padding-inline:16px}
+.messages-notice{font-size:14px;border:0;background:transparent;padding:4px 0 10px}
+.messages-avatar{width:52px;height:52px;flex-basis:52px;font-size:20px}
+.messages-row-text strong{font-size:18px}
+.messages-row-text small{font-size:14px}
+.messages-thread-top{background:var(--ui-bg);padding-top:max(9px,env(safe-area-inset-top,0px));flex-basis:calc(66px + env(safe-area-inset-top,0px))}
+.messages-thread-top>button{width:50px;height:50px;border-radius:50%;padding:0}
+.messages-thread-identity strong{font-size:18px}
+.messages-thread-identity small{font-size:14px}
+.messages-thread-placeholder{border:0;background:transparent}
+.messages-thread-placeholder strong{font-size:18px}
+.messages-thread-placeholder p{font-size:15px}
+.messages-compose-line textarea{min-height:50px;border-radius:25px;font-size:17px}
+.messages-compose-line button{min-height:50px;border-radius:25px;font-size:15px}
+.messages-composer>small{font-size:13px}
