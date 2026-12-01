@@ -74,7 +74,7 @@ const effectiveFinish=computed(()=>hasFinish.value&&endsAt.value?endsAt.value:[
 ].filter(Boolean).sort()[0])
 const finishLabel=computed(()=>effectiveFinish.value
   ? new Date(effectiveFinish.value).toLocaleString(displayedLanguage.value)
-  : 'Без срока окончания')
+  : t('Без срока окончания'))
 watch(()=>activeSession.value?.accountId,()=>{
   teamId.value=initialTeamId
   publicPolicy.value=defaultAssignmentPublicPolicy()
