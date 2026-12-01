@@ -130,7 +130,7 @@ jobs:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
           APP_URL: https://localhost
-        run: vendor/bin/phpunit tests/Feature/AssignmentV1Test.php tests/Feature/AssignmentCaptureWindow206Test.php
+        run: vendor/bin/phpunit tests/Feature/AssignmentV1Test.php tests/Feature/AssignmentCaptureWindow206Test.php tests/Feature/PhotoGrantTest.php tests/Feature/MediaGrantV1Test.php
       - uses: pnpm/action-setup@v4
         with:
           version: 10.20.0
