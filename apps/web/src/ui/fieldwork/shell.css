@@ -213,3 +213,18 @@
 /* Assignment editor: use the same single Header and Dock, no extra footer. */
 .native-header [data-testid="assignment-editor-header"] .primary-save{padding:0}
 .native-header [data-testid="assignment-editor-header"] .native-overflow-panel button{min-height:54px}
+
+/* Native shell extension: root notifications/contacts/messages/settings,
+   and settings subroutes. Keep verified plan link visible and constrained. */
+.native-header .shell-plan-pill{height:40px;line-height:38px;border-radius:20px;max-width:108px;margin:0;font-size:12px}
+.native-header .settings-header-actions{gap:6px;min-width:0}
+.native-header .native-title{color:var(--ui-text)}
+.native-header .native-media-status{font-size:12px}
+.native-header .shell-header-actions .native-primary:disabled{opacity:.45}
+.native-header .native-overflow-panel{max-height:min(65dvh,460px);overflow-y:auto;overscroll-behavior:contain}
+@media(hover:none){
+ .native-header .shell-header-actions > button:hover:not(:active):not(:disabled):not([aria-pressed="true"]):not([aria-expanded="true"]):not(.editor-shell-save),
+ .native-header .shell-header-actions > div > button:hover:not(:active):not(:disabled):not([aria-pressed="true"]):not([aria-expanded="true"]){background:var(--ui-control)}
+ .native-header .shell-header-actions button.native-primary:hover:not(:active):not(:disabled){background:var(--ui-accent-fill);color:var(--ui-accent-on)}
+}
+@media(max-width:375px){.native-header .shell-plan-pill{max-width:83px;font-size:11px;padding-inline:7px}.native-header .native-media-title .native-title{font-size:19px}}
