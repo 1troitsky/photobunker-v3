@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave,useRouter } from 'vue-router'
-import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {icons} from '../ui/approved/notifications-icons'
 import { notificationShellActions, clearNotificationShellActions } from '../features/notifications/application/notification-shell-actions'
 import { activeSession } from '../features/identity/application/session'
@@ -237,6 +237,7 @@ function browserOnlineAgain():void{
 }
 watch(activeSession,()=>{void reload()})
 let notificationsTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave(()=>{
   dockTabMemory.save(tabMemoryLease,'notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
 })
@@ -244,11 +245,12 @@ onMounted(()=>{
   notificationsTabMounted=true
   const saved=dockTabMemory.read(tabMemoryLease,'notifications'),owner=scope()
   if(saved)tab.value=saved.tab
+  if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>notificationsTabMounted&&dockTabMemory.valid(tabMemoryLease)&&scope()===owner)
   void reload().then(async()=>{
     if(!saved||!dockTabMemory.valid(tabMemoryLease)||!notificationsTabMounted||scope()!==owner)return
     if(saved.expanded&&shown.value.some(row=>row.id===saved.expanded))expanded.value=saved.expanded
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)restoreDockScroll(saved.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)tabScrollRestore?.finish()
   })
   window.addEventListener('offline',browserOffline)
   window.addEventListener('online',browserOnlineAgain)
@@ -256,7 +258,7 @@ onMounted(()=>{
   clockTimer=setInterval(tickClock,60_000)
 })
 onUnmounted(()=>{
-  notificationsTabMounted=false
+  notificationsTabMounted=false;tabScrollRestore?.cancel()
   clearNotificationShellActions(headerOwner)
   ++run;rows.value=[];expanded.value=null
   busyOwner='';busyGeneration++;busy.value=false
