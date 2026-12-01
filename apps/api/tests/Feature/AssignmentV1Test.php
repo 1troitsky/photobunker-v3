@@ -2262,7 +2262,7 @@ final class AssignmentV1Test extends TestCase
             $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role','viewer');
             $asset=$this->mediaAndGrant('photo');
             $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',
-                $this->signedMediaSubmit($asset,'photo'))->assertForbidden();
+                $this->signedP2PhotoSubmit($asset))->assertForbidden();
         }
         $this->as('owner');
         $owner=$this->people['owner']['account'];

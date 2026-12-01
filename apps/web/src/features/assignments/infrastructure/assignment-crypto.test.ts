@@ -49,6 +49,12 @@ describe('P1-04 assignment envelope and recipient DEK',()=>{
     expect(await openRecipientAssignment(recipient.privateKey,ctx,sealed,envelope))
       .toMatchObject({title:'Photo assignment'})
     await expect(openRecipientAssignment(other.privateKey,ctx,sealed,envelope)).rejects.toThrow()
+    await expect(openRecipientAssignment(recipient.privateKey,{...ctx,role:'viewer'},sealed,envelope)).rejects.toThrow()
+    const viewer=await wrapAssignmentForRecipient(owner,assignmentId,envelope,
+      {...invite,role:'viewer'},await exportECDHPublic(recipient.publicKey))
+    expect(await openRecipientAssignment(recipient.privateKey,{...ctx,role:'viewer'},viewer,envelope))
+      .toMatchObject({title:'Photo assignment'})
+    await expect(openRecipientAssignment(recipient.privateKey,ctx,viewer,envelope)).rejects.toThrow()
     await expect(openRecipientAssignment(recipient.privateKey,
       {...ctx,recipientAccountId:ownerId},sealed,envelope)).rejects.toThrow()
     await expect(openRecipientAssignment(recipient.privateKey,

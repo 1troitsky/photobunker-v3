@@ -1525,6 +1525,11 @@ async function requireCaptureRole(item:AssignmentListing):Promise<void>{
 }
 export async function listVerifiedCapturePolicies():Promise<AssignmentListing[]>{
   const rows=await listCachedAssignmentSnapshots()
+  const session=requireSession()
+  if(session.online&&navigator.onLine&&rows.some(item=>item.ownerAccountId!==session.accountId)){
+    await listAssignmentInvites()
+    assertSame(session)
+  }
   const allowed:AssignmentListing[]=[]
   for(const item of rows){
     if(item.state!=='active'||!assignmentFilesOpenAt(item,Date.now())||!schedulePermitsAt(item,Date.now()))continue
