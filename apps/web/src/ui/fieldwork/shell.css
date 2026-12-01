@@ -209,3 +209,7 @@
 .native-media-title .native-title{font-size:20px}
 .native-media-status{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ui-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .native-header .native-brand{padding:0;cursor:pointer}
+
+/* Assignment editor: use the same single Header and Dock, no extra footer. */
+.native-header [data-testid="assignment-editor-header"] .primary-save{padding:0}
+.native-header [data-testid="assignment-editor-header"] .native-overflow-panel button{min-height:54px}
