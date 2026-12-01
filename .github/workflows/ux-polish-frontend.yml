@@ -171,7 +171,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8000/api/healthz
           curl -fsS http://127.0.0.1:5173/settings >/dev/null
-          pnpm exec playwright test --config tests/playwright.config.ts tests/e2e/p2-settings-dock-retap.spec.ts tests/e2e/p2-browser-folder-thumbnails-ux.spec.ts tests/e2e/p2-settings-appearance-visual-approved.spec.ts tests/e2e/p2-settings-appearance-locale-theme.spec.ts --reporter=list
+          pnpm exec playwright test --config tests/playwright.config.ts tests/e2e/p2-settings-dock-retap.spec.ts tests/e2e/p2-browser-folder-thumbnails-ux.spec.ts tests/e2e/p2-browser-native-viewer.spec.ts tests/e2e/p2-settings-appearance-visual-approved.spec.ts tests/e2e/p2-settings-appearance-locale-theme.spec.ts --reporter=list
       - name: Preserve browser failure traces
         if: failure()
         uses: actions/upload-artifact@v4

@@ -1,6 +1,6 @@
 import type {ReceivedMediaGrant} from '../../media/application/media-grants'
 import type {RecipientPhoto} from '../../sharing/grant-flow'
-import type {CatalogFilter,CatalogView} from './catalog'
+import type {CatalogFilter} from './catalog'
 export type ReceivedFile={protocol:'photo';grant:RecipientPhoto;type:'photo';id:string}
   |{protocol:'media';grant:ReceivedMediaGrant;type:'photo'|'video'|'audio';id:string}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/

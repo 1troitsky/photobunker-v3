@@ -134,12 +134,19 @@ watch(activeSession,(next,old)=>{
   if(next===old)return
   close(false);void load()
 })
-watch(()=>props.assignmentId,()=>{close(false)})
+watch([()=>props.assignmentId,()=>props.filter,()=>props.query],()=>{close(false)})
 onMounted(()=>{
   void load()
   window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
   document.addEventListener('visibilitychange',visibility)
-  timer=setInterval(()=>{if(!document.hidden)void recheck()},5000)
+  let tick=0
+  timer=setInterval(()=>{
+    if(document.hidden)return
+    void recheck()
+    // Refresh the first page when a grant arrives or is revoked while the
+    // user remains in Browser. Keep manually expanded lists until explicit refresh.
+    if(++tick%3===0&&!selected.value&&!busy.value&&photos.value.length<=50&&media.value.length<=50)void load()
+  },5000)
 })
 onBeforeUnmount(()=>{
   disposed=true;++epoch;close(false)
@@ -151,7 +158,7 @@ const kind=(row:ReceivedFile)=>t(row.type==='photo'?'Фото':row.type==='video
 const label=(row:ReceivedFile)=>row.protocol==='media'&&row.grant.scope==='preview_read'?t('Только превью 80×80'):kind(row)
 </script>
 <template>
-  <section v-if="visible.length||more||error" class="received-catalog" data-testid="browser-received-files">
+  <section v-if="visible.length||more||error||selected" class="received-catalog" data-testid="browser-received-files">
     <header><h2>{{ t('Полученные файлы') }} · {{visible.length}}</h2><button type="button" :disabled="busy" :aria-label="t('Обновить полученные файлы')" @click="load()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v6h-6M4 17v-6h6M6 7a8 8 0 0 1 14 6M18 17a8 8 0 0 1-14-6"/></svg></button></header>
     <div :class="['received-rows',view]">
       <button v-for="row in visible" :key="receivedKey(row)" type="button"
