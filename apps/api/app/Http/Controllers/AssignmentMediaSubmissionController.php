@@ -394,6 +394,27 @@ final class AssignmentMediaSubmissionController extends Controller
 
     /** Owner-only, bounded evidence feed for one exact accepted report.
      * No media plaintext, curator private key or new read authorization. */
+    public function reportSource(Request $r,string $assignmentId,string $mediaId)
+    {
+        [$actor]=$this->sync->actor($r);
+        $a=$this->assignment($assignmentId);
+        $media=DB::table('media_files_v1')->where('id',$mediaId)->where('account_id',$actor->id)->first();
+        abort_unless($media&&$a->owner_account_id!==$actor->id,404);
+        abort_unless($a->state==='active'&&R::filesOpen($a)&&S::permitsNow($a)
+            &&\App\Assignments\AssignmentFileAccess::permitsShare($a),409);
+        abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember(
+            $a->id,$a->owner_account_id,$actor->id)==='contributor',403);
+        $curator=$r->query('curatorId');
+        abort_unless(is_string($curator),422);P::uuid($curator);
+        abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember(
+            $a->id,$a->owner_account_id,$curator)==='curator',403);
+        [$s,$parent]=\App\Assignments\AssignmentCuratorGrant::reportEvidence($a,$media);
+        return $this->sync->json([
+            'submissionContract'=>$s->contract_json,'submissionSignature'=>$s->contributor_signature,
+            'parentContract'=>$parent->contract_json,'parentSignature'=>$parent->account_signature,
+        ]);
+    }
+
     public function reviews(Request $r,string $assignmentId,string $submissionId)
     {
         [$actor]=$this->sync->actor($r);

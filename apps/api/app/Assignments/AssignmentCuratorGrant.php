@@ -44,10 +44,18 @@ final class AssignmentCuratorGrant
         foreach([$a->files_access_until,$a->assignment_access_until] as $cutoff)
             abort_unless($cutoff===null||($grant['expiresAt']<=(int)$cutoff
                 &&(!$preview||!$creating||(int)$asset->expires_at<=(int)$cutoff)),$status);
+        [$s,$parent]=self::reportEvidence($a,$media,$status);
+        abort_unless(hash_equals($preview?$grant['sourceContractHash']:$grant['mediaContractHash'],$media->contract_hash)
+            &&$grant['expiresAt']<=(int)$parent->expires_at,$status);
+        if($preview&&$creating)abort_unless((int)$asset->expires_at<=(int)$parent->expires_at,$status);
+    }
+
+    /** Shared validation for a recovered contributor and grant admission. */
+    public static function reportEvidence(object $a,object $media,int $status=409):array
+    {
         $s=DB::table('assignment_media_submissions_v1')->where('assignment_id',$a->id)
             ->where('media_id',$media->id)->where('contributor_account_id',$media->account_id)->first();
-        abort_unless($s&&hash_equals($s->media_contract_hash,$media->contract_hash)
-            &&hash_equals($preview?$grant['sourceContractHash']:$grant['mediaContractHash'],$media->contract_hash),$status);
+        abort_unless($s&&hash_equals($s->media_contract_hash,$media->contract_hash),$status);
         $spki=DB::table('identity_accounts')->where('id',$media->account_id)->where('status','ready')->value('account_spki');
         $signed=json_decode($s->contract_json,true);
         $v=$signed['version']??null;
@@ -63,9 +71,8 @@ final class AssignmentCuratorGrant
             ->where('g.owner_account_id',$media->account_id)->where('g.recipient_account_id',$a->owner_account_id)
             ->where('g.assignment_id',$a->id)->select('g.*','m.state as media_state','m.media_type as actual_media_type',
                 'm.expires_at as media_expires','m.contract_hash as actual_media_hash')->first();
-        abort_unless($parent&&$grant['expiresAt']<=(int)$parent->expires_at
-            &&(json_decode($parent->contract_json,true)['version']??null)===2,$status);
-        if($preview&&$creating)abort_unless((int)$asset->expires_at<=(int)$parent->expires_at,$status);
+        abort_unless($parent&&(json_decode($parent->contract_json,true)['version']??null)===2,$status);
         MediaGrantEffectiveAccess::requireReadable($parent);
+        return [$s,$parent];
     }
 }

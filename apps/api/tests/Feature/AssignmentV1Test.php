@@ -3029,7 +3029,10 @@ final class AssignmentV1Test extends TestCase
         $this->postJson($url,$grant)->assertConflict();
         $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',$this->signedP2PhotoSubmit($media))->assertCreated();
         $this->postJson($url,$grant)->assertCreated();
-        $this->as('outsider');
+        $sourceUrl='/assignments/v1/'.$this->assignmentId.'/report-source/'.$media['id'].'?curatorId='.$g['recipientAccountId'];
+        $this->getJson($sourceUrl)->assertOk()->assertJsonPath('parentContract',$parent->contract_json);
+        $this->as('owner');$this->getJson($sourceUrl)->assertNotFound();
+        $this->as('outsider');$this->getJson($sourceUrl)->assertNotFound();
         $this->getJson($url.'/'.$g['grantId'])->assertOk();
         $review=$this->signed('outsider','pb3.assignment-media-review.v1',[
             'version'=>1,'grantId'=>$g['grantId'],'assignmentId'=>$this->assignmentId,
@@ -3067,6 +3070,7 @@ final class AssignmentV1Test extends TestCase
         $this->as('outsider');
         $this->getJson($url.'/'.$g['grantId'])->assertStatus(410);
         $this->getJson($url.'/'.$v7['grantId'])->assertStatus(410);
+        $this->as('recipient');$this->getJson($sourceUrl)->assertStatus(410);
         $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(0,'items');
     }
 

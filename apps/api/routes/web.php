@@ -201,6 +201,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
         [AssignmentMediaSubmissionController::class,'registerOwnedCapture'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'create'])->whereUuid('assignmentId');
+    Route::get('/{assignmentId}/report-source/{mediaId}',[AssignmentMediaSubmissionController::class,'reportSource'])->whereUuid('assignmentId')->whereUuid('mediaId');
     Route::get('/{assignmentId}/media-submissions/{submissionId}/reviews',[AssignmentMediaSubmissionController::class,'reviews'])->whereUuid('assignmentId')->whereUuid('submissionId');
     Route::get('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'index'])->whereUuid('assignmentId');
