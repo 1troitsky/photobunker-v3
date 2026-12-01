@@ -71,7 +71,7 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await page.getByTestId('browser-tab-active').click()
   await expect(row).toHaveCount(0)
 
-  const folder=page.locator('.browser-folder-item').filter({
+  const folder=page.locator('article.browser-entry').filter({
     has:page.getByRole('button',{name:'Encrypted covers',exact:true}),
   })
   const thumb=folder.getByTestId('browser-folder-thumb')
