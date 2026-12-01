@@ -1289,7 +1289,16 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Вид списка": "List view",
   "Компактный": "Compact",
   "Расширенный": "Expanded",
-  "Общий прогресс": "Overall progress"
+  "Общий прогресс": "Overall progress",
+  "Смотреть файлы": "View files",
+  "Всегда доступно": "Always available",
+  "Окончание доступа не удаляет личные оригиналы участников.": "Ending access does not delete participants' personal originals.",
+  "Используются настройки камеры устройства. Индивидуальные пресеты задания пока недоступны.": "Uses device camera settings. Per-assignment presets are not available yet.",
+  "Просмотр, передача и редактирование материалов регулируются подписанными разрешениями. Дополнительные ограничения задания пока не поддерживаются.": "Viewing, sharing and editing media require signed permissions. Additional assignment restrictions are not supported yet.",
+  "Автоматическое удаление оригиналов, нумерация по заданию и отдельные правила импорта пока недоступны.": "Automatic deletion of originals, assignment numbering and separate import rules are not available yet.",
+  "Разрешить Public Card": "Allow Public Card",
+  "Какие поля можно показывать в карточке по ссылке": "Fields allowed on a linked public card",
+  "Настройки ограничивают поля карточки, но не создают публичную ссылку и не расширяют права доступа.": "These settings limit card fields; they do not create a public link or expand access."
 })
 export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
