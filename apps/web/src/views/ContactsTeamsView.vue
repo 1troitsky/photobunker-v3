@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
@@ -26,7 +26,13 @@ import {listTeamAssignments,type TeamAssignmentRow} from '../features/assignment
 import {readContentHead,contentEditState,type ContentHead}
   from '../features/local-storage/application/private-content-revision'
 
+defineOptions({name:'ContactsTeamsView'})
 const route=useRoute()
+const tabActive=ref(true)
+let activationEpoch=0
+const isActive=()=>tabActive.value&&route.path==='/contacts'
+const ownedMembership=ref<{hasPendingOperation:()=>boolean}|null>(null)
+const inboxMembership=ref<{hasPendingOperation:()=>boolean}|null>(null)
 const router=useRouter()
 const tabMemoryLease=dockTabMemory.lease()
 const activeTab = computed(() => route.query.tab === 'contacts' && !route.query.teamId ? 'contacts' : 'teams')
@@ -42,7 +48,7 @@ const selectedBlocked=ref<string|null>(null)
 const contactAction=ref<'remove'|'block'|null>(null)
 const shellOwner={}
 function updateShellBlacklist():void{
-  if(contactsShellActions.value?.owner===shellOwner)
+  if(isActive()&&contactsShellActions.value?.owner===shellOwner)
     contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
       toggle:toggleBlacklist}
 }
@@ -84,16 +90,16 @@ watch([showTeamSettings,selectedTeamId],async([open,id],_prior,cleanup)=>{
   cleanup(()=>{canceled=true})
   settingsHead.value=undefined;settingsError.value='';settingsPending.value=false
   const team=selectedTeam.value
-  if(!open||!id||!team)return
+  if(!isActive()||!open||!id||!team)return
   settingsName.value=team.name;settingsDescription.value=team.description
   try{
     const [head,state]=await Promise.all([readContentHead('team',id),contentEditState('team',id)])
-    if(canceled)return
+    if(canceled||!isActive())return
     settingsHead.value=head
     settingsPending.value=state==='queued'
     if(!head)settingsError.value='Настройки команды доступны после синхронизации.'
     if(state==='conflict')settingsError.value='Сервер уже сохранил другую версию. Проверьте данные перед повтором.'
-  }catch{if(!canceled)settingsError.value='Не удалось загрузить настройки команды.'}
+  }catch{if(!canceled&&isActive())settingsError.value='Не удалось загрузить настройки команды.'}
 })
 const settingsCanSave=computed(()=>!!settingsHead.value?.editable&&!settingsPending.value&&!settingsBusy.value
   &&!!settingsName.value.trim()&&(settingsName.value.trim()!==selectedTeam.value?.name
@@ -124,16 +130,16 @@ watch([selectedTeamId,activeSession],async ([id,session],_,onCleanup)=>{
   teamAssignments.value=[]
   teamAssignmentsError.value=false
   teamAssignmentsLoading.value=!!id&&!!session
-  if(!id||!session||(!selectedTeam.value&&!selectedJoinedTeam.value))return
+  if(!isActive()||!id||!session||(!selectedTeam.value&&!selectedJoinedTeam.value))return
   let current=true
   onCleanup(()=>{current=false})
   try{
     const cached=await listTeamAssignments(id)
-    if(!current)return
+    if(!current||!isActive())return
     teamAssignments.value=cached
     if(session.online&&navigator.onLine){
       const fresh=await listTeamAssignments(id,true)
-      if(current)teamAssignments.value=fresh
+      if(current&&isActive())teamAssignments.value=fresh
     }
   }catch{
     if(current)teamAssignmentsError.value=true
@@ -142,7 +148,7 @@ watch([selectedTeamId,activeSession],async ([id,session],_,onCleanup)=>{
   }
 })
 watch(()=>teams.value.find(team=>team.teamId===route.query.teamId),team=>{
-  if(team&&selectedTeamId.value!==team.teamId)openTeamCard(team)
+  if(isActive()&&team&&selectedTeamId.value!==team.teamId)openTeamCard(team)
 })
 function openTeamCard(team:TeamView,settings=false):void{
   selectedTeamId.value=team.teamId
@@ -208,9 +214,10 @@ const teamNotice=ref('')
 let teamRun=0
 let loadedTeamIdentity=''
 function sameTeamIdentity(expected:string,token:number):boolean{
-  return identity()===expected&&token===teamRun
+  return isActive()&&identity()===expected&&token===teamRun
 }
 async function reloadTeams():Promise<void>{
+  if(!isActive())return
   const token=++teamRun,owner=identity()
   // Keep the encrypted cached list visible during a same-account refresh.
   // Identity transitions clear previous-account records synchronously.
@@ -306,7 +313,7 @@ function identity(){
   ].join('|'):''
 }
 function sessionMatches(expected:string,token:number):boolean{
-  return token===run&&identity()===expected
+  return isActive()&&token===run&&identity()===expected
 }
 // Every mutation must re-read the encrypted blocklist before publishing a contact list.
 // An unreadable/corrupted blocklist is fail-closed: no hidden peer is flashed.
@@ -322,6 +329,7 @@ async function refreshVisibleContacts():Promise<void>{
 }
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 async function reload():Promise<void>{
+  if(!isActive())return
   const token=++run,owner=identity()
   contacts.value=[];blocked.value=[];selected.value=null
   error.value='';loading.value=true
@@ -460,6 +468,7 @@ function matches(person:ConfirmedContact):boolean{
     ||person.peerAccountId.includes(search)
 }
 watch(activeSession,(now,previous)=>{
+  if(!isActive())return
   const prev=previous?[
     previous.accountId,previous.deviceId,previous.pkg.accountSpki,
     previous.pkg.akek,previous.pkg.revision,
@@ -486,11 +495,16 @@ watch(activeSession,(now,previous)=>{
 let contactsTabMounted=false
 let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave((_to,from)=>{
+  if(dockTabMemory.valid(tabMemoryLease)&&(busy.value||teamBusy.value||settingsBusy.value||ownedMembership.value?.hasPendingOperation()||inboxMembership.value?.hasPendingOperation())){
+    message.value='Дождитесь завершения операции.';return false
+  }
   dockTabMemory.save(tabMemoryLease,'contacts',{route:from.fullPath,query:query.value,teamId:selectedTeamId.value,
     contactId:selected.value,scrollTop:dockScrollTop()})
 })
-onMounted(()=>{
+function resumeContacts():void{
+  tabActive.value=true
   contactsTabMounted=true
+  const epoch=activationEpoch
   contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
     toggle:toggleBlacklist}
   const saved=dockTabMemory.read(tabMemoryLease,'contacts'),owner=identity()
@@ -499,7 +513,7 @@ onMounted(()=>{
   if(state)tabScrollRestore=beginDockScrollRestore(state.scrollTop,()=>contactsTabMounted&&dockTabMemory.valid(tabMemoryLease)&&identity()===owner&&route.fullPath===state.route)
   const loadingContacts=reload(),loadingTeams=reloadTeams()
   if(state)void Promise.allSettled([loadingContacts,loadingTeams]).then(async()=>{
-    if(!dockTabMemory.valid(tabMemoryLease)||!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
+    if(epoch!==activationEpoch||!dockTabMemory.valid(tabMemoryLease)||!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
     if(!route.query.teamId&&!selectedTeamId.value&&!selected.value){
       const team=teams.value.find(row=>row.teamId===state.teamId)
       const contact=contacts.value.find(row=>row.peerAccountId===state.contactId)
@@ -508,12 +522,14 @@ onMounted(()=>{
       else if(contact)view(contact)
     }
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&contactsTabMounted&&identity()===owner&&route.fullPath===state.route)tabScrollRestore?.finish()
+    if(epoch===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&contactsTabMounted&&identity()===owner&&route.fullPath===state.route)tabScrollRestore?.finish()
   })
   window.addEventListener('online',handleTeamOnline)
-})
-onUnmounted(()=>{
-  contactsTabMounted=false;tabScrollRestore?.cancel()
+}
+function suspendContacts():void{
+  if(!tabActive.value)return
+  tabActive.value=false;activationEpoch++
+  contactsTabMounted=false;tabScrollRestore?.cancel();tabScrollRestore=undefined
   ++mutationRun
   clearContactsShellActions(shellOwner)
   ++run;++teamRun;candidate.value=null;contacts.value=[];blocked.value=[]
@@ -521,7 +537,18 @@ onUnmounted(()=>{
   loadedTeamIdentity=''
   closeTeamCard()
   window.removeEventListener('online',handleTeamOnline)
-})
+  // Only the navigation snapshot survives. Remove all decrypted names,
+  // membership records, roster, fingerprints and confirmation forms.
+  resetSearch();query.value='';selected.value=null;selectedBlocked.value=null;contactAction.value=null;editAlias.value=''
+  joinedTeams.value=[];teamAvatars.value={};teamAssignments.value=[];teamAssignmentsLoading.value=false;teamAssignmentsError.value=false
+  teamForm.value=false;teamName.value='';teamDescription.value='';teamMembers.value=[];teamContactPicker.value=false;teamContactSearch.value='';draftMemberId.value=null;draftRole.value='contributor'
+  settingsName.value='';settingsDescription.value='';settingsHead.value=undefined;settingsError.value='';settingsPending.value=false;settingsBusy.value=false
+  busy.value=false;loading.value=false;teamBusy.value=false;teamLoading.value=false;teamError.value='';teamNotice.value='';error.value='';message.value=''
+}
+onMounted(resumeContacts)
+onActivated(()=>{if(!tabActive.value)resumeContacts()})
+onDeactivated(suspendContacts)
+onBeforeUnmount(suspendContacts)
 </script>
 
 <template>
@@ -561,7 +588,7 @@ onUnmounted(()=>{
       <p v-if="selectedTeam.delivery!=='synced'" class="sheet-help" data-testid="team-profile-delivery">
         {{selectedTeam.delivery==='conflict'?'Конфликт синхронизации':'Сохранено на устройстве · ожидает отправки'}}
       </p>
-      <TeamMembershipPanel v-if="selectedTeam.delivery==='synced'" :key="selectedTeam.teamId"
+      <TeamMembershipPanel v-if="tabActive&&selectedTeam.delivery==='synced'" ref="ownedMembership" :key="selectedTeam.teamId"
         :owned-teams="teams" :contacts="contacts" :initial-team-id="selectedTeam.teamId"
         @refresh="reloadTeams" @roster="rememberRoster"/>
       <div class="section-head"><strong>Задания команды</strong><small>{{teamAssignments.length}}</small></div>
@@ -685,7 +712,7 @@ onUnmounted(()=>{
       </template>
     </template>
 
-    <TeamMembershipPanel v-if="activeSession&&!selectedTeam&&!showBlacklist&&activeTab==='teams'"
+    <TeamMembershipPanel v-if="tabActive&&activeSession&&!selectedTeam&&!showBlacklist&&activeTab==='teams'" ref="inboxMembership"
       v-show="!selectedJoinedTeam" :owned-teams="teams" :contacts="contacts" hide-joined
       @refresh="reloadTeams" @joined="joinedTeams=$event"/>
 
@@ -693,7 +720,7 @@ onUnmounted(()=>{
     <p v-if="(teamError||error)&&!teamForm&&!contactSheet&&!selectedContact&&!selectedBlocked" role="alert" class="dialog-error">{{teamError||error}}</p>
     <p v-if="message||teamNotice" role="status" class="status-toast">{{message||teamNotice}}</p>
 
-    <PeopleSheet v-if="selectedTeam&&showTeamSettings" title="Настройки команды" @close="!settingsBusy&&(showTeamSettings=false)">
+    <PeopleSheet v-if="tabActive&&selectedTeam&&showTeamSettings" title="Настройки команды" @close="!settingsBusy&&(showTeamSettings=false)">
       <form class="sheet-body" @submit.prevent="submitTeamSettings">
         <label class="sheet-label">Название команды<input v-model="settingsName" maxlength="64" required :readonly="!settingsHead?.editable||settingsBusy||settingsPending"></label>
         <label class="sheet-label">Описание<textarea v-model="settingsDescription" maxlength="1024" rows="3" :readonly="!settingsHead?.editable||settingsBusy||settingsPending"></textarea></label>
@@ -710,7 +737,7 @@ onUnmounted(()=>{
       </form>
     </PeopleSheet>
 
-    <PeopleSheet v-if="viewedJoinedMember&&selectedJoinedTeam" title="Участник" @close="viewedJoinedMember=null">
+    <PeopleSheet v-if="tabActive&&viewedJoinedMember&&selectedJoinedTeam" title="Участник" @close="viewedJoinedMember=null">
       <div class="sheet-body">
         <div class="profile-in-sheet">
           <span class="person-avatar avatar-gray">{{viewedJoinedMember==='owner'?participantName(selectedJoinedTeam.ownerAccountId).charAt(0):'Вы'}}</span>
@@ -723,7 +750,7 @@ onUnmounted(()=>{
       </div>
     </PeopleSheet>
 
-    <PeopleSheet v-if="teamForm" :title="draftMember?'Участник':teamContactPicker?'Добавить участника':'Новая команда'" @close="closeTeamForm">
+    <PeopleSheet v-if="tabActive&&teamForm" :title="draftMember?'Участник':teamContactPicker?'Добавить участника':'Новая команда'" @close="closeTeamForm">
       <div v-if="draftMember" class="sheet-body">
         <div class="profile-in-sheet">
           <span class="person-avatar avatar-moss">{{participantName(draftMember.id).charAt(0)}}</span>
@@ -768,7 +795,7 @@ onUnmounted(()=>{
       </form>
     </PeopleSheet>
 
-    <PeopleSheet v-if="menuTeam||menuJoinedTeam" title="Действия с командой" @close="teamMenuId=null">
+    <PeopleSheet v-if="tabActive&&(menuTeam||menuJoinedTeam)" title="Действия с командой" @close="teamMenuId=null">
       <div class="sheet-body" data-testid="team-actions-menu">
         <button v-if="menuTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openTeamCard(menuTeam)"><PeopleIcon name="users"/> Открыть команду</button>
         <button v-else-if="menuJoinedTeam" type="button" class="sheet-button" data-testid="team-actions-open" @click="openJoinedTeam(menuJoinedTeam.teamId)"><PeopleIcon name="users"/> Открыть команду</button>
@@ -777,7 +804,7 @@ onUnmounted(()=>{
       </div>
     </PeopleSheet>
 
-    <PeopleSheet v-if="contactSheet&&candidate" title="Добавить контакт" @close="contactSheet=false">
+    <PeopleSheet v-if="tabActive&&contactSheet&&candidate" title="Добавить контакт" @close="contactSheet=false">
       <div class="sheet-body">
         <div class="profile-in-sheet">
           <span class="person-avatar avatar-gray">#</span><span class="person-text"><strong>#{{candidate.id}}</strong></span>
@@ -802,7 +829,7 @@ onUnmounted(()=>{
       </div>
     </PeopleSheet>
 
-    <PeopleSheet v-if="selected" :title="contactAction==='block'?'Заблокировать контакт?':contactAction==='remove'?'Удалить контакт?':'Контакт'"
+    <PeopleSheet v-if="tabActive&&selected" :title="contactAction==='block'?'Заблокировать контакт?':contactAction==='remove'?'Удалить контакт?':'Контакт'"
       @close="contactAction?contactAction=null:selected=null">
       <div v-if="selectedContact" class="sheet-body" data-testid="contacts-card">
         <template v-if="contactAction">
@@ -828,7 +855,7 @@ onUnmounted(()=>{
       </div>
     </PeopleSheet>
 
-    <PeopleSheet v-if="selectedBlocked" title="Контакт" @close="selectedBlocked=null">
+    <PeopleSheet v-if="tabActive&&selectedBlocked" title="Контакт" @close="selectedBlocked=null">
       <div class="sheet-body">
         <div class="profile-in-sheet">
           <span class="person-avatar avatar-gray">#</span><span class="person-text"><strong>#{{selectedBlocked}}</strong><small>Заблокирован</small></span>
