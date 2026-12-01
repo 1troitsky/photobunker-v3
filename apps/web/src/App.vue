@@ -156,9 +156,15 @@ function onDockClick(
   const action=resolveDockRetap(route.path,to,window.history.state?.back)
   if(!action){
     const destination=dockTabMemory.destination(to)
-    if(!destination){void navigate(event);return}
+    const fallback=to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
+      ?{path:to,query:{assignmentId:route.query.assignmentId}}:to
+    const target=router.resolve(destination??fallback)
+    const finish=dockTabMemory.beginSwitch(route,target)
+    // Explicit Dock suspension is the only navigation allowed to retain
+    // unsaved UI drafts. All ordinary links/back retain their leave guards.
+    if(!destination){void navigate(event).finally(finish);return}
     event.preventDefault()
-    void router.push(destination)
+    void router.push(target.fullPath).finally(finish)
     return
   }
   event.preventDefault()
