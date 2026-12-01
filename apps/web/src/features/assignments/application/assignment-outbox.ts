@@ -109,8 +109,8 @@ export type AssignmentListing={
   startsAt:number
   endsAt:number|null
 }
-export type AssignmentRole='contributor'|'viewer'
-export function validAssignmentRole(value:unknown):value is AssignmentRole{return value==='contributor'||value==='viewer'}
+export type AssignmentRole='contributor'|'viewer'|'curator'
+export function validAssignmentRole(value:unknown):value is AssignmentRole{return value==='contributor'||value==='viewer'||value==='curator'}
 export type ReceivedAssignmentInvite={
   role?:AssignmentRole
   inviteId:string

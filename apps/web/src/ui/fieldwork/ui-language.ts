@@ -1251,6 +1251,7 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Роль не подтверждена": "Role not verified",
   "Только просмотр явно переданных файлов. Съёмка и отправка отчётов запрещены.": "View explicitly shared files only. Capture and submissions are disabled.",
   "assignment.capture_role_required": "A signed contributor role is required for capture or submissions.",
+  "Проверка явно переданных файлов. Съёмка, изменение задания и публикация запрещены.": "Review explicitly shared files. Capture, assignment editing and publication are disabled.",
   "assignment.invalid_role": "Invalid assignment role.",
   "Команда зашифрована и сохранена. Синхронизация проверяется отдельно.": "Team encrypted and saved. Sync is verified separately.",
   "Команда сохранена на устройстве. Приглашения можно отправить после синхронизации.": "Team saved on device. Invitations can be sent after sync.",
