@@ -111,7 +111,10 @@ export type AssignmentListing={
 }
 export type AssignmentRole='contributor'|'viewer'|'curator'
 export function validAssignmentRole(value:unknown):value is AssignmentRole{return value==='contributor'||value==='viewer'||value==='curator'}
+type ReinviteProof={contract:string;signature:string}
+type RejoinCache={key:string;inviteId:string;covered:Record<string,string>;ownerAccountId:string;accountId:string}
 export type ReceivedAssignmentInvite={
+  reinviteChain?:ReinviteProof[]
   role?:AssignmentRole
   inviteId:string
   assignmentId:string
@@ -749,6 +752,8 @@ class AssignmentDB extends Dexie {
   capturePolicies!:Table<CachedCapturePolicy,string>
   privateSummaries!:Table<CachedPrivateAssignment,string>
   revocations!:Table<CachedVerifiedRemoval,string>
+  removalHistory!:Table<CachedVerifiedRemoval,string>
+  rejoined!:Table<RejoinCache,string>
   publicPolicies!:Table<{key:string;receipt:PublicPolicyReceipt|null},string>
   publicSources!:Table<{key:string;scope:PublicationSource},string>
   constructor(){
@@ -780,6 +785,7 @@ class AssignmentDB extends Dexie {
       revocations:'&key, accountId, assignmentId',
     })
     this.version(5).stores({publicPolicies:'&key',publicSources:'&key'})
+    this.version(6).stores({removalHistory:'&key, accountId, assignmentId',rejoined:'&key, accountId'})
   }
 }
 const db=new AssignmentDB()
@@ -2068,6 +2074,66 @@ export async function queueAssignmentInvitation(
   return inviteId
 }
 
+/** Owner-confirmed new membership, never reuse the removed invitation ID. */
+export async function reinviteAssignmentMember(assignmentId:string,person:AssignmentParticipant,role:AssignmentRole):Promise<string>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine||!validAssignmentRole(role)||person.state!=='removed')throw Error('assignment.reinvite_conflict')
+  const item=await getServerAssignmentForEdit(assignmentId)
+  const roster=await listAssignmentParticipants(assignmentId)
+  const old=roster.find(x=>x.inviteId===person.inviteId)
+  if(!old||old.state!=='removed'||old.removalContract!==person.removalContract||!old.removalContract
+    ||roster.some(x=>x.recipientAccountId===old.recipientAccountId&&x.state!=='removed')
+    ||item.ownerAccountId!==s.accountId||item.state!=='active'||!assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.reinvite_conflict')
+  const peer=await pinnedPeer(old.recipientAccountId)
+  const inviteId=crypto.randomUUID(),expiresAt=Date.now()+6*86400000
+  const envelope=await wrapAssignmentForRecipient(s.pkg,assignmentId,item.privateEnvelope,
+    {inviteId,recipientAccountId:old.recipientAccountId,role,expiresAt},peer.exchangeSpki)
+  const signer=await importSigner(s.pkg.accountPkcs8)
+  const inviteContract=JSON.stringify({version:1,inviteId,assignmentId,ownerAccountId:s.accountId,
+    recipientAccountId:old.recipientAccountId,recipientKeyDigest:peer.descriptorHash,role,expiresAt,envelope})
+  const inviteSignature=await sign(signer,domain('invite')+inviteContract)
+  const contract=JSON.stringify({version:1,operationId:crypto.randomUUID(),assignmentId,ownerAccountId:s.accountId,
+    recipientAccountId:old.recipientAccountId,previousInviteId:old.inviteId,
+    previousRemovalHash:hex(await digest(new TextEncoder().encode(old.removalContract))),
+    newInviteId:inviteId,inviteContract,inviteSignature})
+  const signature=await sign(signer,'pb3.assignment-reinvite.v1\n'+contract)
+  assertSame(s)
+  const ack=await jsonApi<{inviteId:string;state:string}>('/assignments/v1/'+encodeURIComponent(assignmentId)
+    +'/invites/'+encodeURIComponent(old.inviteId)+'/reinvite','POST',{contract,signature})
+  assertSame(s)
+  if(ack.inviteId!==inviteId||ack.state!=='pending')throw Error('assignment.reinvite_conflict')
+  return inviteId
+}
+
+/** Validate all predecessor links using the independently pinned owner key.
+ * A role replacement may change the current invite bytes but never its ID. */
+export async function verifyReinviteChain(invite:ReceivedAssignmentInvite,cachedOnly=false):Promise<Record<string,string>>{
+  const s=requireSession(),chain=invite.reinviteChain??[]
+  if(!Array.isArray(chain)||chain.length>100)throw Error('assignment.reinvite_untrusted')
+  const covered:Record<string,string>=Object.create(null)
+  if(!chain.length)return covered
+  const peer=await pinnedPeer(invite.ownerAccountId,!cachedOnly)
+  if(peer.accountSpki!==invite.ownerAccountSpki)throw Error('assignment.reinvite_untrusted')
+  const key=await importSpki(peer.accountSpki)
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+  let last:string|undefined
+  for(const proof of chain){
+    const p=JSON.parse(proof.contract),next=JSON.parse(p.inviteContract)
+    if(p.version!==1||p.assignmentId!==invite.assignmentId||p.ownerAccountId!==invite.ownerAccountId
+      ||p.recipientAccountId!==s.accountId||!uuid.test(p.previousInviteId)||!uuid.test(p.newInviteId)
+      ||p.previousInviteId===p.newInviteId||covered[p.previousInviteId]!==undefined||covered[p.newInviteId]!==undefined
+      ||(last!==undefined&&p.previousInviteId!==last)||!(/^[a-f0-9]{64}$/).test(p.previousRemovalHash)
+      ||next.version!==1||next.inviteId!==p.newInviteId||next.assignmentId!==p.assignmentId
+      ||next.ownerAccountId!==p.ownerAccountId||next.recipientAccountId!==p.recipientAccountId||!validAssignmentRole(next.role)
+      ||!await verify(key,'pb3.assignment-reinvite.v1\n'+proof.contract,proof.signature)
+      ||!await verify(key,domain('invite')+p.inviteContract,p.inviteSignature))throw Error('assignment.reinvite_untrusted')
+    covered[p.previousInviteId]=p.previousRemovalHash;last=p.newInviteId
+  }
+  assertSame(s)
+  if(last!==invite.inviteId)throw Error('assignment.reinvite_untrusted')
+  return covered
+}
+
 /** Live-only role replacement. The roster must still match the signed
  * invitation presented to the owner; no queued or optimistic escalation. */
 export async function changeAssignmentMemberRole(
@@ -2181,20 +2247,26 @@ export async function listAssignmentRemovalNotices():Promise<CheckedAssignmentRe
   }
   const checked=await inspectAssignmentRemovalNotices(all,session.accountId)
   assertSame(session)
-  const verified=checked.filter(x=>x.verified).map(x=>x.notice)
+  const verified=await Promise.all(checked.filter(x=>x.verified).map(async x=>({notice:x.notice,
+    hash:hex(await digest(new TextEncoder().encode(x.notice.removalContract)))})))
   if(verified.length){
     // A verified, exact owner-signed removal is a durable denial of stale
     // offline Fieldwork capture authority. Never clear personal photos,
     // encrypted outbox entries, owner-created assignments or file grants.
     await db.transaction('rw',
-      db.invites,db.capturePolicies,db.privateSummaries,db.revocations,
+      db.invites,db.capturePolicies,db.privateSummaries,db.revocations,db.removalHistory,db.rejoined,
       async()=>{
         assertSame(session)
-        for(const notice of verified){
+        for(const {notice,hash} of verified){
           const key=session.accountId+'/'+notice.assignmentId
           if(notice.recipientAccountId!==session.accountId
             ||notice.ownerAccountId===session.accountId)
             throw Error('assignment.invalid_revocation_scope')
+          await db.removalHistory.put({key:session.accountId+'/'+notice.inviteId,accountId:session.accountId,
+            assignmentId:notice.assignmentId,ownerAccountId:notice.ownerAccountId,inviteId:notice.inviteId,
+            removalContract:notice.removalContract,removalSignature:notice.removalSignature,verifiedAt:Date.now()})
+          const rejoined=await db.rejoined.get(key)
+          if(rejoined?.ownerAccountId===notice.ownerAccountId&&rejoined.covered[notice.inviteId]===hash)continue
           // Write tombstone FIRST, within the same atomic transaction as
           // removing the former local Fieldwork permissions and summary.
           await db.revocations.put({
@@ -2239,7 +2311,9 @@ export async function listAssignmentRemovalNotices():Promise<CheckedAssignmentRe
 export async function listCachedVerifiedAssignmentRemovals():
   Promise<CheckedCachedAssignmentRemovalProof[]>{
   const s=requireSession()
-  const records=await db.revocations.where('accountId').equals(s.accountId).toArray()
+  const [active,history]=await Promise.all([db.revocations.where('accountId').equals(s.accountId).toArray(),
+    db.removalHistory.where('accountId').equals(s.accountId).toArray()])
+  const records=[...new Map([...history,...active].map(row=>[row.inviteId,row])).values()]
   assertSame(s)
   const result=await Promise.all(records.map(async row=>{
     const proof:CachedAssignmentRemovalProof={
@@ -2293,25 +2367,45 @@ export async function listAssignmentInvites():Promise<ReceivedAssignmentInvite[]
       after=next.nextCursor
     }
     if(!complete)throw Error('assignment.inbox_pagination_limit')
-    // A signed historical removal is stronger than a stale received-inbox
-    // response. Keep the cache transaction ordered with tombstones.
-    await db.transaction('rw',db.invites,db.revocations,async()=>{
+    // Verify rejoin chains before the IndexedDB transaction. Keep old
+    // removal proofs separately, and never clear a denial on pending consent.
+    const proofs=new Map<string,Record<string,string>>()
+    for(const item of items){
+      if(!item.reinviteChain?.length)continue
+      try{await verifyAssignmentInvite(item);proofs.set(item.inviteId,await verifyReinviteChain(item))}
+      catch{/* Unpinned invitation remains opaque; cannot supersede a denial. */}
+    }
+    const oldRemovals=await db.revocations.where('accountId').equals(s.accountId).toArray()
+    const hashes=new Map(await Promise.all(oldRemovals.map(async x=>[x.removalContract,hex(await digest(new TextEncoder().encode(x.removalContract)))] as const)))
+    const allowed:ReceivedAssignmentInvite[]=[]
+    await db.transaction('rw',db.invites,db.revocations,db.removalHistory,db.rejoined,async()=>{
       assertSame(s)
       const liveIds=new Set(items.map(item=>item.inviteId))
       const stale=(await db.invites.where('cachedForAccountId').equals(s.accountId).toArray()).filter(item=>!liveIds.has(item.inviteId))
       await db.invites.bulkDelete(stale.map(item=>item.inviteId))
       for(const item of items){
-        if(await db.revocations.get(s.accountId+'/'+item.assignmentId))
-          continue
-        await db.invites.put({...item,cachedForAccountId:s.accountId})
+        const key=s.accountId+'/'+item.assignmentId
+        const removed=await db.revocations.get(key)
+        const previous=await db.rejoined.get(key)
+        const covered=proofs.get(item.inviteId)
+        if(previous&&previous.inviteId!==item.inviteId
+          &&(!covered||!Object.hasOwn(covered,previous.inviteId)))continue
+        if(removed&&(!covered||removed.ownerAccountId!==item.ownerAccountId
+          ||covered[removed.inviteId]!==hashes.get(removed.removalContract)
+          ||!hashes.has(removed.removalContract)))continue
+        if(covered&&item.state==='accepted'){
+          if(removed){
+            await db.removalHistory.put({...removed,key:s.accountId+'/'+removed.inviteId})
+            await db.revocations.delete(key)
+          }
+          await db.rejoined.put({key,inviteId:item.inviteId,ownerAccountId:item.ownerAccountId,accountId:s.accountId,covered})
+        }
+        allowed.push(item)
+        if(!removed||item.state==='accepted')await db.invites.put({...item,cachedForAccountId:s.accountId})
       }
     })
     assertSame(s)
-    const denied=await db.revocations.where('accountId')
-      .equals(s.accountId).toArray()
-    assertSame(s)
-    const blocked=new Set(denied.map(x=>x.assignmentId))
-    return items.filter(item=>!blocked.has(item.assignmentId))
+    return allowed
   }
   // No authority is claimed for stale local grants; these are display-only
   // ciphertext invitations until a fresh server-authenticated accept.
@@ -2337,6 +2431,7 @@ export async function verifyAssignmentInvite(
     ||c.expiresAt!==invite.expiresAt){
     throw new Error('assignment.bad_invite_scope')
   }
+  if(invite.reinviteChain?.length)await verifyReinviteChain(invite,cachedOnly)
 }
 
 export async function queueAssignmentAcceptance(

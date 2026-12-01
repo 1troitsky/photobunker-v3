@@ -465,9 +465,10 @@ async function hydrate():Promise<void>{
     ])
   }else{
     try{
-      const [server,invitesFromServer]=await Promise.all([
-        listAllServerAssignments(),listAssignmentInvites(),
-      ])
+      // Rejoin verification may clear an old local membership denial.
+      // Fetch signed snapshots only after the authenticated inbox.
+      const invitesFromServer=await listAssignmentInvites()
+      const server=await listAllServerAssignments()
       snapshots=server
       received=invitesFromServer
     }catch(e){
@@ -496,9 +497,9 @@ async function hydrate():Promise<void>{
       removalNotices.value=notices
       const verified=notices.filter(x=>x.verified).map(x=>x.notice)
       const verifiedIds=new Set(verified.map(x=>x.inviteId))
-      const verifiedAssignments=new Set(verified.map(x=>x.assignmentId))
+      const verifiedAssignments=await listLocallyRevokedAssignmentIds()
       received=received.filter(item=>!verifiedIds.has(item.inviteId)
-        &&!verifiedAssignments.has(item.assignmentId))
+        &&(!verifiedAssignments.has(item.assignmentId)||item.state==='pending'&&!!item.reinviteChain?.length))
       // Even if an old server read or stale local snapshot slips through,
       // an independently authenticated owner removal cannot be shown as a
       // live recipient assignment. Owner-authored tasks are unaffected.
