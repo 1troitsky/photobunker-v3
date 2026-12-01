@@ -1,4 +1,4 @@
-import {nextTick,onBeforeUnmount,watch,type Ref} from 'vue'
+import {nextTick,onBeforeUnmount,onDeactivated,watch,type Ref} from 'vue'
 
 const focusableSelector='a[href],button,input,select,textarea,[tabindex],[contenteditable="true"]'
 
@@ -54,6 +54,8 @@ export function useDialogFocus(
       }
     })
   })
-  onBeforeUnmount(()=>{revision++;opener=null})
+  function releaseFocus():void{revision++;opener=null}
+  onDeactivated(releaseFocus)
+  onBeforeUnmount(releaseFocus)
   return {rememberOpener,onDialogKeydown:containDialogTab}
 }
