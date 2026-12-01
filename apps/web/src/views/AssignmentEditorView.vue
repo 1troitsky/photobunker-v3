@@ -500,7 +500,7 @@ async function save():Promise<void>{
       ?buildEditorRetention(retentionDraft,previousRetention,
         (schedule??previousSchedule).endsAt)
       :null
-    if(retention?.deleteOriginals&&!previousRetention.deleteOriginals){
+    if(retention?.deleteOriginals&&(!previousRetention.deleteOriginals||retention.assignmentAccessUntil!==previousRetention.assignmentAccessUntil)){
       if(!retentionDeletionAvailable.value)throw Error('assignment.retention_deletion_disabled')
       if(!window.confirm(t('После указанного срока собственные файлы без зависимостей будут необратимо удалены. Продолжить?')))return
     }

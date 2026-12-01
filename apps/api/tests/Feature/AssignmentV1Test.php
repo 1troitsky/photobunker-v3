@@ -651,6 +651,43 @@ final class AssignmentV1Test extends TestCase
             ->assertJsonPath('ownerDeletion.preservedDependencies',1);
     }
 
+    public function test_owner_retention_cancelled_intent_cannot_be_restored_by_projection_rollback():void
+    {
+        $this->createAssignment();$this->as('owner');
+        config()->set('assignment_retention.enabled',true);
+        config()->set('assignment_retention.owner_delete_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $base='/assignments/v1/'.$this->assignmentId;
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $m=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$m['id'])->update([
+            'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+        ]);
+        $this->postJson($base.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
+            'policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
+            'mediaId'=>$m['id'],'mediaContractHash'=>$m['hash'],'mediaType'=>'photo',
+        ]))->assertCreated();
+        $deadline=\App\Photo\PhotoSync::nowMs()+7200000;
+        $p=json_decode($this->signedRetention(1,null,$deadline,true)['contract'],true);
+        $p['version']=2;$signed=$this->signed('owner','pb3.assignment-retention.v2',$p);
+        $this->postJson($base.'/retention',$signed)->assertOk();
+        $this->postJson($base.'/retention',$this->signedRetention(2,null,$deadline))->assertOk();
+        $this->travelTo(now()->addHours(2)->addSeconds(1));
+        $lifecycle=app(\App\Assignments\AssignmentOwnedRetentionDeletion::class);
+        $this->assertSame([],$lifecycle->dueIds(100));
+        // Simulate rollback of only the mutable projection, not signed history.
+        DB::table('assignment_records_v1')->where('id',$a->id)->update([
+            'retention_revision'=>2,'latest_retention_contract'=>$signed['contract'],
+            'latest_retention_signature'=>$signed['signature'],
+        ]);
+        $this->assertSame('unauthenticated',$lifecycle->mark($m['id']));
+        $this->assertDatabaseHas('media_files_v1',['id'=>$m['id'],'state'=>'active']);
+        $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$m['id']]);
+    }
+
     public function test_p1_21_retention_is_signed_and_replay_safe():void
     {
         $this->createAssignment();

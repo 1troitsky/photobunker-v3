@@ -62,10 +62,37 @@ final class AssignmentOwnedRetentionDeletion
                 return 'unauthenticated';
             AssignmentRetention::validate($r,$owner->id,$a->id);
             AssignmentRetention::current($a);
-            $event=DB::table('assignment_retention_events_v1')->where('assignment_id',$a->id)
-                ->where('to_revision',$a->retention_revision)->first();
-            if(!$event||$event->contract_json!==$raw||$event->owner_signature!==$a->latest_retention_signature
-                ||!hash_equals($event->contract_hash,hash('sha256',$raw)))return 'unauthenticated';
+            // Verify the entire bounded append-only history. A DB projection
+            // rolled back to an older signed delete intent must not erase data
+            // after the owner has cancelled it in a later signed revision.
+            if(!P::verify($owner->account_spki,"pb3.assignment.v1\n".$a->contract_json,$a->owner_signature))
+                return 'unauthenticated';
+            $revision=(int)$a->retention_revision;
+            if($revision<2||$revision>1001)return 'unauthenticated';
+            $events=DB::table('assignment_retention_events_v1')->where('assignment_id',$a->id)
+                ->orderBy('to_revision')->limit(1001)->get();
+            if($events->count()!==$revision-1)return 'unauthenticated';
+            $previous=hash('sha256',$a->contract_json);
+            foreach($events as $index=>$event){
+                $body=json_decode($event->contract_json,true);
+                $version=$body['version']??null;
+                $hash=hash('sha256',$event->contract_json);
+                if(!in_array($version,[1,2],true)
+                    ||($body['assignmentId']??null)!==$a->id||($body['ownerAccountId']??null)!==$owner->id
+                    ||($body['rootPolicyHash']??null)!==hash('sha256',$a->contract_json)
+                    ||($body['previousRetentionHash']??null)!==$previous
+                    ||($body['fromRetentionRevision']??null)!==$index+1
+                    ||($body['toRetentionRevision']??null)!==$index+2
+                    ||(int)$event->from_revision!==$index+1||(int)$event->to_revision!==$index+2
+                    ||!hash_equals($event->contract_hash,$hash)
+                    ||!P::verify($owner->account_spki,"pb3.assignment-retention.v".$version."\n".$event->contract_json,$event->owner_signature))
+                    return 'unauthenticated';
+                AssignmentRetention::validate($body,$owner->id,$a->id);
+                $previous=$hash;
+            }
+            $last=$events->last();
+            if(!$last||$last->contract_json!==$raw||$last->owner_signature!==$a->latest_retention_signature)
+                return 'unauthenticated';
             $proof=json_decode($b->capture_contract,true);
             $domain=match($proof['source']??null){
                 'import'=>'pb3.assignment-owned-import.v1',
