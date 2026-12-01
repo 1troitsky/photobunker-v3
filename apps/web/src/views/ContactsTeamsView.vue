@@ -28,6 +28,7 @@ import {readContentHead,contentEditState,type ContentHead}
 
 const route=useRoute()
 const router=useRouter()
+const tabMemoryLease=dockTabMemory.lease()
 const activeTab = computed(() => route.query.tab === 'contacts' && !route.query.teamId ? 'contacts' : 'teams')
 function selectTab(tab: 'contacts' | 'teams'): void {
   void router.replace({ query: { ...route.query, teamId:undefined, tab: tab === 'contacts' ? tab : undefined } })
@@ -484,19 +485,19 @@ watch(activeSession,(now,previous)=>{
 })
 let contactsTabMounted=false
 onBeforeRouteLeave((_to,from)=>{
-  dockTabMemory.save('contacts',{route:from.fullPath,query:query.value,teamId:selectedTeamId.value,
+  dockTabMemory.save(tabMemoryLease,'contacts',{route:from.fullPath,query:query.value,teamId:selectedTeamId.value,
     contactId:selected.value,scrollTop:dockScrollTop()})
 })
 onMounted(()=>{
   contactsTabMounted=true
   contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
     toggle:toggleBlacklist}
-  const saved=dockTabMemory.read('contacts'),owner=identity()
+  const saved=dockTabMemory.read(tabMemoryLease,'contacts'),owner=identity()
   const state=saved?.route===route.fullPath?saved:undefined
   if(state)query.value=state.query
   const loadingContacts=reload(),loadingTeams=reloadTeams()
   if(state)void Promise.allSettled([loadingContacts,loadingTeams]).then(async()=>{
-    if(!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
+    if(!dockTabMemory.valid(tabMemoryLease)||!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
     if(!route.query.teamId&&!selectedTeamId.value&&!selected.value){
       const team=teams.value.find(row=>row.teamId===state.teamId)
       const contact=contacts.value.find(row=>row.peerAccountId===state.contactId)
@@ -505,7 +506,7 @@ onMounted(()=>{
       else if(contact)view(contact)
     }
     await nextTick()
-    if(contactsTabMounted&&identity()===owner&&route.fullPath===state.route)restoreDockScroll(state.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&contactsTabMounted&&identity()===owner&&route.fullPath===state.route)restoreDockScroll(state.scrollTop)
   })
   window.addEventListener('online',handleTeamOnline)
 })
