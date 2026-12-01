@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,RouterLink,useRoute,useRouter} from 'vue-router'
-import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import BrowserCatalogRows,{type BrowserCatalogRow} from '../features/browser/ui/BrowserCatalogRows.vue'
 import {browserShellActions,clearBrowserShellActions}
   from '../features/browser/application/browser-shell-actions'
@@ -2281,6 +2281,7 @@ watch([activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,sel
   }
 },{immediate:true})
 let browserTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave((_to,from)=>{
   dockTabMemory.save(tabMemoryLease,'browser',{
     route:from.fullPath,filter:filter.value,sort:sort.value,view:view.value,
@@ -2325,6 +2326,7 @@ onMounted(()=>{
   }else if(identity){
     choosePrimarySection(browserOpenFirst.value)
   }
+  if(tabState)tabScrollRestore=beginDockScrollRestore(tabState.scrollTop,()=>browserTabMounted&&dockTabMemory.valid(tabMemoryLease)&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
   schedulePrivateSearch()
   const foldersLoaded=loadFolders();void loadMergeBackups();void loadArchivePrefState()
   const assignmentFoldersLoaded=identity?loadAssignmentFolders():Promise.resolve()
@@ -2332,11 +2334,11 @@ onMounted(()=>{
   if(tabState)void Promise.allSettled([foldersLoaded,assignmentFoldersLoaded,catalogLoaded]).then(async()=>{
     await nextTick()
     if(dockTabMemory.valid(tabMemoryLease)&&browserTabMounted&&sameSessionDevice(identity,activeSession.value)&&route.fullPath===tabState.route)
-      restoreDockScroll(tabState.scrollTop)
+      tabScrollRestore?.finish()
   })
 })
 onUnmounted(()=>{
-  browserTabMounted=false
+  browserTabMounted=false;tabScrollRestore?.cancel()
   folderDeleteIntent=null
   ++assignmentFolderLoad
   shareFocusReturnKey=null
