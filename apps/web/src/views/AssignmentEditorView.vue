@@ -11,13 +11,13 @@ import {sameSessionDevice} from '../features/identity/application/session-device
 import {
   flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
   getCachedAssignmentForEdit, getServerAssignmentForEdit,ownerPhotoReplacementAvailable,
-  queueAssignmentInvitation, queueAssignmentMemberRemoval, queueAssignmentPolicyChange,
+  queueAssignmentInvitation, queueAssignmentMemberRemoval, changeAssignmentMemberRole, queueAssignmentPolicyChange,
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
   queueAssignmentScheduleChange,signedAssignmentSchedule,
   queueAssignmentRetentionChange,signedAssignmentRetention,
   verifySignedAssignmentPolicy,listAssignmentParticipants,readPublicPolicyDraft,queuePublicPolicy,
 } from '../features/assignments/application/assignment-outbox'
-import type { AssignmentListing,AssignmentParticipant } from '../features/assignments/application/assignment-outbox'
+import type { AssignmentListing,AssignmentParticipant,AssignmentRole } from '../features/assignments/application/assignment-outbox'
 import { scheduleDraftFromListing,buildEditorSchedule } from '../features/assignments/application/schedule-editor'
 import type { ScheduleEditorDraft } from '../features/assignments/application/schedule-editor'
 import {retentionDraftFromListing,buildEditorRetention} from '../features/assignments/application/retention-editor'
@@ -773,6 +773,21 @@ onUnmounted(()=>{
 })
 
 const memberSheet=ref<AssignmentParticipant|null>(null),ownerSheet=ref(false)
+const replacementRole=ref<AssignmentRole>('contributor')
+watch(memberSheet,person=>{if(person)replacementRole.value=person.role})
+async function updateMemberRole():Promise<void>{
+  const person=memberSheet.value,role=replacementRole.value,session=activeSession.value,generation=run
+  if(!person||!owner.value||!session?.online||busy.value||rosterStatus.value!=='ready'||person.role===role)return
+  if(!window.confirm(t('Сменить роль? Участнику потребуется повторно принять приглашение. Ранее выданные владельцем разрешения на файлы будут закрыты.')))return
+  busy.value=true;error.value='';notice.value=''
+  try{
+    await changeAssignmentMemberRole(assignmentId.value,person,role)
+    if(!sameIdentity(session,activeSession.value)||generation!==run)return
+    await refreshRoster();memberSheet.value=null
+    notice.value=t('Новая роль подписана. Ожидается согласие участника.')
+  }catch(e){if(sameIdentity(session,activeSession.value)&&generation===run)error.value=fail(e)}
+  finally{if(sameIdentity(session,activeSession.value)&&generation===run)busy.value=false}
+}
 const inviteSheet=ref(false)
 const teamContributors=ref<string[]>([])
 const contactSearch=ref('')
@@ -923,7 +938,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
       <span class="person-data"><strong>{{person.alias||'#'+person.peerAccountId}}</strong><small v-if="person.alias">#{{person.peerAccountId}}</small></span>
     </button>
   </template>
-</div><label>{{ t('ID аккаунта') }}<input id="editor-recipient-id" v-model="peerId" @input="peerReset"></label><button type="button" :disabled="busy" @click="peerInspect">{{ t('Проверить ключ исполнителя') }}</button><template v-if="peerFingerprint"><code>{{peerFingerprint}}</code><label v-if="!peerConfirmed"><input type="checkbox" v-model="peerAgreed"> {{ t('Я независимо сверил отпечаток') }}</label><button v-if="!peerConfirmed" type="button" :disabled="!peerAgreed||busy" @click="peerApprove">{{ t('Подтвердить ключ') }}</button><button v-else type="button" :disabled="busy" @click="invite">{{ t('Отправить подписанное приглашение') }}</button></template><p v-if="error" role="alert">{{ t(error) }}</p></div></section></div><div v-if="memberSheet||ownerSheet" class="dialog-overlay" @click.self="memberSheet=null;ownerSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Участник задания')"><div class="dialog-heading"><strong>{{ t('Участник задания') }}</strong><button type="button" @click="memberSheet=null;ownerSheet=false">✕</button></div><div class="dialog-content"><div class="person-row"><span class="person-avatar">#</span><span class="person-data"><strong>#{{memberSheet?.recipientAccountId||activeSession?.accountId}}</strong></span></div><label>{{ t('Роль') }}<select disabled><option>{{ownerSheet?t('Владелец'):memberSheet?.role==='curator'?t('Куратор'):memberSheet?.role==='viewer'?t('Наблюдатель'):t('Исполнитель')}}</option></select></label><p>{{ t('Доступ к файлам выдаётся отдельно.') }}</p><button v-if="memberSheet" type="button" class="danger" :disabled="busy" @click="removeMember(memberSheet);memberSheet=null">{{ t('Исключить участника') }}</button></div></section></div>
+</div><label>{{ t('ID аккаунта') }}<input id="editor-recipient-id" v-model="peerId" @input="peerReset"></label><button type="button" :disabled="busy" @click="peerInspect">{{ t('Проверить ключ исполнителя') }}</button><template v-if="peerFingerprint"><code>{{peerFingerprint}}</code><label v-if="!peerConfirmed"><input type="checkbox" v-model="peerAgreed"> {{ t('Я независимо сверил отпечаток') }}</label><button v-if="!peerConfirmed" type="button" :disabled="!peerAgreed||busy" @click="peerApprove">{{ t('Подтвердить ключ') }}</button><button v-else type="button" :disabled="busy" @click="invite">{{ t('Отправить подписанное приглашение') }}</button></template><p v-if="error" role="alert">{{ t(error) }}</p></div></section></div><div v-if="memberSheet||ownerSheet" class="dialog-overlay" @click.self="memberSheet=null;ownerSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Участник задания')"><div class="dialog-heading"><strong>{{ t('Участник задания') }}</strong><button type="button" @click="memberSheet=null;ownerSheet=false">✕</button></div><div class="dialog-content"><div class="person-row"><span class="person-avatar">#</span><span class="person-data"><strong>#{{memberSheet?.recipientAccountId||activeSession?.accountId}}</strong></span></div><label>{{ t('Роль') }}<select v-if="ownerSheet" disabled><option>{{t('Владелец')}}</option></select><select v-else v-model="replacementRole" data-testid="assignment-member-role" :disabled="busy||!activeSession?.online||memberSheet?.state==='removed'"><option value="contributor">{{t('Исполнитель')}}</option><option value="viewer">{{t('Наблюдатель')}}</option><option value="curator">{{t('Куратор')}}</option></select></label><button v-if="memberSheet&&memberSheet.role!==replacementRole&&memberSheet.state!=='removed'" type="button" :disabled="busy||!activeSession?.online" data-testid="assignment-member-role-save" @click="updateMemberRole">{{t('Сменить роль')}}</button><p v-if="error" role="alert">{{t(error)}}</p><p>{{ t('Доступ к файлам выдаётся отдельно.') }}</p><button v-if="memberSheet" type="button" class="danger" :disabled="busy" @click="removeMember(memberSheet);memberSheet=null">{{ t('Исключить участника') }}</button></div></section></div>
 </section>
 </template>
 <style scoped src="../ui/approved/assignment-editor.css"></style>

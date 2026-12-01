@@ -1472,7 +1472,7 @@ onBeforeUnmount(suspendAssignments)
         <h2>{{ t('Приглашения') }}</h2>
         <div v-for="invitation in invites.filter(i=>i.state==='pending')" :key="invitation.inviteId" class="assignment-invite">
           <div><strong>{{ t('Задание') }} {{ invitation.assignmentId.slice(0,8) }}</strong>
-            <p class="muted">{{ t('От') }} {{ invitation.ownerAccountId.slice(0,8) }} · {{ t('до') }} {{ new Date(invitation.expiresAt).toLocaleString(displayedLanguage) }}</p>
+            <p class="muted">{{ t('От') }} {{ invitation.ownerAccountId.slice(0,8) }} · {{ t(invitation.role==='curator'?'Куратор':invitation.role==='viewer'?'Наблюдатель':invitation.role==='contributor'?'Исполнитель':'Роль не подтверждена') }} · {{ t('до') }} {{ new Date(invitation.expiresAt).toLocaleString(displayedLanguage) }}</p>
           </div>
           <button type="button" :disabled="busy" @click="inspectOwner(invitation)">{{ t('Ключ владельца') }}</button>
           <button type="button" :disabled="busy||contributorCheck?.accountId!==invitation.ownerAccountId||!contributorCheck.confirmed" @click="accept(invitation)">{{ t('Принять задание') }}</button>

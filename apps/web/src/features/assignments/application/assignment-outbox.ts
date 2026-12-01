@@ -829,6 +829,7 @@ async function signedOperation(
     :json
   const signingDomain=kind==='media-submit'
     ?mediaSubmissionSigningDomain(payload.version)
+    :kind==='accept'&&payload.version===2?'pb3.assignment-accept.v2\n'
     :kind==='policy'&&payload.version===12
       ?'pb3.assignment-policy.v12\n'
     :kind==='policy'&&payload.version===11
@@ -1516,7 +1517,7 @@ export async function getCachedAssignmentForEdit(id:string):Promise<AssignmentLi
 async function requireCaptureRole(item:AssignmentListing):Promise<void>{
   const session=requireSession()
   if(item.ownerAccountId===session.accountId)return
-  const invites=await listCachedAssignmentInvites()
+  const invites=session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites()
   const invite=invites.find(i=>i.assignmentId===item.assignmentId&&i.ownerAccountId===item.ownerAccountId&&i.state==='accepted')
   if(!invite)throw Error('assignment.capture_role_required')
   await verifyAssignmentInvite(invite,true)
@@ -2058,6 +2059,45 @@ export async function queueAssignmentInvitation(
   return inviteId
 }
 
+/** Live-only role replacement. The roster must still match the signed
+ * invitation presented to the owner; no queued or optimistic escalation. */
+export async function changeAssignmentMemberRole(
+  assignmentId:string,person:AssignmentParticipant,role:AssignmentRole,
+):Promise<void>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine||!validAssignmentRole(role)||person.role===role)
+    throw Error('assignment.invalid_role_change')
+  const item=await getServerAssignmentForEdit(assignmentId)
+  if(item.ownerAccountId!==s.accountId||item.state!=='active'||!assignmentFilesOpenAt(item,Date.now()))
+    throw Error('assignment.invalid_role_change')
+  const current=(await listAssignmentParticipants(assignmentId)).find(x=>x.inviteId===person.inviteId)
+  if(!current||current.contract!==person.contract||current.signature!==person.signature
+    ||!['accepted','pending'].includes(current.state))
+    throw Error('assignment.role_conflict')
+  const peer=await pinnedPeer(current.recipientAccountId)
+  const expiresAt=Date.now()+6*86400000
+  const envelope=await wrapAssignmentForRecipient(s.pkg,assignmentId,item.privateEnvelope,{
+    inviteId:current.inviteId,recipientAccountId:current.recipientAccountId,role,expiresAt,
+  },peer.exchangeSpki)
+  const inviteContract=JSON.stringify({version:1,inviteId:current.inviteId,assignmentId,
+    ownerAccountId:s.accountId,recipientAccountId:current.recipientAccountId,
+    recipientKeyDigest:peer.descriptorHash,role,expiresAt,envelope})
+  const signer=await importSigner(s.pkg.accountPkcs8)
+  const inviteSignature=await sign(signer,domain('invite')+inviteContract)
+  const contract=JSON.stringify({version:1,operationId:crypto.randomUUID(),assignmentId,
+    inviteId:current.inviteId,previousInviteHash:hex(await digest(new TextEncoder().encode(current.contract))),
+    inviteContract,inviteSignature})
+  const signature=await sign(signer,'pb3.assignment-member-role.v1\n'+contract)
+  assertSame(s)
+  const response=await jsonApi<{inviteId:string;state:string}>('/assignments/v1/'+encodeURIComponent(assignmentId)
+    +'/invites/'+encodeURIComponent(current.inviteId)+'/role','POST',{contract,signature})
+  assertSame(s)
+  if(response.inviteId!==current.inviteId||response.state!=='pending')throw Error('assignment.invalid_role_change')
+  const updated=(await listAssignmentParticipants(assignmentId)).find(x=>x.inviteId===current.inviteId)
+  if(!updated||updated.contract!==inviteContract||updated.role!==role)
+    throw Error('assignment.role_conflict')
+}
+
 /**
  * Signed, durable owner removal. The UI must pass a freshly authenticated
  * roster item; the server checks live membership and only an owner signature
@@ -2248,6 +2288,9 @@ export async function listAssignmentInvites():Promise<ReceivedAssignmentInvite[]
     // response. Keep the cache transaction ordered with tombstones.
     await db.transaction('rw',db.invites,db.revocations,async()=>{
       assertSame(s)
+      const liveIds=new Set(items.map(item=>item.inviteId))
+      const stale=(await db.invites.where('cachedForAccountId').equals(s.accountId).toArray()).filter(item=>!liveIds.has(item.inviteId))
+      await db.invites.bulkDelete(stale.map(item=>item.inviteId))
       for(const item of items){
         if(await db.revocations.get(s.accountId+'/'+item.assignmentId))
           continue
@@ -2296,9 +2339,10 @@ export async function queueAssignmentAcceptance(
     throw new Error('assignment.invite_not_pending')
   const operationId=crypto.randomUUID()
   const payload={
-    version:1,action:'accept',inviteId:invite.inviteId,
+    version:2,action:'accept',inviteId:invite.inviteId,
     assignmentId:invite.assignmentId,
     recipientAccountId:s.accountId,operationId,
+    inviteContractHash:hex(await digest(new TextEncoder().encode(invite.contract))),
   }
   const op=await signedOperation('accept',
     '/assignments/v1/'+encodeURIComponent(invite.assignmentId)
