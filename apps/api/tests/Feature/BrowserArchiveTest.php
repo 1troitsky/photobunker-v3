@@ -127,6 +127,8 @@ final class BrowserArchiveTest extends TestCase
         ]);
         $this->assertTrue(\App\Browser\ArchiveProtection::protects($this->actors['owner']['id'],'media',$source));
         $this->mutate('owner',$this->command('owner','media',$source,'archive',0))->assertConflict();
+        $this->postJson('/browser/v1/archive/preferences',$this->preference('owner',0,false,false))->assertCreated();
+        $this->mutate('owner',$this->command('owner','media',$source,'delete',0))->assertConflict();
         $this->assertDatabaseMissing('browser_archive_entries_v1',['asset_id'=>$source]);
         $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$source]);
     }
