@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave,useRouter } from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
@@ -288,8 +289,8 @@ onBeforeUnmount(suspendNotifications)
 </script>
 
 <template>
-<section class="approved-notifications content" data-testid="notifications-page"><div class="page-wrap inbox-page"><div class="inbox-top"><h1 class="inbox-heading">Уведомления</h1><div class="inbox-tabs" role="tablist" aria-label="Фильтр уведомлений"><button type="button" role="tab" :aria-selected="tab==='all'" data-testid="notifications-all" @click="tab='all'">Все</button><button type="button" role="tab" :aria-selected="tab==='unread'" data-testid="notifications-unread" @click="tab='unread'">Непрочитанные</button></div></div><div class="inbox-body"><div class="inbox-list" data-testid="notifications-list">
-<div v-if="!activeSession" class="inbox-empty" data-testid="notifications-signed-out">Для уведомлений нужен анонимный аккаунт. <RouterLink to="/welcome">Войти</RouterLink></div>
+<section class="approved-notifications content" data-testid="notifications-page"><div class="page-wrap inbox-page"><div class="inbox-top"><h1 class="inbox-heading">{{ t('Уведомления') }}</h1><div class="inbox-tabs" role="tablist" :aria-label="t('Фильтр уведомлений')"><button type="button" role="tab" :aria-selected="tab==='all'" data-testid="notifications-all" @click="tab='all'">{{ t('Все') }}</button><button type="button" role="tab" :aria-selected="tab==='unread'" data-testid="notifications-unread" @click="tab='unread'">{{ t('Непрочитанные') }}</button></div></div><div class="inbox-body"><div class="inbox-list" data-testid="notifications-list">
+<div v-if="!activeSession" class="inbox-empty" data-testid="notifications-signed-out">{{ t('Для уведомлений нужен анонимный аккаунт.') }} <RouterLink to="/welcome">{{ t('Войти') }}</RouterLink></div>
 <article v-for="row in visible" :key="row.id" class="event-card"
   :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id,
     'show-unread-dot':row.readAt===null&&notificationBadgeVisible(row.kind,preferences,clock)}"
@@ -298,18 +299,18 @@ onBeforeUnmount(suspendNotifications)
 <template v-if="expanded===row.id">
   <section class="event-content" :aria-label="'Подробности: '+previewNotification(row).title" data-testid="notification-details">
     <div v-if="canSync&&hasTargetAction(row)" class="object-actions">
-      <button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">Проверить и открыть</button>
+      <button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">{{ t('Проверить и открыть') }}</button>
     </div>
-    <p v-else-if="hasTargetAction(row)" class="explanation">Для открытия требуется подключение и проверка доступа.</p>
-    <p v-else class="explanation">У этого уведомления нет дополнительных действий.</p>
+    <p v-else-if="hasTargetAction(row)" class="explanation">{{ t('Для открытия требуется подключение и проверка доступа.') }}</p>
+    <p v-else class="explanation">{{ t('У этого уведомления нет дополнительных действий.') }}</p>
   </section>
   <footer class="event-footer">
     <button class="return-list" type="button" data-testid="notifications-back-to-list" @click="returnToList">
-      <svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.back"></svg> К списку уведомлений
+      <svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.back"></svg> {{ t('К списку уведомлений') }}
     </button>
   </footer>
 </template>
 </article><div v-if="activeSession&&!loading&&!visible.length" class="inbox-empty" data-testid="notifications-empty">{{tab==='unread'?'Непрочитанных уведомлений нет.':'Уведомлений пока нет.'}}</div>
-</div></div><p v-if="error" class="explanation" role="alert">{{error}}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">Повторить</button></div></section>
+</div></div><p v-if="error" class="explanation" role="alert">{{error}}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">{{ t('Повторить') }}</button></div></section>
 </template>
 <style scoped src="../ui/approved/notifications.css"></style>
