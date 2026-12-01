@@ -107,8 +107,9 @@ final class PhotoGrantController extends Controller
                 return $this->sync->json(['grantId'=>$previous->id,'state'=>'active','unchanged'=>true]);
             }
             if($grant['version']===2){
-                AScope::creation($grant['assignmentId'],$owner->id,
+                $assignment=AScope::creation($grant['assignmentId'],$owner->id,
                     $recipient->id,$grant['expiresAt'],'photo');
+                AScope::requirePhotoCapture($assignment,$photo);
             }
             DB::table('photo_access_grants')->insert([
                 'id'=>$grant['grantId'],'photo_id'=>$photo->id,'owner_account_id'=>$owner->id,

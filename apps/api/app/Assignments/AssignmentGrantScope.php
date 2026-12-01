@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Assignments;
 
 use App\Photo\PhotoSync;
+use App\Identity\Protocol as P;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -17,7 +18,7 @@ final class AssignmentGrantScope
     public static function creation(
         string $assignmentId,string $contributorId,
         string $recipientId,int $grantExpiresAt,string $mediaType
-    ):void {
+    ):object {
         $assignment=DB::table('assignment_records_v1')
             ->where('id',$assignmentId)->lockForUpdate()->first();
         abort_unless($assignment,404);
@@ -43,6 +44,7 @@ final class AssignmentGrantScope
             abort_unless($cutoff===null
                 ||$grantExpiresAt<=(int)$cutoff,422);
         }
+        return $assignment;
     }
 
     /** Only new grants/submissions are gated; prior receipts stay readable. */
@@ -51,10 +53,63 @@ final class AssignmentGrantScope
         $raw=$assignment->latest_policy_contract??$assignment->contract_json;
         $policy=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         $version=$policy['version']??null;
-        if(!in_array($version,[1,2,3,4,5,6],true))return false;
+        if(!in_array($version,[1,2,3,4,5,6,7],true))return false;
         $media=$policy['allowedMedia']??null;
-        return AssignmentContract::allowedMedia($media,$version>=3,$version===6)
+        return AssignmentContract::allowedMedia($media,$version>=3,$version>=6)
             &&in_array($kind,$media,true);
+    }
+
+    /** Existing v1-v6 policies retain their signed import-compatible semantics. */
+    public static function permitsImport(object $assignment):bool
+    {
+        $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $v=$p['version']??null;
+        return in_array($v,[1,2,3,4,5,6],true)
+            ||($v===7&&($p['allowImport']??null)===true);
+    }
+
+    /** A legacy photo's accepted immutable upload contract already binds its capture. */
+    public static function requirePhotoCapture(object $a,object $photo):void
+    {
+        if(self::permitsImport($a))return;
+        $p=json_decode($photo->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $c=$p['capture']??null;
+        $revision=$c['policyRevision']??null;
+        abort_unless(($p['version']??null)===2&&is_array($c)
+            &&($c['assignmentId']??null)===$a->id
+            &&($c['ownerAccountId']??null)===$a->owner_account_id
+            &&is_int($revision)&&$revision>=1&&$revision<=(int)$a->policy_revision,409);
+        $policy=$revision===1?$a->contract_json:DB::table('assignment_policy_events_v1')
+            ->where('assignment_id',$a->id)->where('to_revision',$revision)->value('contract_json');
+        $historical=is_string($policy)?json_decode($policy,true,32,JSON_THROW_ON_ERROR):null;
+        abort_unless(is_string($policy)&&in_array('photo',$historical['allowedMedia']??[],true)
+            &&hash_equals(hash('sha256',$policy),(string)($c['policyHash']??'')),409);
+    }
+
+    /** Validate the account-signed capture assertion BEFORE recipient DEK delivery.
+     * This is not hardware attestation. Independent personal shares are not assignment grants. */
+    public static function requireMediaCapture(object $a,object $media,object $actor,array $body):void
+    {
+        if(self::permitsImport($a))return;
+        abort_unless(is_string($body['captureContract']??null)
+            &&is_string($body['captureSignature']??null),409);
+        $c=AssignmentContract::signed($body['captureContract'],$body['captureSignature'],
+            $actor->account_spki,'pb3.assignment-media-capture.v1',[
+                'version','assignmentId','ownerAccountId','contributorAccountId',
+                'policyRevision','policyHash','mediaId','mediaContractHash','mediaType','startedAt','finishedAt',
+            ]);
+        AssignmentContract::mediaCapture($c,$actor->id,$a->id);
+        $policy=$a->latest_policy_contract??$a->contract_json;
+        abort_unless($c['ownerAccountId']===$a->owner_account_id
+            &&$c['mediaId']===$media->id&&$c['mediaType']===$media->media_type
+            &&$c['policyRevision']===(int)$a->policy_revision
+            &&hash_equals(hash('sha256',$policy),$c['policyHash'])
+            &&hash_equals($media->contract_hash,$c['mediaContractHash'])
+            &&AssignmentSchedule::permits($a,$c['startedAt'])
+            &&AssignmentSchedule::permits($a,$c['finishedAt']),409);
+        $accepted=DB::table('assignment_policy_events_v1')->where('assignment_id',$a->id)
+            ->where('to_revision',$c['policyRevision'])->value('occurred_at_ms');
+        abort_unless($accepted!==null&&$c['startedAt']>=(int)$accepted-120000,409);
     }
 
     /** Return the live invitation ID. A signed removal outranks stale invite state. */

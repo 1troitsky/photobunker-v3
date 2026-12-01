@@ -68,6 +68,7 @@ export type OutgoingMediaGrant={
   id:string;ownerAccountId:string;recipientAccountId:string
   mediaId:string;contract:string;signature:string
   state:'queued'|'retry'|'sent'|'conflict';lastError?:string
+  captureProof?:{contract:string;signature:string}
 }
 export type ReceivedMediaGrant={
   grantId:string;mediaId:string;ownerAccountId:string
@@ -232,6 +233,7 @@ export async function queueMediaRecipientGrant(
   await db.grants.put({
     id:grantId,ownerAccountId:session.accountId,
     recipientAccountId,mediaId,contract:json,signature,state:'queued',
+    ...(assignmentId&&row.capture?{captureProof:{...row.capture}}:{}),
   })
   void flushMediaGrants()
   return grantId
@@ -272,6 +274,7 @@ async function flushPass():Promise<void>{
     try{
       await jsonApi(URI+'/grants','POST',{
         contract:g.contract,signature:g.signature,
+        ...(g.captureProof?{captureContract:g.captureProof.contract,captureSignature:g.captureProof.signature}:{}),
       })
       same(session)
       await db.grants.update(g.id,{state:'sent',lastError:undefined})

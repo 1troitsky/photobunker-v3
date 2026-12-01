@@ -87,7 +87,7 @@ final class AssignmentMediaSubmissionController extends Controller
             $p=json_decode($policy,true,32,JSON_THROW_ON_ERROR);
             $v=$p['version']??null;
             if($p2Photo){
-                abort_unless(in_array($v,[1,2,3,4,5,6],true)
+                abort_unless(in_array($v,[1,2,3,4,5,6,7],true)
                     &&hash_equals(hash('sha256',$policy),$d['policyHash']),409);
                 if((int)$a->policy_revision===1){
                     abort_unless($a->latest_policy_contract===null
@@ -110,18 +110,20 @@ final class AssignmentMediaSubmissionController extends Controller
                 }
                 abort_unless($v<3 ||(
                     is_array($p['allowedMedia']??null)
-                    &&C::allowedMedia($p['allowedMedia'],true,$v===6)
+                    &&C::allowedMedia($p['allowedMedia'],true,$v>=6)
                     &&in_array('photo',$p['allowedMedia'],true)),409);
             }else{
                 // Older signed AV versions still require explicit v3+ opt-in.
-                abort_unless(in_array($v,[3,4,5,6],true)
+                abort_unless(in_array($v,[3,4,5,6,7],true)
                     &&is_array($p['allowedMedia']??null)
-                    &&C::allowedMedia($p['allowedMedia'],true,$v===6)
+                    &&C::allowedMedia($p['allowedMedia'],true,$v>=6)
                     &&in_array($d['kind'],$p['allowedMedia'],true)
                     &&($p['toPolicyRevision']??null)===$d['policyRevision']
                     &&hash_equals(hash('sha256',$policy),
                         $d['policyHash']),409);
             }
+            abort_unless(\App\Assignments\AssignmentGrantScope::permitsImport($a)
+                ||in_array($d['version'],[2,4],true),409);
             $membership=DB::table('assignment_invites_v1')
                 ->where('assignment_id',$assignmentId)
                 ->where('recipient_account_id',$actor->id)

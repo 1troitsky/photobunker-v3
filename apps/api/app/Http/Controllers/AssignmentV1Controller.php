@@ -129,7 +129,7 @@ final class AssignmentV1Controller extends Controller
         $raw=$r->json('contract');
         $shape=is_string($raw)?json_decode($raw,true,32):null;
         $policyVersion=is_array($shape)?($shape['version']??null):null;
-        $withRequirements=in_array($policyVersion,[2,3,4,5,6],true);
+        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7],true);
         $keys=[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousPolicyHash',
@@ -138,10 +138,12 @@ final class AssignmentV1Controller extends Controller
         if($withRequirements)$keys=array_merge($keys,[
             'requiredCategory','descriptionMinLength','requiredGps',
         ]);
-        if(in_array($policyVersion,[4,5,6],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
-        if(in_array($policyVersion,[5,6],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
-        if($policyVersion===6)$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[4,5,6,7],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
+        if(in_array($policyVersion,[5,6,7],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
+        if(in_array($policyVersion,[6,7],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if($policyVersion===7)$keys[]='allowImport';
         $domain=match($policyVersion){
+            7=>'pb3.assignment-policy.v7',
             6=>'pb3.assignment-policy.v6',
             5=>'pb3.assignment-policy.v5',
             4=>'pb3.assignment-policy.v4',
@@ -203,11 +205,12 @@ final class AssignmentV1Controller extends Controller
                 &&($c['videoRequirements']!==($oldVersion>=5?$previousValues['videoRequirements']:$defaults)
                     ||$c['audioRequirements']!==($oldVersion>=5?$previousValues['audioRequirements']:$defaults));
             $emptyAdvanced=['allowedCategories'=>[],'requiredTags'=>[]];
-            $differentAdvanced=$c['version']===6 && (
+            $differentAdvanced=$c['version']>=6 && (
                 $c['photoAdvanced']!==($oldVersion>=6?$previousValues['photoAdvanced']:$emptyAdvanced)
                 ||$c['videoAdvanced']!==($oldVersion>=6?$previousValues['videoAdvanced']:$emptyAdvanced)
                 ||$c['audioAdvanced']!==($oldVersion>=6?$previousValues['audioAdvanced']:$emptyAdvanced));
-            abort_unless($differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
+            $differentImport=$c['version']===7&&$c['allowImport']!==($previousValues['allowImport']??true);
+            abort_unless($differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
                 ||($a->photo_goal===null?null:(int)$a->photo_goal)!==$c['photoGoal'],409);
             $previous=hash('sha256',$a->latest_policy_contract??$a->contract_json);
             abort_unless(hash_equals($previous,$c['previousPolicyHash']),409);
@@ -1303,6 +1306,8 @@ final class AssignmentV1Controller extends Controller
             abort_unless($photo&&$photo->state==='active'
                 &&$photo->expires_at>PhotoSync::nowMs(),404);
             $photoContract=json_decode($photo->contract_json,true,32,JSON_THROW_ON_ERROR);
+            abort_unless(\App\Assignments\AssignmentGrantScope::permitsImport($a)
+                ||($photoContract['version']??null)===2,409);
             if(($photoContract['version']??null)===2){
                 // An assignment-scoped capture must never be re-bound to an
                 // unrelated assignment, even with an otherwise valid grant.

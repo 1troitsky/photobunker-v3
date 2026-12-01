@@ -1,3 +1,4 @@
+import {signedImportAllowed} from '../domain/assignment-import-policy'
 import Dexie, { type Table } from 'dexie'
 import { requireSession, activeSession } from '../../identity/application/session'
 import { jsonApi } from '../../identity/infrastructure/api'
@@ -141,7 +142,7 @@ export async function verifySignedPolicyHistory(
     let contract:Record<string,unknown>
     try{contract=JSON.parse(event.contract) as Record<string,unknown>}
     catch{throw Error('assignment.policy_history_invalid')}
-    if(![1,2,3,4,5,6].includes(contract.version as number)
+    if(![1,2,3,4,5,6,7].includes(contract.version as number)
       ||typeof contract.version!=='number'
       ||contract.version<previousVersion
       ||contract.assignmentId!==latest.assignmentId
@@ -150,7 +151,7 @@ export async function verifySignedPolicyHistory(
       ||contract.previousPolicyHash!==previousHash
       ||contract.fromPolicyRevision!==revision-1
       ||contract.toPolicyRevision!==revision
-      ||!validAllowedMedia(contract.allowedMedia,contract.version===6)
+      ||!validAllowedMedia(contract.allowedMedia,contract.version>=6)
       ||(contract.version<=2
         &&(contract.allowedMedia.length!==1||contract.allowedMedia[0]!=='photo')))
       throw Error('assignment.policy_history_invalid')
@@ -254,6 +255,7 @@ export async function preflightAssignmentPhotoGrant(
   const photos=await listLocalPhotos()
   const photo=photos.find(p=>p.photoId===photoId)
   if(!photo)throw Error('assignment.photo_not_available')
+  if(!photo.capture&&!signedImportAllowed(latest))throw Error('assignment.import_disabled')
   const metadata=await readLocalPhotoMetadata(photoId)
   if(activeSession.value!==session)throw Error('identity.changed')
   const revision=photo.capture?.policyRevision??latest.policyRevision

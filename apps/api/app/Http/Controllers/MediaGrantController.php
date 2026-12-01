@@ -73,7 +73,10 @@ final class MediaGrantController extends Controller
     {
         $this->sync->origin($request);
         [$owner]=$this->sync->actor($request);
-        $body=P::exact($request->json()->all(),['contract','signature']);
+        $input=$request->json()->all();
+        $withCapture=array_key_exists('captureContract',$input)||array_key_exists('captureSignature',$input);
+        $body=P::exact($input,['contract','signature',...($withCapture?['captureContract','captureSignature']:[])]);
+        if($withCapture)abort_unless(is_string($body['captureContract'])&&is_string($body['captureSignature']),422);
         abort_unless(is_string($body['contract'])&&is_string($body['signature']),422);
         $grant=$this->contract($body['contract']);
         abort_unless($grant['ownerAccountId']===$owner->id,403);
@@ -142,8 +145,9 @@ final class MediaGrantController extends Controller
                 ]);
             }
             if($grant['version']===2){
-                AScope::creation($grant['assignmentId'],$owner->id,
+                $assignment=AScope::creation($grant['assignmentId'],$owner->id,
                     $recipient->id,$grant['expiresAt'],$media->media_type);
+                AScope::requireMediaCapture($assignment,$media,$owner,$body);
             }
             DB::table('media_recipient_grants_v1')->insert([
                 'id'=>$grant['grantId'],'media_id'=>$media->id,

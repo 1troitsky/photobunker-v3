@@ -63,10 +63,12 @@ import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
 import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant} from '../features/media/application/media-grants'
 
+import {signedImportAllowed} from '../features/assignments/domain/assignment-import-policy'
+
 type VisibleAssignment={
   id:string;ownerAccountId:string;data:PrivateAssignment|null
   state:string;revision:number;policyRevision:number;privateRevision:number
-  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia
+  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean
   videoRequirements:CaptureRequirements;audioRequirements:CaptureRequirements
   photoAdvanced:AdvancedRules;videoAdvanced:AdvancedRules;audioAdvanced:AdvancedRules
   localState?:string;goal:number|null;videoGoal:number|null;audioGoal:number|null
@@ -276,7 +278,7 @@ async function duplicateAssignment():Promise<void>{
       teamId:data.version===3||data.version===4?data.teamId??undefined:undefined,
       cameraPreset:data.version===4?data.cameraPreset:null,
       initialPolicy:{
-        ...assignment.requirements,allowedMedia:assignment.allowedMedia,
+        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,
         videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,
         photoAdvanced:assignment.photoAdvanced,
         videoRequirements:assignment.videoRequirements,audioRequirements:assignment.audioRequirements,
@@ -337,7 +339,7 @@ const eligibleMedia=computed(()=>mediaFiles.value.filter(x=>{
   // Imported P2 JPEG (v3) has no camera claim. A P2 camera JPEG (v4)
   // must be scoped to THIS assignment and independently signed later.
   // Never silently widen legacy P1 camera photo_records permissions.
-  if(!x.capture)return true // personal media requires distinct confirmation
+  if(!x.capture)return selected.value?.allowImport===true // personal media requires distinct confirmation
   try{
     const proof=JSON.parse(x.capture.contract) as {assignmentId?:string}
     return proof.assignmentId===selectedId.value
@@ -345,7 +347,8 @@ const eligibleMedia=computed(()=>mediaFiles.value.filter(x=>{
 }))
 const eligiblePhotos=computed(()=>photos.value
   .filter(p=>p.state==='synced'
-    &&(!p.capture||p.capture.assignmentId===selectedId.value))
+    &&(p.capture?p.capture.assignmentId===selectedId.value:selected.value?.allowImport===true)
+    &&selected.value?.allowedMedia.includes('photo'))
   .sort((a,b)=>Number(!!b.capture)-Number(!!a.capture)))
 function progressPercentage(assignment:VisibleAssignment):number|null{
   const targeted=visibleMedia(assignment).filter(row=>row.goal!==null)
@@ -431,7 +434,7 @@ async function hydrate():Promise<void>{
       audioRequirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false},
       photoAdvanced:EMPTY_ADVANCED_RULES,videoAdvanced:EMPTY_ADVANCED_RULES,
       audioAdvanced:EMPTY_ADVANCED_RULES,
-      allowedMedia:['photo'],
+      allowedMedia:['photo'],allowImport:true,
       localState:item.state,goal:item.photoGoal,videoGoal:null,audioGoal:null,
       confirmedPhotos:null,confirmedVideos:null,confirmedAudio:null,
       createdAt:item.createdAt,isOwner:true,startsAt:item.startsAt,endsAt:item.endsAt,
@@ -571,7 +574,7 @@ async function hydrate():Promise<void>{
         ?(item.confirmedVideoCount??null):0,
       confirmedAudio:offline?null:assignmentFilesOpenAt(item,Date.now())
         ?(item.confirmedAudioCount??null):0,
-      allowedMedia:signedAllowedAssignmentMedia(item),
+      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),
       createdAt:previous?.createdAt??item.startsAt,
       filesAccessUntil:item.filesAccessUntil??null,
       assignmentAccessUntil:item.assignmentAccessUntil??null,
@@ -1448,7 +1451,8 @@ onBeforeUnmount(suspendAssignments)
                 @click="submitMedia(file)">{{ t('Отправить медиа в задание') }}</button>
             </div>
             <p v-if="!eligibleMedia.length" class="muted">{{ t('Нет синхронизированных файлов разрешённого типа.') }}</p>
-            <RouterLink to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>
+            <RouterLink v-if="selected.allowImport" to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>
+            <p v-else class="muted">{{ t('Импорт запрещён правилами задания.') }}</p>
             <p><RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Снять фото P2 или записать видео/аудио по заданию') }}</RouterLink></p>
           </template>
           <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Камера задания') }}</RouterLink>
