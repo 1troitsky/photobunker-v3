@@ -535,10 +535,53 @@ test('Contributor report v6: three identities, signed curator decision and owner
       return {count:page.items.length,reviews:await g.listOwnerReportReviews(id,page.items[0]!)}
     },assignmentId)
     expect(result).toEqual({count:1,reviews:[{grantId:child,reviewerAccountId:R.id,decision:'changes_requested'}]})
+    await owner.goto('/assignments/'+assignmentId+'/edit')
+    await expect(owner.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await owner.getByTestId('fieldwork-assignment-editor').getByRole('tab',{name:'Правила',exact:true}).click()
+    await owner.locator('[name="thumbnailsOnly"]').check()
+    await owner.getByTestId('assignment-editor-save').click()
+    await expect.poll(()=>owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
+      return p.signedViewMode(await a.getServerAssignmentForEdit(id))
+    },assignmentId),{timeout:30000}).toBe('preview')
+    await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,child)).toBe(410)
+    const tiny=await contributor.evaluate(async({id,media,curator})=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const grant=await g.queueContributorCuratorGrant(id,media,curator,true)
+      await g.flushMediaGrants();return grant
+    },{id:assignmentId,media,curator:R.id})
+    await expect.poll(()=>contributor.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      await g.flushMediaGrants()
+      return (await g.listOutgoingMediaGrants()).find(x=>x.id===id)?.state
+    },tiny),{timeout:30000}).toBe('sent')
+    const preview=await curator.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const detail=await g.readReceivedMediaGrant(id)
+      const image=await createImageBitmap(detail.blob)
+      const result={width:image.width,height:image.height,mime:detail.blob.type,name:detail.metadata.originalName}
+      image.close();return result
+    },tiny)
+    expect(preview).toEqual({width:80,height:80,mime:'image/jpeg',name:'preview.jpg'})
+    await curator.goto('/browser?assignmentId='+assignmentId)
+    await curator.getByTestId('browser-received-'+tiny).click({timeout:30000})
+    await expect(review).toBeVisible({timeout:30000})
+    curator.once('dialog',d=>d.accept())
+    await review.getByRole('button',{name:'Принять материал',exact:true}).click()
+    await expect(review.getByRole('status')).toHaveText('Принято куратором',{timeout:30000})
+    const previewResult=await owner.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const page=await a.listAssignmentMediaSubmissions(id)
+      return {count:page.items.length,reviews:await g.listOwnerReportReviews(id,page.items[0]!)}
+    },assignmentId)
+    expect(previewResult).toEqual({count:1,reviews:[{grantId:tiny,reviewerAccountId:R.id,decision:'approved',previewOnly:true}]})
     await contributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.revokeMediaGrant(id)
     },parent)
     await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,child)).toBe(410)
+    await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,tiny)).toBe(410)
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
