@@ -43,7 +43,7 @@ function runBrowserAction(action:()=>void):void{
   action()
 }
 function dismissBrowserMenu(event:PointerEvent):void{
-  if(browserMenu.value&&!(event.target instanceof Element&&event.target.closest('.browser-overflow,.camera-overflow')))closeBrowserMenu()
+  if(browserMenu.value&&!(event.target instanceof Element&&event.target.closest('.browser-overflow,.camera-overflow,.viewer-overflow')))closeBrowserMenu()
 }
 watch([()=>route.fullPath,pendingPinUnlock,identityBootstrapError,identityBootstrapReady],()=>closeBrowserMenu(),{flush:'sync'})
 watch(activeSession,(session,previous)=>{
@@ -51,6 +51,9 @@ watch(activeSession,(session,previous)=>{
 },{flush:'sync'})
 onMounted(()=>document.addEventListener('pointerdown',dismissBrowserMenu,true))
 onUnmounted(()=>document.removeEventListener('pointerdown',dismissBrowserMenu,true))
+const nativeViewer=computed(()=>route.name==='browser-viewer'&&!!viewerShellActions.value?.photo)
+const nativePhotoEditor=computed(()=>route.name==='browser-editor'&&!!viewerShellActions.value?.editor?.photoWorkspace)
+const nativeMediaHeader=computed(()=>nativeViewer.value||nativePhotoEditor.value)
 const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser'||route.path==='/camera')
 const assignmentMore=ref(false)
 const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
@@ -251,7 +254,7 @@ const dock = computed(() => displayedDock.value
   <!-- Welcome remains a standalone route once PIN and local bootstrap settle. -->
   <RouterView v-else-if="route.meta?.standalone"/>
   <div v-else class="shell approved-shell">
-    <header class="shell-header app-header" :class="{'native-header':nativeRootHeader}">
+    <header class="shell-header app-header" :class="{'native-header':nativeRootHeader||nativeMediaHeader}">
       <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')">‹</button>
       <RouterLink v-if="nativeRootHeader" to="/notifications" class="native-brand shell-status-link" data-testid="shell-status-link"
         :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
@@ -260,8 +263,19 @@ const dock = computed(() => displayedDock.value
         <span class="native-status-dot status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>
       </RouterLink>
       <h1 v-if="nativeRootHeader" class="native-title">{{ route.path==='/browser'?'Browser':route.path==='/camera'?t('Камера'):t('Задания') }}</h1>
-      <span v-if="!nativeRootHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <RouterLink v-if="!nativeRootHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
+      <button v-if="nativeMediaHeader" type="button" class="native-brand" :aria-label="t('Назад')" data-testid="native-media-back"
+        @click="nativePhotoEditor?viewerShellActions?.editor?.cancel():router.push('/browser')">
+        <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <div v-if="nativeMediaHeader" class="native-media-title">
+        <h1 class="native-title">{{ nativePhotoEditor?t('Редактировать фото'):t('Фото') }}</h1>
+        <RouterLink to="/notifications" class="native-media-status shell-status-link" data-testid="shell-status-link"
+          :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" :aria-label="t('Открыть локальные уведомления')">
+          <span class="status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>{{ activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта') }}
+        </RouterLink>
+      </div>
+      <span v-if="!nativeRootHeader&&!nativeMediaHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
+      <RouterLink v-if="!nativeRootHeader&&!nativeMediaHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="t('Уведомления аккаунта')">
         <strong>{{ brand.name }}</strong>
@@ -302,6 +316,27 @@ const dock = computed(() => displayedDock.value
             stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
             <path d="m19.4 15 .1.1 1.3 1.3-2 3.4-1.8-.5a8 8 0 0 1-2 .9l-.5 1.8h-4l-.5-1.8a8 8 0 0 1-2-.9l-1.8.5-2-3.4 1.3-1.3a8 8 0 0 1 0-2.2L4.2 11l2-3.4 1.8.5a8 8 0 0 1 2-.9L10.5 5h4l.5 2.2a8 8 0 0 1 2 .9l1.8-.5 2 3.4-1.3 1.3a8 8 0 0 1-.1 2.2"/></svg>
         </button>
+      </div>
+      <div v-else-if="nativeViewer" class="shell-header-actions" data-testid="native-viewer-actions">
+        <button type="button" data-testid="viewer-action-edit" :aria-label="t('Редактировать фото')" @click="viewerShellActions?.photo?.edit()"><svg viewBox="0 0 24 24"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg></button>
+        <button type="button" data-testid="viewer-action-publish" :aria-label="t('Публичная карточка')" @click="viewerShellActions?.photo?.publish()"><svg viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M5 11H3v10h18V11h-2"/></svg></button>
+        <div class="viewer-overflow" @keydown.esc.stop="closeBrowserMenu(true)">
+          <button ref="browserMoreButton" type="button" data-testid="viewer-header-more" :aria-label="t('Дополнительные действия')" :aria-expanded="browserMenu==='more'" aria-controls="viewer-more-menu" @click="toggleBrowserMenu('more')">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div v-if="browserMenu==='more'" id="viewer-more-menu" class="native-overflow-panel">
+            <button type="button" data-testid="viewer-action-info" @click="runBrowserAction(()=>viewerShellActions?.photo?.info())"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>{{ t('Информация') }}</button>
+            <button type="button" data-testid="viewer-action-edit-info" @click="runBrowserAction(()=>viewerShellActions?.photo?.editInfo())"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>{{ t('Редактирование информации') }}</button>
+            <button type="button" @click="runBrowserAction(()=>viewerShellActions?.photo?.fullscreen())"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg>{{ t('На весь экран') }}</button>
+            <button type="button" :disabled="!viewerShellActions?.copyPhoto" @click="runBrowserAction(()=>viewerShellActions?.copyPhoto?.())"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5V3H3v13h2"/></svg>{{ t('Копировать') }}</button>
+            <button type="button" @click="runBrowserAction(()=>viewerShellActions?.download())"><svg viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 18v3h16v-3"/></svg>{{ t('Скачать') }}</button>
+          </div>
+        </div>
+      </div>
+      <div v-else-if="nativePhotoEditor" class="shell-header-actions" data-testid="native-editor-actions">
+        <button type="button" data-testid="file-viewer-photo-undo" :disabled="!viewerShellActions?.editor?.canUndo" :aria-label="t('Отменить')" @click="viewerShellActions?.editor?.undo()"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3"/></svg></button>
+        <button type="button" data-testid="file-viewer-photo-redo" :disabled="!viewerShellActions?.editor?.canRedo" :aria-label="t('Вперёд')" @click="viewerShellActions?.editor?.redo()"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3"/></svg></button>
+        <button type="button" class="native-primary" data-testid="editor-shell-save" :disabled="!viewerShellActions?.editor?.canSave" :aria-label="t('Сохранить копию')" @click="viewerShellActions?.editor?.save()"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></button>
       </div>
       <div class="shell-header-actions viewer-header-actions"
         v-else-if="route.name==='browser-viewer'" data-testid="viewer-shell-actions"
@@ -512,7 +547,7 @@ const dock = computed(() => displayedDock.value
       </RouterView>
     </main>
 
-    <nav class="shell-dock app-dock" :aria-label="t('Главная навигация')"
+    <nav v-if="!nativePhotoEditor" class="shell-dock app-dock" :aria-label="t('Главная навигация')"
       :style="{gridTemplateColumns:'repeat('+dock.length+',minmax(0,1fr))'}">
       <RouterLink v-for="item in dock" :key="item.to"
         :to="item.to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
