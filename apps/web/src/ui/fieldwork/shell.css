@@ -165,7 +165,7 @@
 .native-header .shell-header-actions{gap:8px;margin-left:0}
 .native-header .shell-header-actions .native-primary{background:var(--ui-accent-fill);color:var(--ui-accent-on);border-color:transparent}
 .native-header .native-primary svg{width:31px;height:31px;stroke-width:2.2}
-.native-header :is(.assignment-overflow,.browser-overflow,.camera-overflow){position:relative}
+.native-header :is(.assignment-overflow,.browser-overflow,.camera-overflow,.viewer-overflow){position:relative}
 .native-header .native-overflow-panel{
   position:absolute;right:0;top:calc(100% + 8px);width:min(290px,calc(100vw - 28px));z-index:51;
   background:var(--ui-control);border:1px solid color-mix(in srgb,var(--ui-text) 13%,transparent);
@@ -204,3 +204,8 @@
 }
 
 .native-header .browser-header-actions .native-overflow-panel button{color:var(--ui-text)}
+
+.native-media-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.native-media-title .native-title{font-size:20px}
+.native-media-status{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ui-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.native-header .native-brand{padding:0;cursor:pointer}
