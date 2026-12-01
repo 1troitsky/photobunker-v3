@@ -21,3 +21,14 @@
   .digit:not(.aux):hover:not(:active) { background:var(--ui-control); border-color:transparent; }
   .digit.aux:hover:not(:active) { background:transparent; border-color:transparent; }
 }
+
+/* No changes to PIN input handling, attempts, recovery or emergency wipe. */
+.pin-screen{background:var(--ui-bg)}
+.pin-instructions h1{font-size:24px}
+.pin-instructions p{font-size:15px}
+.pin-indicators span{width:13px;height:13px}
+.keypad{width:min(100%,270px);gap:8px}
+.digit:not(.aux){border-radius:30px;background:var(--ui-control);color:var(--ui-text);font-size:29px}
+.pin-foot span{font-size:14px;opacity:1}
+.pin-instructions .pin-error{color:var(--ui-danger)}
+@media(max-height:680px){.digit:not(.aux){font-size:26px}.keypad{gap:5px 8px}.pin-instructions h1{font-size:21px}.pin-instructions p{font-size:13px}}
