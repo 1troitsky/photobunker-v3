@@ -2,7 +2,7 @@ import Dexie,{type Table} from 'dexie'
 import { activeSession, requireSession, reauthenticate } from '../../identity/application/session'
 import {sameSessionDevice} from '../../identity/application/session-device'
 import { jsonApi, putCiphertext, readCiphertext } from '../../identity/infrastructure/api'
-import { importSigner, sign } from '../../identity/infrastructure/crypto'
+import { importSigner, importSpki, sign, verify } from '../../identity/infrastructure/crypto'
 import { sha } from '../../local-storage/infrastructure/cipher'
 import {catalogAssignmentBinding,type AssignmentCatalogBinding} from '../../assignments/domain/assignment-file-number'
 import {appendBoundedUuidPage} from '../../assignments/application/bounded-uuid-pages'
@@ -218,11 +218,112 @@ export async function forgetDeletedMedia(mediaId:string):Promise<void>{
     await db.files.delete(session.accountId+'/'+mediaId)
   })
 }
+type OwnerReplacementReceipt={
+  sourceMediaId:string;mediaId:string;assignmentId:string;contractHash:string
+  contract:string;signature:string;originalLogicallyDeleted:true
+}
+const replacementUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const replacementDigest=/^[a-f0-9]{64}$/
+const replacementFields=['version','assignmentId','ownerAccountId','source','policyRevision','policyHash',
+  'mediaId','mediaContractHash','mediaType','sourceMediaId','sourceContractHash'].sort().join('|')
+
+/** Positive owner-signed deletion receipts only. Never infer deletion from
+ * absence in a paged catalog, a 404, an upload attempt or an unsigned flag. */
+export async function applyConfirmedOwnerReplacements(
+  response:unknown,requested:readonly string[],
+):Promise<string[]>{
+  const session=requireSession()
+  const body=response as {items?:unknown}|null
+  if(!body||!Array.isArray(body.items)||body.items.length>requested.length
+    ||requested.length>100||new Set(requested).size!==requested.length
+    ||requested.some(id=>!replacementUuid.test(id)))
+    throw Error('assignment.invalid_replacement_receipt')
+  const candidates=new Set(requested)
+  const seen=new Set<string>()
+  const verified:Array<{key:string;id:string;raw:string}>=[]
+  const key=await importSpki(session.pkg.accountSpki)
+  for(const item of body.items as OwnerReplacementReceipt[]){
+    if(!item||typeof item!=='object'||item.originalLogicallyDeleted!==true
+      ||!candidates.has(item.sourceMediaId)||seen.has(item.sourceMediaId)
+      ||!replacementUuid.test(item.mediaId)||item.sourceMediaId===item.mediaId
+      ||!replacementUuid.test(item.assignmentId)||!replacementDigest.test(item.contractHash)
+      ||typeof item.contract!=='string'||item.contract.length>4000||typeof item.signature!=='string')
+      throw Error('assignment.invalid_replacement_receipt')
+    seen.add(item.sourceMediaId)
+    const c=JSON.parse(item.contract) as Record<string,unknown>
+    if(!c||typeof c!=='object'||Array.isArray(c)||Object.keys(c).sort().join('|')!==replacementFields
+      ||JSON.stringify(c)!==item.contract||c.version!==1||c.source!=='replace'||c.mediaType!=='photo'
+      ||c.ownerAccountId!==session.accountId||c.assignmentId!==item.assignmentId
+      ||c.sourceMediaId!==item.sourceMediaId||c.mediaId!==item.mediaId
+      ||typeof c.policyRevision!=='number'||!Number.isSafeInteger(c.policyRevision)||c.policyRevision<1||c.policyRevision>1001
+      ||![c.policyHash,c.mediaContractHash,c.sourceContractHash].every(h=>typeof h==='string'&&replacementDigest.test(h))
+      ||await sha(new TextEncoder().encode(item.contract))!==item.contractHash
+      ||!await verify(key,'pb3.assignment-owned-replace.v1\n'+item.contract,item.signature))
+      throw Error('assignment.invalid_replacement_receipt')
+    same(session)
+    const storageKey=session.accountId+'/'+item.sourceMediaId
+    const row=await db.files.get(storageKey)
+    if(!row)continue // already removed by an earlier verified reconciliation
+    const raw=JSON.stringify(row.contract)
+    if(row.accountId!==session.accountId||row.mediaType!=='photo'||row.mediaId!==item.sourceMediaId
+      ||await sha(new TextEncoder().encode(raw))!==c.sourceContractHash)
+      throw Error('assignment.replacement_source_mismatch')
+    verified.push({key:storageKey,id:item.sourceMediaId,raw})
+  }
+  // Validate the entire batch before any local bytes are removed.
+  same(session)
+  const removed:string[]=[]
+  await db.transaction('rw',db.files,async()=>{
+    same(session)
+    for(const row of verified){
+      const current=await db.files.get(row.key)
+      if(!current)continue
+      if(current.accountId!==session.accountId||JSON.stringify(current.contract)!==row.raw)
+        throw Error('assignment.replacement_source_mismatch')
+      await db.files.delete(row.key)
+      same(session)
+      removed.push(row.id)
+    }
+    same(session)
+  })
+  return removed
+}
+
+let replacementCheck:{session:ReturnType<typeof requireSession>;task:Promise<string[]>}|null=null
+/** Bounded requests, local-first writes unaffected. A disconnected device
+ * retains encrypted copies until its own authenticated positive receipt. */
+export function reconcileOwnerMediaReplacements():Promise<string[]>{
+  const session=activeSession.value
+  if(!session?.online||!navigator.onLine)return Promise.resolve([])
+  if(replacementCheck&&sameSessionDevice(replacementCheck.session,session))return replacementCheck.task
+  const task=(async()=>{
+    const rows=await db.files.where('accountId').equals(session.accountId).toArray()
+    const ids=rows.filter(row=>row.mediaType==='photo'&&(row.capture||row.assignmentImport||row.assignmentEdit
+      ||row.assignmentCatalogBinding)).map(row=>row.mediaId)
+    const removed:string[]=[]
+    for(let offset=0;offset<ids.length;offset+=100){
+      same(session)
+      if(!activeSession.value?.online||!navigator.onLine)break
+      const batch=ids.slice(offset,offset+100)
+      const reply=await jsonApi<unknown>('/media/v1/replacement-receipts','POST',{mediaIds:batch})
+      same(session)
+      removed.push(...await applyConfirmedOwnerReplacements(reply,batch))
+    }
+    return removed
+  })()
+  replacementCheck={session,task}
+  const clear=()=>{if(replacementCheck?.task===task)replacementCheck=null}
+  void task.then(clear,clear)
+  return task
+}
+
 export async function listCloudMedia(after?:string):Promise<{
   items:CloudMedia[];nextCursor:string|null
 }>{
   const session=requireSession()
   if(!session.online)throw Error('identity.offline')
+  if(!after)await reconcileOwnerMediaReplacements()
+  same(session)
   const path=after?'/media/v1?after='+encodeURIComponent(after):'/media/v1'
   const result=await jsonApi<{items:CloudMedia[];nextCursor:string|null}>(path)
   same(session)
@@ -243,6 +344,8 @@ export async function readLocalMedia(mediaId:string):Promise<{
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
   const result=await decryptMediaChunks(session.pkg,item.contract,
     item.chunks.map(c=>c.blob),()=>same(session))
+  if(!await db.files.get(item.key))throw Error('media.not_available')
+  same(session)
   return {...result,capture:item.capture,assignmentImport:item.assignmentImport,assignmentEdit:item.assignmentEdit}
 }
 /**
@@ -450,7 +553,7 @@ export async function synchronizeMedia():Promise<void>{
   await flushMediaOutbox()
 }
 export function attachMediaOutboxLifecycle():()=>void{
-  const run=()=>{void flushMediaOutbox()}
+  const run=()=>{void flushMediaOutbox().then(()=>reconcileOwnerMediaReplacements()).catch(()=>{/* retain local ciphertext until a verified receipt */})}
   window.addEventListener('online',run)
   document.addEventListener('visibilitychange',run)
   run()

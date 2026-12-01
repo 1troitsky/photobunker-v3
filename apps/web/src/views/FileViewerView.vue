@@ -1688,8 +1688,18 @@ async function refreshIndex():Promise<void>{
     }
     if(m.status==='fulfilled'){
       try{
+        const refreshedLocal=await listLocalMedia()
+        if(!relevant())return
+        mediaLocal.value=refreshedLocal
+        if(target?.protocol==='media'&&media.some(row=>row.mediaId===target.id)
+          &&!refreshedLocal.some(row=>row.mediaId===target.id)){
+          // A previously cached row has been removed after authenticated
+          // reconciliation. Do not leave its old plaintext Blob URL visible.
+          clearBlob();busy.value=false
+          error.value='Оригинал заменён в задании.'
+        }
         const localTarget=target?.protocol==='media'
-          &&media.some(row=>row.mediaId===target.id)
+          &&refreshedLocal.some(row=>row.mediaId===target.id)
         const checked=target?.protocol==='media'&&!localTarget
           ?await findViewerTargetInBoundedIndex(
             m.value,target.id,after=>listCloudMedia(after),

@@ -1906,6 +1906,11 @@ async function refresh(retryOutbox=true):Promise<void>{
       try{
         const page=appendAuthenticatedCatalogPage(
           [],cloudM.value,null,row=>row.mediaId)
+        // The first cloud media page reconciles positive signed replacement
+        // receipts. Re-read local rows rather than retaining a stale snapshot.
+        const refreshedLocal=await listLocalMedia()
+        if(identity!==activeSession.value||token!==generation)return
+        localMedia.value=refreshedLocal
         cloudMedia.value=page.items
         mediaCursor.value=page.nextCursor
       }catch{invalidIndex=true}
