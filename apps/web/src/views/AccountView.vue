@@ -56,7 +56,7 @@ function beforeHardExit(event:BeforeUnloadEvent):void{
 }
 onMounted(()=>{
   const snapshot=dockTabMemory.take(tabLease,'settingsHome')
-  if(activeSession.value&&!showAccess.value&&snapshot?.route===route.fullPath)
+  if(activeSession.value&&!showAccess.value&&snapshot&&snapshot.route===route.fullPath)
     void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===snapshot.route)restoreDockScroll(snapshot.scrollTop)})
   void checkPendingRegistration()
   window.addEventListener('beforeunload',beforeHardExit)
