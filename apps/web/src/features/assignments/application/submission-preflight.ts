@@ -10,7 +10,7 @@ import type { StoredPhoto } from '../../photo-sync/application/p1-photo'
 import {
   listCachedAssignmentSnapshots, listServerAssignments,
   signedPolicyRequirements, signedAdvancedRequirements,
-  verifySignedAssignmentPolicy, validAllowedMedia, schedulePermitsAt,
+  verifySignedAssignmentPolicy, validAllowedMedia, signedAllowedAssignmentMedia, schedulePermitsAt,
   assignmentFilesOpenAt,assignmentGrantExpiryCap,
 } from './assignment-outbox'
 import type {
@@ -42,6 +42,7 @@ export type SignedPolicyHistory={
 type HistoricalEffectivePolicy={
   revision:number;policyHash:string;requirements:CaptureRequirements
   advanced:AdvancedRules
+  photoAllowed:boolean
   validFrom:number;validUntil:number
 }
 type CachedHistory={
@@ -118,7 +119,7 @@ export async function verifySignedPolicyHistory(
   const chain:HistoricalEffectivePolicy[]=[{
     revision:1,policyHash:root,
     requirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false},
-    advanced:EMPTY_ADVANCED_RULES,
+    advanced:EMPTY_ADVANCED_RULES,photoAllowed:true,
     validFrom:latest.startsAt,validUntil:Number.POSITIVE_INFINITY,
   }]
   let previousHash=root
@@ -149,7 +150,7 @@ export async function verifySignedPolicyHistory(
       ||contract.previousPolicyHash!==previousHash
       ||contract.fromPolicyRevision!==revision-1
       ||contract.toPolicyRevision!==revision
-      ||!validAllowedMedia(contract.allowedMedia)
+      ||!validAllowedMedia(contract.allowedMedia,contract.version===6)
       ||(contract.version<=2
         &&(contract.allowedMedia.length!==1||contract.allowedMedia[0]!=='photo')))
       throw Error('assignment.policy_history_invalid')
@@ -169,6 +170,7 @@ export async function verifySignedPolicyHistory(
       revision,policyHash:digestValue,
       requirements:signedPolicyRequirements(snapshot),
       advanced:signedAdvancedRequirements(snapshot,'photo'),
+      photoAllowed:signedAllowedAssignmentMedia(snapshot).includes('photo'),
       validFrom:event.occurredAtMs,validUntil:Number.POSITIVE_INFINITY,
     })
     previousAt=event.occurredAtMs
@@ -187,6 +189,7 @@ export function validatePhotoForGrant(
   assignmentId:string,ownerAccountId:string,
   effective:HistoricalEffectivePolicy,
 ):void{
+  if(!effective.photoAllowed)throw Error('assignment.media_not_allowed')
   if(photo.state!=='synced'||photo.expiresAt<=Date.now())
     throw Error('assignment.photo_not_synced')
   if(photo.accountId!==requireSession().accountId)
@@ -245,6 +248,9 @@ export async function preflightAssignmentPhotoGrant(
     ||!assignmentFilesOpenAt(latest,Date.now())
     ||!schedulePermitsAt(latest,Date.now()))
     throw Error('assignment.policy_not_authenticated')
+  await verifySignedAssignmentPolicy(latest,true)
+  if(!signedAllowedAssignmentMedia(latest).includes('photo'))
+    throw Error('assignment.media_not_allowed')
   const photos=await listLocalPhotos()
   const photo=photos.find(p=>p.photoId===photoId)
   if(!photo)throw Error('assignment.photo_not_available')
@@ -259,7 +265,7 @@ export async function preflightAssignmentPhotoGrant(
     effective={
       revision:1,policyHash:await hash(latest.policyContract),
       requirements:signedPolicyRequirements(latest),
-      advanced:signedAdvancedRequirements(latest,'photo'),
+      advanced:signedAdvancedRequirements(latest,'photo'),photoAllowed:true,
       validFrom:latest.startsAt,validUntil:Number.POSITIVE_INFINITY,
     }
   }else{

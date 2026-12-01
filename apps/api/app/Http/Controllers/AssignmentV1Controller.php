@@ -1287,6 +1287,7 @@ final class AssignmentV1Controller extends Controller
             abort_unless($a->state==='active'
                 &&R::filesOpen($a)
                 &&$c['policyRevision']<=(int)$a->policy_revision
+                &&\App\Assignments\AssignmentGrantScope::permitsMedia($a,'photo')
                 &&S::permitsNow($a),409);
             $joined=DB::table('assignment_invites_v1')->where('assignment_id',$a->id)
                 ->where('recipient_account_id',$actor->id)->where('role','contributor')
@@ -1312,7 +1313,9 @@ final class AssignmentV1Controller extends Controller
                         ->where('assignment_id',$assignmentId)
                         ->where('to_revision',$c['policyRevision'])
                         ->value('contract_json');
+                $historical=is_string($signedPolicy)?json_decode($signedPolicy,true,32,JSON_THROW_ON_ERROR):null;
                 abort_unless(is_string($signedPolicy)
+                    &&in_array('photo',$historical['allowedMedia']??[],true)
                     &&($capture['assignmentId']??null)===$assignmentId
                     &&($capture['ownerAccountId']??null)===$a->owner_account_id
                     &&($capture['policyRevision']??null)===$c['policyRevision']

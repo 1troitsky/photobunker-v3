@@ -108,7 +108,7 @@ final class PhotoGrantController extends Controller
             }
             if($grant['version']===2){
                 AScope::creation($grant['assignmentId'],$owner->id,
-                    $recipient->id,$grant['expiresAt']);
+                    $recipient->id,$grant['expiresAt'],'photo');
             }
             DB::table('photo_access_grants')->insert([
                 'id'=>$grant['grantId'],'photo_id'=>$photo->id,'owner_account_id'=>$owner->id,

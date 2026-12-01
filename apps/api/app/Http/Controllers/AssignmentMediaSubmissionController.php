@@ -110,13 +110,13 @@ final class AssignmentMediaSubmissionController extends Controller
                 }
                 abort_unless($v<3 ||(
                     is_array($p['allowedMedia']??null)
-                    &&C::allowedMedia($p['allowedMedia'],true)
+                    &&C::allowedMedia($p['allowedMedia'],true,$v===6)
                     &&in_array('photo',$p['allowedMedia'],true)),409);
             }else{
                 // Older signed AV versions still require explicit v3+ opt-in.
                 abort_unless(in_array($v,[3,4,5,6],true)
                     &&is_array($p['allowedMedia']??null)
-                    &&C::allowedMedia($p['allowedMedia'],true)
+                    &&C::allowedMedia($p['allowedMedia'],true,$v===6)
                     &&in_array($d['kind'],$p['allowedMedia'],true)
                     &&($p['toPolicyRevision']??null)===$d['policyRevision']
                     &&hash_equals(hash('sha256',$policy),

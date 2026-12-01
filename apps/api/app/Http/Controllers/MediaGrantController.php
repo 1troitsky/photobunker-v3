@@ -143,7 +143,7 @@ final class MediaGrantController extends Controller
             }
             if($grant['version']===2){
                 AScope::creation($grant['assignmentId'],$owner->id,
-                    $recipient->id,$grant['expiresAt']);
+                    $recipient->id,$grant['expiresAt'],$media->media_type);
             }
             DB::table('media_recipient_grants_v1')->insert([
                 'id'=>$grant['grantId'],'media_id'=>$media->id,

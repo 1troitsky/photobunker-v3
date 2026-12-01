@@ -89,7 +89,7 @@ final class AssignmentContract
             &&is_int($d['fromPolicyRevision'])
             &&$d['fromPolicyRevision']>=1&&$d['fromPolicyRevision']<1001
             &&$d['toPolicyRevision']===$d['fromPolicyRevision']+1
-            &&self::allowedMedia($d['allowedMedia'],$d['version']>=3),422);
+            &&self::allowedMedia($d['allowedMedia'],$d['version']>=3,$d['version']===6),422);
         foreach(['assignmentId','ownerAccountId','operationId'] as $key)
             self::uuid($d,$key);
         foreach(['rootPolicyHash','previousPolicyHash'] as $key){
@@ -107,6 +107,10 @@ final class AssignmentContract
                 &&is_int($d['descriptionMinLength'])
                 &&$d['descriptionMinLength']>=0
                 &&$d['descriptionMinLength']<=4000,422);
+        }
+        if(!in_array('photo',$d['allowedMedia'],true)){
+            abort_unless($d['photoGoal']===null && $d['requiredCategory']===false
+                &&$d['descriptionMinLength']===0 && $d['requiredGps']===false,422);
         }
         if($d['version']>=4){
             // Target counts are progress indicators, never upload ceilings.
@@ -197,14 +201,15 @@ final class AssignmentContract
         self::envelope($d['privateEnvelope']);
     }
 
-    public static function allowedMedia(mixed $value,bool $extended):bool
+    public static function allowedMedia(mixed $value,bool $extended,bool $independent=false):bool
     {
         if(!is_array($value)||!array_is_list($value))return false;
         if(!$extended)return $value===['photo'];
-        return in_array($value,[
-            ['photo'],['photo','video'],['photo','audio'],
-            ['photo','video','audio'],
-        ],true);
+        $sets=[['photo'],['photo','video'],['photo','audio'],['photo','video','audio']];
+        // V6 explicitly signs all per-kind restrictions. Earlier versions
+        // retain their original photo-first semantics.
+        if($independent)$sets=array_merge($sets,[['video'],['audio'],['video','audio']]);
+        return in_array($value,$sets,true);
     }
 
     public static function mediaSubmission(array $d,string $contributor,

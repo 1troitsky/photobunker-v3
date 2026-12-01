@@ -16,7 +16,7 @@ final class AssignmentGrantScope
 {
     public static function creation(
         string $assignmentId,string $contributorId,
-        string $recipientId,int $grantExpiresAt
+        string $recipientId,int $grantExpiresAt,string $mediaType
     ):void {
         $assignment=DB::table('assignment_records_v1')
             ->where('id',$assignmentId)->lockForUpdate()->first();
@@ -24,7 +24,8 @@ final class AssignmentGrantScope
         abort_unless($assignment->owner_account_id===$recipientId,403);
         abort_unless($assignment->state==='active'
             &&AssignmentRetention::filesOpen($assignment)
-            &&AssignmentSchedule::permitsNow($assignment),409);
+            &&AssignmentSchedule::permitsNow($assignment)
+            &&self::permitsMedia($assignment,$mediaType),409);
         $member=DB::table('assignment_invites_v1')
             ->where('assignment_id',$assignmentId)
             ->where('recipient_account_id',$contributorId)
@@ -42,6 +43,18 @@ final class AssignmentGrantScope
             abort_unless($cutoff===null
                 ||$grantExpiresAt<=(int)$cutoff,422);
         }
+    }
+
+    /** Only new grants/submissions are gated; prior receipts stay readable. */
+    public static function permitsMedia(object $assignment,string $kind):bool
+    {
+        $raw=$assignment->latest_policy_contract??$assignment->contract_json;
+        $policy=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+        $version=$policy['version']??null;
+        if(!in_array($version,[1,2,3,4,5,6],true))return false;
+        $media=$policy['allowedMedia']??null;
+        return AssignmentContract::allowedMedia($media,$version>=3,$version===6)
+            &&in_array($kind,$media,true);
     }
 
     /** Return the live invitation ID. A signed removal outranks stale invite state. */

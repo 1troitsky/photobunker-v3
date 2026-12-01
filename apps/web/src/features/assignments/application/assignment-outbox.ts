@@ -265,6 +265,9 @@ export function signedPolicyRequirements(item:AssignmentListing):CaptureRequirem
     ||(amend.descriptionMinLength as number)<0
     ||(amend.descriptionMinLength as number)>4000)
     throw Error('assignment.invalid_capture_requirements')
+  if(amend.version===6&&Array.isArray(amend.allowedMedia)&&!amend.allowedMedia.includes('photo')
+    &&(amend.requiredCategory||amend.descriptionMinLength!==0||amend.requiredGps))
+    throw Error('assignment.invalid_capture_requirements')
   return {
     requiredCategory:amend.requiredCategory,
     descriptionMinLength:amend.descriptionMinLength as number,
@@ -273,9 +276,10 @@ export function signedPolicyRequirements(item:AssignmentListing):CaptureRequirem
 }
 
 export type AllowedAssignmentMedia=Array<'photo'|'video'|'audio'>
-export function validAllowedMedia(value:unknown):value is AllowedAssignmentMedia{
+export function validAllowedMedia(value:unknown,independent=false):value is AllowedAssignmentMedia{
   return Array.isArray(value)&&[
     ['photo'],['photo','video'],['photo','audio'],['photo','video','audio'],
+    ...(independent?[['video'],['audio'],['video','audio']]:[]),
   ].some(v=>JSON.stringify(v)===JSON.stringify(value))
 }
 /** Call only after verifySignedAssignmentPolicy; never trust raw server flags. */
@@ -285,7 +289,7 @@ export function signedAllowedAssignmentMedia(item:AssignmentListing):AllowedAssi
     throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
   if(edit.version===3||edit.version===4||edit.version===5||edit.version===6){
-    if(!validAllowedMedia(edit.allowedMedia))throw Error('assignment.invalid_allowed_media')
+    if(!validAllowedMedia(edit.allowedMedia,edit.version===6))throw Error('assignment.invalid_allowed_media')
     return edit.allowedMedia
   }
   if(edit.version===1||edit.version===2)return ['photo']
@@ -359,7 +363,8 @@ export function signedPolicyGoals(item:AssignmentListing):AssignmentProgressGoal
       throw Error('assignment.unsigned_media_goal')
     return result
   }
-  if(!validAllowedMedia(amendment.allowedMedia)
+  if(!validAllowedMedia(amendment.allowedMedia,amendment.version===6)
+    ||(item.photoGoal!==null&&!amendment.allowedMedia.includes('photo'))
     ||!progressGoal(amendment.videoGoal,999)
     ||!progressGoal(amendment.audioGoal,999)
     ||(amendment.videoGoal!==null&&!amendment.allowedMedia.includes('video'))
@@ -888,7 +893,9 @@ export async function queueAssignmentCreation(input:{
   })
     ||(policy.videoRequirements&&!validCaptureRequirements(policy.videoRequirements))
     ||(policy.audioRequirements&&!validCaptureRequirements(policy.audioRequirements))
-    ||!validAllowedMedia(policy.allowedMedia)
+    ||!validAllowedMedia(policy.allowedMedia,true)
+    ||(!policy.allowedMedia.includes('photo')&&(input.photoGoal!==null
+      ||policy.requiredCategory||policy.descriptionMinLength!==0||policy.requiredGps))
     ||!progressGoal(policy.videoGoal,999)||!progressGoal(policy.audioGoal,999)
     ||(policy.videoGoal!==null&&!policy.allowedMedia.includes('video'))
     ||(policy.audioGoal!==null&&!policy.allowedMedia.includes('audio'))))
@@ -1120,7 +1127,7 @@ export async function verifySignedAssignmentPolicy(
       ||edit.rootPolicyHash!==originalHash
       ||edit.toPolicyRevision!==item.policyRevision
       ||edit.fromPolicyRevision!==item.policyRevision-1
-      ||(type>=3?!validAllowedMedia(edit.allowedMedia)
+      ||(type>=3?!validAllowedMedia(edit.allowedMedia,type===6)
         :JSON.stringify(edit.allowedMedia)!==JSON.stringify(['photo']))
       ||edit.photoGoal!==item.photoGoal
       ||typeof edit.previousPolicyHash!=='string'
@@ -1469,6 +1476,7 @@ export async function signedCaptureBinding(
   // request that can fail during an API outage.
   await verifySignedAssignmentPolicy(policy,true)
   if(policy.state!=='active'
+    ||!signedAllowedAssignmentMedia(policy).includes('photo')
     ||!assignmentFilesOpenAt(policy,Date.now())
     ||!assignmentFilesOpenAt(policy,capturedAt)
     ||!schedulePermitsAt(policy,capturedAt)) {
@@ -1615,7 +1623,9 @@ export async function queueAssignmentPolicyChange(
   const previousVideoAdvanced=signedAdvancedRequirements(a,'video')
   const previousAudioAdvanced=signedAdvancedRequirements(a,'audio')
   const allowedMedia=next.allowedMedia??previousMedia
-  if(!validAllowedMedia(allowedMedia))throw Error('assignment.invalid_allowed_media')
+  if(!validAllowedMedia(allowedMedia,true))throw Error('assignment.invalid_allowed_media')
+  if(!allowedMedia.includes('photo')&&(photoGoal!==null||requiredCategory||descriptionMinLength!==0||requiredGps))
+    throw Error('assignment.rules_for_disabled_type')
   const videoGoal=next.videoGoal===undefined?previousGoals.videoGoal:next.videoGoal
   const audioGoal=next.audioGoal===undefined?previousGoals.audioGoal:next.audioGoal
   if((videoGoal!==null&&!allowedMedia.includes('video'))
@@ -1628,7 +1638,8 @@ export async function queueAssignmentPolicyChange(
   if(!validCaptureRequirements(videoRequirements)
     ||!validCaptureRequirements(audioRequirements))
     throw Error('assignment.invalid_media_requirements')
-  const photoAdvanced=normalizeAdvancedRules(next.photoAdvanced??previousPhotoAdvanced)
+  const photoAdvanced=normalizeAdvancedRules(allowedMedia.includes('photo')
+    ?next.photoAdvanced??previousPhotoAdvanced:EMPTY_ADVANCED_RULES)
   const videoAdvanced=normalizeAdvancedRules(allowedMedia.includes('video')
     ?next.videoAdvanced??previousVideoAdvanced:{allowedCategories:[],requiredTags:[]})
   const audioAdvanced=normalizeAdvancedRules(allowedMedia.includes('audio')
