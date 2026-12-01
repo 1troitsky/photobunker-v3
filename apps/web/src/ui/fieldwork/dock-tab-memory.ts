@@ -16,10 +16,11 @@ type BrowserTabState={
   primarySection:'all'|'personal'|'assignments';scrollTop:number
 }
 type ViewState={
-  assignments:{filter:'all'|'active'|'finished';sorting:'created'|'files'|'deadline';search:string;showSearch:boolean;scrollTop:number}
+  assignments:{filter:'all'|'active'|'finished';sorting:'created'|'files'|'deadline';search:string;showSearch:boolean;detailId:string|null;scrollTop:number}
   browser:BrowserTabState
-  contacts:{query:string;scrollTop:number}
-  notifications:{tab:'all'|'unread';scrollTop:number}
+  contacts:{route:string;query:string;teamId:string|null;contactId:string|null;scrollTop:number}
+  notifications:{tab:'all'|'unread';expanded:string|null;scrollTop:number}
+  camera:{route:string;mode:'photo'|'video'|'audio'}
 }
 
 /** Tab-local UI memory only. No DOM, decrypted files, ACL proof, draft
