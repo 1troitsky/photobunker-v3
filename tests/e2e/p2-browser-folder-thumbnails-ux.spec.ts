@@ -53,7 +53,10 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await expect(row).toHaveCount(1)
   await page.getByTestId('browser-tab-assignments').click()
   await expect(row).toHaveCount(0)
+  // All shows the personal section card, not its collapsed contents.
   await page.getByTestId('browser-tab-active').click()
+  await expect(row).toHaveCount(0)
+  await page.getByTestId('browser-tab-personal').click()
   await expect(row).toHaveCount(1)
   // Approved Browser v3: moving a file is performed via its own Actions menu.
   await row.getByTestId('browser-file-menu-toggle').click()
@@ -63,6 +66,7 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await page.locator('#browser-move-destination').selectOption({label:'Encrypted covers'})
   await page.getByRole('dialog',{name:'Переместить'}).getByRole('button',{name:'Переместить',exact:true}).click()
   await expect(row).toHaveCount(0)
+  await page.getByTestId('browser-tab-active').click()
 
   const folder=page.locator('.browser-folder-item').filter({
     has:page.getByRole('button',{name:'Encrypted covers',exact:true}),
