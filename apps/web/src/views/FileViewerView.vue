@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatCoordinatePair,formatGPS } from '../ui/fieldwork/format-gps'
 import {createPhotoSwipe} from '../ui/fieldwork/photo-swipe'
+import {dockRoot} from '../ui/fieldwork/dock-tab-memory'
 import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
@@ -2457,8 +2458,10 @@ onBeforeRouteLeave(async(to)=>{
     const identity=activeSession.value
     if(identity)armBrowserReturn(identity.accountId,identity.deviceId)
     else discardBrowserReturnContext()
-  }else if(to.name!=='browser-viewer'&&to.name!=='browser-editor')
+  }else if(to.name!=='browser-viewer'&&to.name!=='browser-editor'&&!dockRoot(to.path))
     discardBrowserReturnContext()
+  // Other private Dock sections suspend the Browser journey; only its
+  // identity-bound opaque pager survives, never decrypted media or playback.
 })
 function warnBeforeViewerUnload(event:BeforeUnloadEvent):void{
   // Native reload/tab close cannot await local media encryption or preserve
