@@ -65,8 +65,11 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await menu.getByRole('button',{name:'Переместить',exact:true}).click()
   await page.locator('#browser-move-destination').selectOption({label:'Encrypted covers'})
   await page.getByRole('dialog',{name:'Переместить'}).getByRole('button',{name:'Переместить',exact:true}).click()
-  await expect(row).toHaveCount(0)
+  // A successful move opens the destination folder in the real Browser.
+  await expect(page.getByTestId('browser-current-folder')).toHaveText('Encrypted covers')
+  await expect(row).toHaveCount(1)
   await page.getByTestId('browser-tab-active').click()
+  await expect(row).toHaveCount(0)
 
   const folder=page.locator('.browser-folder-item').filter({
     has:page.getByRole('button',{name:'Encrypted covers',exact:true}),
