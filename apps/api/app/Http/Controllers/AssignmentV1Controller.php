@@ -129,7 +129,7 @@ final class AssignmentV1Controller extends Controller
         $raw=$r->json('contract');
         $shape=is_string($raw)?json_decode($raw,true,32):null;
         $policyVersion=is_array($shape)?($shape['version']??null):null;
-        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8],true);
+        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8,9],true);
         $keys=[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousPolicyHash',
@@ -138,12 +138,14 @@ final class AssignmentV1Controller extends Controller
         if($withRequirements)$keys=array_merge($keys,[
             'requiredCategory','descriptionMinLength','requiredGps',
         ]);
-        if(in_array($policyVersion,[4,5,6,7,8],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
-        if(in_array($policyVersion,[5,6,7,8],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
-        if(in_array($policyVersion,[6,7,8],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
-        if(in_array($policyVersion,[7,8],true))$keys[]='allowImport';
-        if($policyVersion===8)$keys[]='numberFiles';
+        if(in_array($policyVersion,[4,5,6,7,8,9],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
+        if(in_array($policyVersion,[5,6,7,8,9],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
+        if(in_array($policyVersion,[6,7,8,9],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[7,8,9],true))$keys[]='allowImport';
+        if(in_array($policyVersion,[8,9],true))$keys[]='numberFiles';
+        if($policyVersion===9)$keys[]='allowEdit';
         $domain=match($policyVersion){
+            9=>'pb3.assignment-policy.v9',
             8=>'pb3.assignment-policy.v8',
             7=>'pb3.assignment-policy.v7',
             6=>'pb3.assignment-policy.v6',
@@ -212,8 +214,9 @@ final class AssignmentV1Controller extends Controller
                 ||$c['videoAdvanced']!==($oldVersion>=6?$previousValues['videoAdvanced']:$emptyAdvanced)
                 ||$c['audioAdvanced']!==($oldVersion>=6?$previousValues['audioAdvanced']:$emptyAdvanced));
             $differentImport=$c['version']>=7&&$c['allowImport']!==($previousValues['allowImport']??true);
-            $differentNumbering=$c['version']===8&&$c['numberFiles']!==($previousValues['numberFiles']??false);
-            abort_unless($differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
+            $differentNumbering=$c['version']>=8&&$c['numberFiles']!==($previousValues['numberFiles']??false);
+            $differentEdit=$c['version']===9&&$c['allowEdit']!==($previousValues['allowEdit']??true);
+            abort_unless($differentEdit||$differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
                 ||($a->photo_goal===null?null:(int)$a->photo_goal)!==$c['photoGoal'],409);
             $previous=hash('sha256',$a->latest_policy_contract??$a->contract_json);
             abort_unless(hash_equals($previous,$c['previousPolicyHash']),409);

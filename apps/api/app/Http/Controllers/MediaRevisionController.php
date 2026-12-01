@@ -143,6 +143,7 @@ final class MediaRevisionController extends Controller
                     ->where('kind','media')->where('asset_id',$m->id)
                     ->whereIn('state',['archived','deleting'])->exists(),410);
             }
+            \App\Assignments\AssignmentFileAccess::requireMediaEdit($account->id,$records->keys()->all());
             $root=$records->get($c['rootMediaId']);
             $head=$records->get($c['previousMediaId']);
             $next=$records->get($c['newMediaId']);

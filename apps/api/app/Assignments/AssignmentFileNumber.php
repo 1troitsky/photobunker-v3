@@ -24,7 +24,7 @@ final class AssignmentFileNumber
     public static function enabled(object $assignment):bool
     {
         $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
-        return ($p['version']??null)===8&&($p['numberFiles']??null)===true;
+        return in_array($p['version']??null,[8,9],true)&&($p['numberFiles']??null)===true;
     }
 
     /** Projection for already authenticated own ciphertext pages. No new ACL. */
