@@ -165,7 +165,7 @@
 .native-header .shell-header-actions{gap:8px;margin-left:0}
 .native-header .shell-header-actions .native-primary{background:var(--ui-accent-fill);color:var(--ui-accent-on);border-color:transparent}
 .native-header .native-primary svg{width:31px;height:31px;stroke-width:2.2}
-.native-header :is(.assignment-overflow,.browser-overflow){position:relative}
+.native-header :is(.assignment-overflow,.browser-overflow,.camera-overflow){position:relative}
 .native-header .native-overflow-panel{
   position:absolute;right:0;top:calc(100% + 8px);width:min(290px,calc(100vw - 28px));z-index:51;
   background:var(--ui-control);border:1px solid color-mix(in srgb,var(--ui-text) 13%,transparent);
