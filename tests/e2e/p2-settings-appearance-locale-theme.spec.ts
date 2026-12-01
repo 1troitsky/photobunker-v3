@@ -133,3 +133,21 @@ test('English contacts and notification settings retain real controls and honest
   await page.goto('/messages')
   await expect(page.getByTestId('messages-compose')).toHaveAttribute('aria-label','New message')
 })
+
+
+test('Native assignments header opens real settings through overflow',async({page})=>{
+  await page.goto('/settings')
+  await page.getByRole('button',{name:'Create key',exact:true}).click()
+  await page.getByLabel('I saved the recovery key').check()
+  await page.getByRole('button',{name:'Finish registration'}).click()
+  await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+  await page.goto('/assignments')
+  const more=page.getByTestId('assignment-header-more')
+  await expect(more).toHaveAttribute('aria-expanded','false')
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded','true')
+  await page.getByRole('button',{name:'Assignment settings',exact:true}).click()
+  await expect(page.getByRole('dialog',{name:'Assignment settings'})).toBeVisible()
+  await page.getByRole('dialog',{name:'Assignment settings'}).getByRole('button',{name:'Close',exact:true}).click()
+  await expect(more).toHaveAttribute('aria-expanded','false')
+})
