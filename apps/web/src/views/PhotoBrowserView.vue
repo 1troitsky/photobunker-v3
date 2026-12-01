@@ -761,13 +761,13 @@ const importFolderOptions=computed(()=>allFolders.value.map(folder=>({
 })))
 const searchFolderOptions=computed(()=>[
   ...rootSectionCards.value.map(folder=>({id:folder.id,label:folder.name})),
-  ...assignmentFolderCards.value.map(folder=>({id:folder.id,label:'Задания / '+folder.name})),
+  ...assignmentFolderCards.value.map(folder=>({id:folder.id,label:t('Задания')+' / '+folder.name})),
   ...importFolderOptions.value,
 ])
 const currentFolderName=computed(()=>currentAssignmentFolder.value?.name
   ??breadcrumb.value.at(-1)?.name
-  ??(archiveTab.value==='archive'?'Архив':primarySection.value==='assignments'?'Задания'
-    :primarySection.value==='personal'?'Мои фото':'Все'))
+  ??(archiveTab.value==='archive'?t('Архив'):primarySection.value==='assignments'?t('Задания')
+    :primarySection.value==='personal'?t('Мои фото'):t('Все')))
 function selectSearchFolder(value:string):void{
   if(value==='all'||value==='current'){
     searchFolderScope.value=value
@@ -1031,6 +1031,7 @@ function catalogDate(date:number):string{
 }
 const headingFolderCount=computed(()=>folderCards.value.filter(folder=>folder.depth===0).length)
 const headingFolderLabel=computed(()=>{
+  if(displayedLanguage.value==='en')return headingFolderCount.value===1?'folder':'folders'
   const form=folderPluralRules.select(headingFolderCount.value)
   return form==='one'?'папка':form==='few'?'папки':'папок'
 })
@@ -2532,15 +2533,15 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               <label><input type="radio" :name="conflict.key" value="local"
                 :checked="mergeChoices[conflict.key]==='local'"
                 @change="mergeChoices[conflict.key]='local'">
-                На устройстве: {{ conflict.local }}</label>
+                {{ t('На устройстве:') }} {{ conflict.local }}</label>
               <label><input type="radio" :name="conflict.key" value="cloud"
                 :checked="mergeChoices[conflict.key]==='cloud'"
                 @change="mergeChoices[conflict.key]='cloud'">
-                В облаке: {{ conflict.cloud }}</label>
+                {{ t('В облаке:') }} {{ conflict.cloud }}</label>
             </div>
           </div>
           <p v-if="mergePreview?.structuralError" role="alert">
-            Объединение небезопасно: {{ mergePreview.structuralError }}.
+            {{ t('Объединение небезопасно:') }} {{ mergePreview.structuralError }}.
             Отмените сравнение и исправьте локальную структуру.</p>
           <p class="muted">Перед объединением будет сохранена зашифрованная
             резервная копия текущих локальных папок. Обновление облака
@@ -2559,7 +2560,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           <div v-for="backup in mergeBackups" :key="backup.id"
             class="browser-merge-backup">
             <span>{{ t('Копия от') }} {{ new Date(backup.createdAt).toLocaleString(displayedLanguage) }}
-              · версия {{ backup.fromBaseRevision }}</span>
+              · {{ t('версия') }} {{ backup.fromBaseRevision }}</span>
             <button type="button" :disabled="folderBusy||folderSyncBusy"
               :data-testid="'browser-restore-'+backup.id"
               @click="restoreFolderBackup(backup.id)">{{ t('Восстановить локально') }}</button>
@@ -2624,7 +2625,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
 
         <Teleport v-if="browserTabActive" to="body"><div v-if="pendingFolder" class="approved-browser dialog-overlay" @click.self="cancelFolderDelete"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Удалить папку')" data-testid="browser-delete-folder" @keydown.esc.stop.prevent="cancelFolderDelete" @keydown.tab="itemMenuTab">
           <header class="dialog-heading"><strong>{{ t('Удалить папку') }}</strong><button type="button" :disabled="folderBusy||archiveBusy" data-testid="browser-delete-folder-close" :aria-label="t('Отмена удаления')" @click="cancelFolderDelete">✕</button></header>
-          <div class="dialog-content"><div class="info">{{ t('Удалить «') }}{{pendingFolder.name}}» вместе с файлами и подпапками?
+          <div class="dialog-content"><div class="info">{{ t('Удалить «') }}{{pendingFolder.name}}{{ t('» вместе с файлами и подпапками?') }}
             {{folderDeleteIntent?.tree.fileKeys.length?(folderDeleteIntent.archive?t('Файлы будут перенесены в архив.'):t('Файлы будут удалены окончательно.')):''}}
           </div>
           <p v-if="folderNotice" role="alert">{{ t(folderNotice) }}</p>
@@ -2865,7 +2866,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         role="status">{{ t(archiveBatchNotice) }}</p>
       <p v-if="archiveBusy&&archiveBatchProgress" class="muted"
         data-testid="browser-bulk-progress">
-        Подтверждено {{ archiveBatchProgress }} операций.
+        {{ t('Подтверждено') }} {{ archiveBatchProgress }} {{ t('операций.') }}
       </p>
       <div data-testid="browser-folders">
       <div id="browser-items" :class="['browser-items',view]"
@@ -3135,7 +3136,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             :aria-label="t('Закрыть обмен')" @click="closePhotoShare">✕</button>
         </header>
         <p class="muted" data-testid="browser-media-share-selected">
-          Выбран файл {{ shareMediaId.slice(0,8) }}.
+          {{ t('Выбран файл') }} {{ shareMediaId.slice(0,8) }}.
           Передача возможна после подтверждения облака и независимой сверки ключа.
           Полный доступ к оригиналу и Safe-копия — разные разрешения.
         </p>
