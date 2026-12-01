@@ -23,3 +23,12 @@
 @media (prefers-reduced-motion: no-preference) {
   .task-actions :is(button,a), .task-title, .task-more { transition: opacity 120ms ease-out; }
 }
+
+/* The overlay immediately blocks interaction; only the sheet animates in. */
+.dialog-overlay { position:fixed; inset-block:var(--keyboard-viewport-top,0px) var(--keyboard-inset,0px); z-index:60; }
+.dialog-sheet { padding-bottom:calc(24px + env(safe-area-inset-bottom,0px)); overscroll-behavior:contain; }
+.dialog-sheet:focus { outline:none; }
+@media (prefers-reduced-motion:no-preference) {
+  .dialog-overlay > .dialog-sheet { animation:assignment-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes assignment-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
+}
