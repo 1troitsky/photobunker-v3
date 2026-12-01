@@ -19,9 +19,26 @@ import {cameraShellActions} from './features/media/application/camera-shell-acti
 import {cameraLocationScope,locationEnabled,startGrantedLocation,stopLocation} from './features/media/application/camera-location'
 import {assignmentShellActions} from './features/assignments/application/assignment-shell-actions'
 import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
+import {dockTabMemory} from './ui/fieldwork/dock-tab-memory'
+import {sameSessionDevice} from './features/identity/application/session-device'
+import {discardBrowserReturnContext} from './features/browser/application/browser-return-context'
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
+// Keep navigation memory only during an unlocked authenticated device scope.
+const tabMemoryAllowed=computed(()=>!!activeSession.value&&identityBootstrapReady.value
+  &&!pendingPinUnlock.value&&!identityBootstrapError.value&&!route.meta.standalone&&!route.meta.publicStandalone)
+watch([tabMemoryAllowed,activeSession],([allowed,session],previous)=>{
+  if(!allowed||!sameSessionDevice(session,previous?.[1]??null)){
+    dockTabMemory.clear();discardBrowserReturnContext()
+  }
+  dockTabMemory.setEnabled(allowed)
+  if(allowed&&(!previous?.[0]||!sameSessionDevice(session,previous[1])))dockTabMemory.record({path:route.path,fullPath:route.fullPath})
+},{immediate:true,flush:'sync'})
+watch(()=>({path:route.path,fullPath:route.fullPath}),(to,from)=>{
+  dockTabMemory.record(to,from)
+},{flush:'sync'})
+onUnmounted(()=>{dockTabMemory.setEnabled(false);discardBrowserReturnContext()})
 const touchViewport=window.matchMedia?.('(any-pointer: coarse)')
 const visualViewport=window.visualViewport
 const keyboardField='textarea:not([readonly]), input:not([readonly]):is(:not([type]),[type="text"],[type="search"],[type="email"],[type="password"],[type="tel"],[type="url"],[type="number"]), [contenteditable="true"]'
@@ -123,9 +140,9 @@ function isActive(to:string):boolean {
 }
 
 /**
- * Normal RouterLink navigation stays native (including ctrl/cmd-click).
- * Active re-taps never use arbitrary browser Back: only a verified
- * same-section logical parent is allowed; otherwise replace a safe route.
+ * Modified RouterLink clicks stay native; an inactive Dock tap resumes
+ * that section's last confirmed route. Active re-taps use its own logical
+ * parent, never arbitrary cross-section browser history.
  * Existing editor/assignment before-leave guards still run through router.
  */
 function onDockClick(
@@ -137,8 +154,20 @@ function onDockClick(
     return
   }
   const action=resolveDockRetap(route.path,to,window.history.state?.back)
-  if(!action){void navigate(event);return}
+  if(!action){
+    const destination=dockTabMemory.destination(to)
+    if(!destination){void navigate(event);return}
+    event.preventDefault()
+    void router.push(destination)
+    return
+  }
   event.preventDefault()
+  const parent=dockTabMemory.parent({path:route.path,fullPath:route.fullPath})
+  if(parent){
+    if(window.history.state?.back===parent)router.back()
+    else void router.replace(parent)
+    return
+  }
   if(action.kind==='back'){router.back();return}
   if(action.kind==='replace')void router.replace(action.path)
   // 'none' at the section root intentionally does not push a duplicate.
