@@ -78,6 +78,6 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: { host: '127.0.0.1', port: 4173, strictPort: true },
-    test: { environment: 'node', include: ['src/**/*.test.ts'] },
+    test: { environment: 'node', include: ['src/**/*.test.ts'], setupFiles:['./src/test-locale.ts'] },
   }
 })
