@@ -28,7 +28,7 @@ const router = useRouter()
 // Keep navigation memory only during an unlocked authenticated device scope.
 // Retain only views with explicit suspend/resume contracts. Never cache a
 // generic RouterView (camera, media, identity, PIN and recovery stay ephemeral).
-const retainedTabViews=['AssignmentsView','HelpView']
+const retainedTabViews=['AssignmentsView','HelpView','PhotoBrowserView']
 const tabCacheEpoch=ref(0)
 const tabMemoryAllowed=computed(()=>!!activeSession.value&&identityBootstrapReady.value
   &&!pendingPinUnlock.value&&!identityBootstrapError.value&&!route.meta.standalone&&!route.meta.publicStandalone)
@@ -399,7 +399,7 @@ const dock = computed(() => displayedDock.value
     }"
       :id="route.path==='/browser'?'browser-content':'main'">
       <RouterView v-slot="{Component}">
-        <KeepAlive :key="tabCacheEpoch" :include="tabMemoryAllowed?retainedTabViews:[]" :max="2">
+        <KeepAlive :key="tabCacheEpoch" :include="tabMemoryAllowed?retainedTabViews:[]" :max="3">
           <component :is="Component" />
         </KeepAlive>
       </RouterView>
