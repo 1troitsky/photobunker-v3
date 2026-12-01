@@ -74,10 +74,7 @@ onBeforeRouteLeave((to,from)=>{
   if(activeSession.value&&!showAccess.value&&dockTabMemory.isSwitch(from,to))
     dockTabMemory.save(tabLease,'settingsHome',{route:from.fullPath,scrollTop:dockScrollTop()})
   if(!hasUnfinishedVisibleKey())return true
-  return window.confirm(
-    'Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. '+
-    'Если ключ сохранён отдельно, вы сможете продолжить регистрацию позже. Выйти?'
-  )
+  return window.confirm(t('Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. Если ключ сохранён отдельно, вы сможете продолжить регистрацию позже. Выйти?'))
 })
 async function perform(action:()=>Promise<unknown>):Promise<void> {
   busy.value=true;error.value=''
@@ -176,7 +173,7 @@ async function saveGeneratedKey():Promise<void>{
     <div v-if="activeSession" class="foundation-card">
       <p><strong>{{ t('Аккаунт:') }}</strong> <code>{{ activeSession.accountId }}</code></p>
       <p><strong>{{ t('Устройство:') }}</strong> <code>{{ activeSession.deviceId }}</code></p>
-      <p><strong>{{ t('Состояние:') }}</strong> {{ activeSession.online ? 'Подтверждённая сессия' : 'Локальный режим; сервер недоступен' }}</p>
+      <p><strong>{{ t('Состояние:') }}</strong> {{ activeSession.online ? t('Подтверждённая сессия') : t('Локальный режим; сервер недоступен') }}</p>
       <div class="action-row">
         <button type="button" :disabled="busy" @click="reconnect">{{ t('Проверить сессию') }}</button>
         <button type="button" :disabled="busy" @click="signOut">{{ t('Выйти') }}</button>
@@ -220,9 +217,9 @@ async function saveGeneratedKey():Promise<void>{
       </div>
     </template>
     <GraceStatusPanel v-if="activeSession" :session="activeSession" />
-    <p v-if="status" role="status" class="status-text">{{ status }}</p>
-    <p v-if="error" role="alert" class="error-text">{{ error }}</p>
-    <p class="muted">Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.</p>
+    <p v-if="status" role="status" class="status-text">{{ t(status) }}</p>
+    <p v-if="error" role="alert" class="error-text">{{ t(error) }}</p>
+    <p class="muted">{{ t('Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.') }}</p>
   </section>
 </template>
 
