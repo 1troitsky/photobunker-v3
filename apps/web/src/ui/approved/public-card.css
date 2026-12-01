@@ -19,3 +19,15 @@
 
 .map-overlay.map-provider { top:11px; bottom:auto }
 .map-tools button:disabled { opacity:.45 }
+
+/* Preserve public field visibility, original expiry/revoke and image handling. */
+.file-name { font-weight:650; letter-spacing:-.025em; }
+.file-actions .icon-button { min-width:44px; height:44px; border-radius:10px; }
+.file-actions .icon-button:enabled:active { background:#ffffff12; }
+.lightbox .lightbox-close { width:44px; height:44px; }
+@media (hover:none) {
+  .file-actions .icon-button:hover:not(:active) { background:transparent; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .file-actions .icon-button { transition:background-color 120ms ease-out; }
+}
