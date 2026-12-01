@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import {
   defaultDock, dockChoices, dockDefinitions,
   previewDock, restoreDock, savedDock, validateDock,
@@ -18,6 +19,10 @@ import type { Theme, Accent, TextSize, Language, VisualPreferences } from '../ui
 
 const router = useRouter()
 const route = useRoute()
+const tabLease=dockTabMemory.lease()
+const appearanceBaseline=()=>JSON.stringify([savedDock.value,savedLaunch.value,savedVisual.value])
+const suspended=dockTabMemory.take(tabLease,'appearance')
+const resumed=suspended?.route===route.fullPath&&suspended.baseline===appearanceBaseline()?suspended:undefined
 const dockSection = ref<HTMLElement | null>(null)
 const launchSection = ref<HTMLElement | null>(null)
 const themeSection = ref<HTMLElement | null>(null)
@@ -25,7 +30,7 @@ const accentSection = ref<HTMLElement | null>(null)
 const sizeSection = ref<HTMLElement | null>(null)
 const languageSection = ref<HTMLElement | null>(null)
 type VisualDraft = {-readonly [K in keyof VisualPreferences]:VisualPreferences[K]}
-const draftVisual = ref<VisualDraft>({...savedVisual.value})
+const draftVisual = ref<VisualDraft>({...(resumed?.visual??savedVisual.value)})
 const themeChoices: readonly {value:Theme;label:string}[] = [
  {value:'dark',label:'Тёмная'}, {value:'light',label:'Светлая'}, {value:'system',label:'Системная'},
 ]
@@ -56,10 +61,10 @@ async function focusRequestedField(): Promise<void> {
   target.value?.focus({preventScroll:true})
 }
 watch(() => route.query.field, () => { void focusRequestedField() })
-const draft = ref<DockId[]>([...savedDock.value])
-const draftLaunch = ref<LaunchPage>(savedLaunch.value)
+const draft = ref<DockId[]>([...(resumed?.dock??savedDock.value)])
+const draftLaunch = ref<LaunchPage>(resumed?.launch??savedLaunch.value)
 const notice = ref('')
-const error = ref('')
+const error = ref(suspended&&!resumed?'Сохранённые настройки изменились. Черновик оформления не применён.':'')
 const dragging = ref<DockId | null>(null)
 const dirty = computed(() =>
   JSON.stringify(draft.value) !== JSON.stringify(savedDock.value)
@@ -136,9 +141,19 @@ function updateLaunch(): void {
   notice.value=''
   error.value=''
 }
-onMounted(() => { previewDock(draft.value); previewVisual(draftVisual.value); void focusRequestedField() })
+onMounted(() => {
+  previewDock(draft.value); previewVisual(draftVisual.value)
+  if(resumed)void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resumed.route)restoreDockScroll(resumed.scrollTop)})
+  else void focusRequestedField()
+})
 onUnmounted(() => { restoreDock(); restoreVisual() })
-onBeforeRouteLeave(() => {
+onBeforeRouteLeave((to,from) => {
+  if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    dockTabMemory.save(tabLease,'appearance',{route:from.fullPath,dock:[...draft.value],launch:draftLaunch.value,
+      visual:{...draftVisual.value},baseline:appearanceBaseline(),scrollTop:dockScrollTop()})
+    return true
+  }
+  dockTabMemory.take(tabLease,'appearance')
   if (!dirty.value) return true
   return window.confirm('Изменения оформления не сохранены. Выйти без сохранения?')
 })
