@@ -48,7 +48,8 @@ final class AssignmentV1Controller extends Controller
     public function capabilities(Request $r)
     {
         $this->sync->actor($r);
-        return $this->sync->json(['ownerPhotoReplacement'=>\App\Assignments\AssignmentOwnedReplacement::enabled()]);
+        return $this->sync->json(['ownerPhotoReplacement'=>\App\Assignments\AssignmentOwnedReplacement::enabled(),
+            'ownerRetentionDeletion'=>\App\Assignments\AssignmentOwnedRetentionDeletion::enabled()]);
     }
 
     public function usage(Request $r)
@@ -384,7 +385,9 @@ final class AssignmentV1Controller extends Controller
     {
         $this->sync->origin($r);
         [$actor]=$this->sync->actor($r);
-        $c=$this->signed($r,$actor,'pb3.assignment-retention.v1',[
+        $shape=json_decode((string)$r->json('contract'),true);
+        $version=($shape['version']??null)===2?2:1;
+        $c=$this->signed($r,$actor,'pb3.assignment-retention.v'.$version,[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousRetentionHash',
             'fromRetentionRevision','toRetentionRevision',
@@ -421,9 +424,10 @@ final class AssignmentV1Controller extends Controller
             $next=[
                 'filesAccessUntil'=>$c['filesAccessUntil'],
                 'assignmentAccessUntil'=>$c['assignmentAccessUntil'],
-                'deleteOriginals'=>false,
+                'deleteOriginals'=>$c['deleteOriginals'],
             ];
             abort_unless($old!==$next,409);
+            abort_if($next['deleteOriginals']&&!\App\Assignments\AssignmentOwnedRetentionDeletion::enabled(),409,'assignment.retention_deletion_disabled');
             R::validateDeadlinesAgainstSchedule($next,S::current($a));
             $at=PhotoSync::nowMs();
             foreach(['filesAccessUntil','assignmentAccessUntil'] as $key){

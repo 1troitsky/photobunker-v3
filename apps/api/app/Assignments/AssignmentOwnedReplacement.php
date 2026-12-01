@@ -97,7 +97,7 @@ final class AssignmentOwnedReplacement
                 &&hash_equals($scope->media_contract_hash,$source->contract_hash)
                 &&$scope->file_number!==null&&(int)$scope->file_number>0,409);
             abort_if(DB::table('assignment_owned_media_v1')->where('media_id',$next->id)->exists(),409);
-            $this->requireUnshared([$source->id,$next->id]);
+            self::requireUnshared([$source->id,$next->id]);
             $this->requireDurableReceipt($next);
 
             // Transfer the existing progress slot and number. A retained edit
@@ -126,7 +126,7 @@ final class AssignmentOwnedReplacement
         },3);
     }
 
-    private function requireUnshared(array $ids):void
+    public static function requireUnshared(array $ids):void
     {
         // Conservative: even revoked grants / historical links may hold an FK
         // or an independent source commitment. Do not silently invalidate them.
