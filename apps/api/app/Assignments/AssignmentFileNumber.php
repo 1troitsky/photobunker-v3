@@ -68,8 +68,9 @@ final class AssignmentFileNumber
             $a=$assignments->get($b['assignmentId']);
             if(!$a||!AssignmentRetention::filesOpen($a,PhotoSync::nowMs())
                 ||($b['owner']?$a->owner_account_id!==$account:!in_array($a->id,$accepted,true)))continue;
-            // Preserve legacy index semantics when numbering was not opted in.
-            if(self::enabled($a))$out[$id]=['assignmentId'=>$a->id,'assignmentFileNumber'=>$b['number']];
+            // Assignment folder membership is independent of filename policy.
+            $out[$id]=['assignmentId'=>$a->id,
+                ...(self::enabled($a)?['assignmentFileNumber'=>$b['number']]:[])];
         }
         return $out;
     }

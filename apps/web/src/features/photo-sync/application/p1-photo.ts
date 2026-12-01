@@ -4,6 +4,8 @@ import { jsonApi, putCiphertext, readCiphertext } from '../../identity/infrastru
 import { unwrapAssetDEK, wrapAssetDEK } from '../../identity/infrastructure/crypto'
 import { decryptAsset, encryptAsset, sha } from '../../local-storage/infrastructure/cipher'
 import type { CipherManifest, Scope } from '../../local-storage/domain/contracts'
+import {catalogAssignmentBinding,type AssignmentCatalogBinding} from '../../assignments/domain/assignment-file-number'
+import {appendBoundedUuidPage} from '../../assignments/application/bounded-uuid-pages'
 import type { SignedCaptureBinding } from '../../assignments/application/assignment-outbox'
 import { preparePhotoMetadata, parsePhotoMetadata } from '../domain/capture-metadata'
 import { newSignedExpiry } from '../../media/application/retention-hint'
@@ -34,6 +36,7 @@ export type StoredPhoto = {
   state:PhotoStatus
   lastError?:string
   capture?:SignedCaptureBinding
+  assignmentCatalogBinding?:AssignmentCatalogBinding
   assets:StoredAsset[]
 }
 
@@ -270,7 +273,18 @@ export async function listCloudPhotos(after?:string,assignmentId?:string):Promis
   const query=new URLSearchParams()
   if(after)query.set('after',after)
   if(assignmentId)query.set('assignmentId',assignmentId)
-  return jsonApi('/photos/v1'+(query.size?'?'+query.toString():''))
+  const page=await jsonApi<{items:CloudPhoto[];nextCursor:string|null}>('/photos/v1'+(query.size?'?'+query.toString():''))
+  requireSame(s)
+  // Cache only validated opaque assignment aliases alongside an existing
+  // local ciphertext row. No filename/plaintext or cloud-only data is stored.
+  const checked=appendBoundedUuidPage([],page,after??null,row=>row.photoId)
+  await db.transaction('rw',db.photos,async()=>{
+    requireSame(s)
+    for(const row of checked.items)
+      await db.photos.update(s.accountId+'/'+row.photoId,{assignmentCatalogBinding:catalogAssignmentBinding(row)})
+    requireSame(s)
+  })
+  return page
 }
 
 type CloudManifest={

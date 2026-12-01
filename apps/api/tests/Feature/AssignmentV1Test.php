@@ -2010,6 +2010,10 @@ final class AssignmentV1Test extends TestCase
         $this->postJson($url.'/policy',$this->signedNumberPolicy(false,2))->assertOk();
         $this->getJson('/media/v1')->assertJsonMissingPath('items.0.assignmentFileNumber');
         $this->getJson($url.'/media-submissions')->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->as('recipient');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentId',$this->assignmentId)
+            ->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->as('owner');
         $this->postJson($url.'/policy',$this->signedNumberPolicy(true,3))->assertOk();
         $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',1);
         $this->getJson($url.'/media-submissions')->assertJsonPath('items.0.assignmentFileNumber',2);

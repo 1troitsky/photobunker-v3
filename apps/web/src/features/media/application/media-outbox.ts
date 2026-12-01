@@ -4,6 +4,8 @@ import {sameSessionDevice} from '../../identity/application/session-device'
 import { jsonApi, putCiphertext, readCiphertext } from '../../identity/infrastructure/api'
 import { importSigner, sign } from '../../identity/infrastructure/crypto'
 import { sha } from '../../local-storage/infrastructure/cipher'
+import {catalogAssignmentBinding,type AssignmentCatalogBinding} from '../../assignments/domain/assignment-file-number'
+import {appendBoundedUuidPage} from '../../assignments/application/bounded-uuid-pages'
 import { newSignedExpiry } from './retention-hint'
 import { recordingBounds } from '../domain/recording-limits'
 import {
@@ -33,6 +35,7 @@ export type StoredMedia={
   contract:MediaContract;signature:string
   capture?:SignedMediaCapture // signed opaque assignment scope, never raw GPS
   assignmentImport?:SignedMediaCapture // distinct signed import, not capture provenance
+  assignmentCatalogBinding?:AssignmentCatalogBinding
   ownerAssignmentState?:MediaState
   ownerAssignmentError?:string
   chunks:StoredMediaChunk[] // each Blob is AES-GCM ciphertext, never raw media
@@ -200,6 +203,13 @@ export async function listCloudMedia(after?:string):Promise<{
   const path=after?'/media/v1?after='+encodeURIComponent(after):'/media/v1'
   const result=await jsonApi<{items:CloudMedia[];nextCursor:string|null}>(path)
   same(session)
+  const checked=appendBoundedUuidPage([],result,after??null,row=>row.mediaId)
+  await db.transaction('rw',db.files,async()=>{
+    same(session)
+    for(const row of checked.items)
+      await db.files.update(session.accountId+'/'+row.mediaId,{assignmentCatalogBinding:catalogAssignmentBinding(row)})
+    same(session)
+  })
   return result
 }
 export async function readLocalMedia(mediaId:string):Promise<{
