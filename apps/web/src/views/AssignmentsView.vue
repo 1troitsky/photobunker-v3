@@ -5,7 +5,7 @@ import {useDialogFocus} from '../ui/fieldwork/dialog-focus'
 import { assignmentMonthlyPlanLabel } from '../features/assignments/application/monthly-usage'
 import type {MixedCreationIntent,MixedCreationStage} from '../features/assignments/domain/mixed-creation'
 import { onBeforeRouteLeave,RouterLink,useRoute,useRouter } from 'vue-router'
-import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {sameSessionDevice} from '../features/identity/application/session-device'
 import {assignmentShellActions} from '../features/assignments/application/assignment-shell-actions'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
@@ -1021,6 +1021,7 @@ watch(assignmentCreationStatusVersion,()=>{void refresh()})
 watch(settingsOpen,open=>{if(open)void refreshUsage()})
 watch(workOpen,open=>{if(open&&selected.value?.isOwner)void loadSubmissions()})
 let assignmentTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave(()=>{
   dockTabMemory.save(tabMemoryLease,'assignments',{filter:filters.value,sorting:sorting.value,search:search.value,
     showSearch:showSearch.value,detailId:activeSheet.value==='detail'?selectedId.value:null,scrollTop:dockScrollTop()})
@@ -1029,15 +1030,16 @@ onMounted(()=>{
   assignmentTabMounted=true
   const saved=dockTabMemory.read(tabMemoryLease,'assignments'),identity=activeSession.value
   if(saved){filters.value=saved.filter;sorting.value=saved.sorting;search.value=saved.search;showSearch.value=saved.showSearch}
+  if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>assignmentTabMounted&&dockTabMemory.valid(tabMemoryLease)&&sameSessionDevice(identity,activeSession.value))
   void refresh().then(async()=>{
     if(!saved||!dockTabMemory.valid(tabMemoryLease)||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
     // A fresh explicit assignment link wins over a suspended detail.
     if(!selectedId.value&&!route.query.assignmentId&&!route.query.created&&saved.detailId&&assignments.value.some(row=>row.id===saved.detailId))choose(saved.detailId)
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))restoreDockScroll(saved.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))tabScrollRestore?.finish()
   })
 })
-onUnmounted(()=>{assignmentTabMounted=false;cleanPreview()})
+onUnmounted(()=>{assignmentTabMounted=false;tabScrollRestore?.cancel();cleanPreview()})
 </script>
 
 <template>
