@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import {computed,nextTick,onActivated,onDeactivated,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {onBeforeRouteLeave,RouterLink,useRoute,useRouter} from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
@@ -2441,41 +2442,41 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         <small id="browser-count">{{ headingSummary?.total??0 }} {{ headingSummary?.hasOtherMedia?'файлов':'фото' }} · {{ headingFolderCount }} {{ headingFolderLabel }}</small>
       </div>
       <div v-if="activeSession" class="view-switch"
-        aria-label="Режим просмотра" data-testid="browser-view-switch">
+        :aria-label="t('Режим просмотра')" data-testid="browser-view-switch">
         <button type="button" :aria-pressed="view==='grid'"
-          data-testid="browser-view-grid" :class="{selected:view==='grid'}" aria-label="Сетка" title="Сетка" @click="view='grid'">
+          data-testid="browser-view-grid" :class="{selected:view==='grid'}" :aria-label="t('Сетка')" :title="t('Сетка')" @click="view='grid'">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
         <button type="button" :aria-pressed="view==='list'"
-          data-testid="browser-view-list" :class="{selected:view==='list'}" aria-label="Список" title="Список" @click="view='list'">
+          data-testid="browser-view-list" :class="{selected:view==='list'}" :aria-label="t('Список')" :title="t('Список')" @click="view='list'">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2"/></svg></button>
         <button type="button" :aria-pressed="view==='tree'"
-          data-testid="browser-view-tree" :class="{selected:view==='tree'}" aria-label="Дерево" title="Дерево" @click="view='tree'">
+          data-testid="browser-view-tree" :class="{selected:view==='tree'}" :aria-label="t('Дерево')" :title="t('Дерево')" @click="view='tree'">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4v16M4 8h5m-5 8h5M11 8h10M11 16h10"/></svg></button>
       </div>
     </div>
     <div v-if="!activeSession" class="foundation-card">
-      <p>Список файлов доступен после входа.</p>
-      <RouterLink to="/settings">Открыть доступ</RouterLink>
+      <p>{{ t('Список файлов доступен после входа.') }}</p>
+      <RouterLink to="/settings">{{ t('Открыть доступ') }}</RouterLink>
     </div>
     <template v-else>
       <nav class="browser-sections" :class="{'without-archive':!archivePrefsShown.useArchive}"
-        role="tablist" aria-label="Разделы Browser" data-testid="browser-primary-sections">
+        role="tablist" :aria-label="t('Разделы Browser')" data-testid="browser-primary-sections">
         <button type="button" role="tab" data-section="all" data-testid="browser-tab-active" :class="{selected:archiveTab==='all'&&primarySection==='all'}"
           :aria-selected="archiveTab==='all'&&primarySection==='all'"
-          @click="choosePrimarySection('all')">Все</button>
+          @click="choosePrimarySection('all')">{{ t('Все') }}</button>
         <button type="button" role="tab" data-section="personal" data-testid="browser-tab-personal" :class="{selected:archiveTab==='all'&&primarySection==='personal'}"
           :aria-selected="archiveTab==='all'&&primarySection==='personal'"
-          @click="choosePrimarySection('personal')">Мои фото</button>
+          @click="choosePrimarySection('personal')">{{ t('Мои фото') }}</button>
         <button type="button" role="tab" data-section="assignments" data-testid="browser-tab-assignments" :class="{selected:archiveTab==='all'&&primarySection==='assignments'}"
           :aria-selected="archiveTab==='all'&&primarySection==='assignments'"
-          @click="choosePrimarySection('assignments')">Задания</button>
+          @click="choosePrimarySection('assignments')">{{ t('Задания') }}</button>
         <button v-if="archivePrefsShown.useArchive" type="button"
           role="tab" data-section="archive" data-testid="browser-tab-archive" :class="{selected:archiveTab==='archive'}"
           :aria-selected="archiveTab==='archive'"
-          @click="choosePrimarySection('archive')">Архив</button>
+          @click="choosePrimarySection('archive')">{{ t('Архив') }}</button>
       </nav>
-      <nav class="browser-path" aria-label="Текущая папка" data-testid="browser-folder-controls">
-            <button type="button" class="path-back" aria-label="На уровень выше"
+      <nav class="browser-path" :aria-label="t('Текущая папка')" data-testid="browser-folder-controls">
+            <button type="button" class="path-back" :aria-label="t('На уровень выше')"
               data-testid="browser-folder-up" :disabled="selectedFolder===null&&primarySection==='all'&&archiveTab==='all'"
               @click="assignmentScope!==null?choosePrimarySection('assignments'):selectedFolder===null?choosePrimarySection('all'):upOneFolder()">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2485,7 +2486,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             </button>
             <div class="path-breadcrumbs">
             <button type="button" :data-testid="view==='tree'?'browser-tree-root':undefined" :class="{current:selectedFolder===null&&primarySection==='all'&&archiveTab==='all'}" :aria-current="selectedFolder===null&&primarySection==='all'&&archiveTab==='all'?'location':undefined"
-              @click="choosePrimarySection('all')">Все</button>
+              @click="choosePrimarySection('all')">{{ t('Все') }}</button>
             <template v-if="primarySection!=='all'||archiveTab==='archive'">
                 <span aria-hidden="true">›</span><button type="button" :class="{current:selectedFolder===null&&assignmentScope===null}" :aria-current="selectedFolder===null&&assignmentScope===null?'location':undefined" @click="choosePrimarySection(archiveTab==='archive'?'archive':primarySection)">{{archiveTab==='archive'?'Архив':primarySection==='personal'?'Мои фото':'Задания'}}</button>
             </template>
@@ -2548,7 +2549,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               :disabled="!mergePreview?.workspace||folderSyncBusy||folderBusy"
               @click="applyFolderMerge">Применить и синхронизировать</button>
             <button type="button" @click="mergePlan=null;mergeChoices={}">
-              Отмена</button>
+              {{ t('Отмена') }}</button>
           </div>
         </section>
         <div v-if="mergeBackups.length" class="browser-merge-backups"
@@ -2567,68 +2568,68 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         <Teleport v-if="browserTabActive" to="body"><div v-if="createFolderOpen" class="approved-browser dialog-overlay" @click.self="closeCreateFolder"><form v-if="createFolderOpen"
           class="dialog-sheet"
           data-testid="browser-new-folder-sheet"
-          role="dialog" aria-modal="true" aria-label="Новая папка"
+          role="dialog" aria-modal="true" :aria-label="t('Новая папка')"
           @keydown="newFolderSheetKeydown" @submit.prevent="createFolder">
           <header class="dialog-heading">
-            <strong>Новая папка</strong>
+            <strong>{{ t('Новая папка') }}</strong>
             <button type="button" data-testid="browser-new-folder-close"
-              :disabled="folderBusy" aria-label="Закрыть" @click="closeCreateFolder">✕</button>
+              :disabled="folderBusy" :aria-label="t('Закрыть')" @click="closeCreateFolder">✕</button>
           </header>
-          <div class="dialog-content"><label>Название
-            <input v-model="newFolderName" maxlength="80" autocomplete="off" placeholder="Новая папка"
+          <div class="dialog-content"><label>{{ t('Название') }}
+            <input v-model="newFolderName" maxlength="80" autocomplete="off" :placeholder="t('Новая папка')"
               data-testid="browser-folder-name" required>
           </label>
-          <label for="browser-new-folder-parent">Расположение
+          <label for="browser-new-folder-parent">{{ t('Расположение') }}
             <select id="browser-new-folder-parent" v-model="createFolderParent"
               data-testid="browser-new-folder-parent" :disabled="folderBusy">
-              <option value="">Все (корень)</option>
+              <option value="">{{ t('Все (корень)') }}</option>
               <option v-for="folder in importFolderOptions"
                 :key="folder.id" :value="folder.id">{{folder.label}}</option>
             </select>
           </label>
-          <button class="primary-action" type="submit" :disabled="folderBusy">Создать папку</button>
+          <button class="primary-action" type="submit" :disabled="folderBusy">{{ t('Создать папку') }}</button>
           <p v-if="folderNotice" role="alert">{{folderNotice}}</p>
           </div>
         </form></div></Teleport>
 
         <Teleport v-if="browserTabActive" to="body">
           <div v-if="moveTarget" class="approved-browser dialog-overlay" @click.self="closeMove">
-            <form class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Переместить"
+            <form class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Переместить')"
               @submit.prevent="confirmMove" @keydown.esc.stop.prevent="closeMove" @keydown.tab="itemMenuTab">
-              <header class="dialog-heading"><strong>Переместить</strong><button type="button" aria-label="Закрыть" @click="closeMove">✕</button></header>
+              <header class="dialog-heading"><strong>{{ t('Переместить') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="closeMove">✕</button></header>
               <div class="dialog-content">
-                <label>Папка назначения
+                <label>{{ t('Папка назначения') }}
                   <select id="browser-move-destination" v-model="moveDestination" :disabled="folderBusy">
                     <option value="">{{moveTarget && 'folderId' in moveTarget?'Все (корень)':'Мои фото'}}</option>
                     <option v-for="folder in moveOptions" :key="folder.id" :value="folder.id">{{folder.label}}</option>
                   </select>
                 </label>
-                <button type="submit" class="primary-action" :disabled="folderBusy">Переместить</button>
+                <button type="submit" class="primary-action" :disabled="folderBusy">{{ t('Переместить') }}</button>
                 <p v-if="folderNotice" role="status">{{folderNotice}}</p>
               </div>
             </form>
           </div>
         </Teleport>
 
-        <Teleport v-if="browserTabActive" to="body"><div v-if="editingFolderId" class="approved-browser dialog-overlay" @click.self="cancelRename"><form class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Переименовать"
+        <Teleport v-if="browserTabActive" to="body"><div v-if="editingFolderId" class="approved-browser dialog-overlay" @click.self="cancelRename"><form class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Переименовать')"
           @keydown.esc.stop.prevent="cancelRename" @keydown.tab="itemMenuTab" @submit.prevent="renameCurrentFolder">
-          <header class="dialog-heading"><strong>Переименовать</strong><button type="button" aria-label="Закрыть переименование" :disabled="folderBusy" @click="cancelRename">✕</button></header>
-          <div class="dialog-content"><label>Название
+          <header class="dialog-heading"><strong>{{ t('Переименовать') }}</strong><button type="button" :aria-label="t('Закрыть переименование')" :disabled="folderBusy" @click="cancelRename">✕</button></header>
+          <div class="dialog-content"><label>{{ t('Название') }}
             <input v-model="editFolderName" maxlength="80" required data-testid="browser-rename-folder">
           </label>
-          <button class="primary-action" type="submit" :disabled="folderBusy">Сохранить</button>
+          <button class="primary-action" type="submit" :disabled="folderBusy">{{ t('Сохранить') }}</button>
           <p v-if="folderNotice" role="alert">{{folderNotice}}</p></div>
         </form></div></Teleport>
 
-        <Teleport v-if="browserTabActive" to="body"><div v-if="pendingFolder" class="approved-browser dialog-overlay" @click.self="cancelFolderDelete"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Удалить папку" data-testid="browser-delete-folder" @keydown.esc.stop.prevent="cancelFolderDelete" @keydown.tab="itemMenuTab">
-          <header class="dialog-heading"><strong>Удалить папку</strong><button type="button" :disabled="folderBusy||archiveBusy" data-testid="browser-delete-folder-close" aria-label="Отмена удаления" @click="cancelFolderDelete">✕</button></header>
+        <Teleport v-if="browserTabActive" to="body"><div v-if="pendingFolder" class="approved-browser dialog-overlay" @click.self="cancelFolderDelete"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Удалить папку')" data-testid="browser-delete-folder" @keydown.esc.stop.prevent="cancelFolderDelete" @keydown.tab="itemMenuTab">
+          <header class="dialog-heading"><strong>{{ t('Удалить папку') }}</strong><button type="button" :disabled="folderBusy||archiveBusy" data-testid="browser-delete-folder-close" :aria-label="t('Отмена удаления')" @click="cancelFolderDelete">✕</button></header>
           <div class="dialog-content"><div class="info">Удалить «{{pendingFolder.name}}» вместе с файлами и подпапками?
             {{folderDeleteIntent?.tree.fileKeys.length?(folderDeleteIntent.archive?'Файлы будут перенесены в архив.':'Файлы будут удалены окончательно.'):''}}
           </div>
           <p v-if="folderNotice" role="alert">{{folderNotice}}</p>
           <button class="danger" type="button" :disabled="folderBusy||archiveBusy" data-testid="browser-delete-folder-confirm" @click="confirmFolderDelete">{{archiveBusy?'Удаляем…':'Удалить'}}</button></div>
         </section></div></Teleport>
-        <p v-if="!folderReady" role="status" class="muted">Загружаются зашифрованные папки…</p>
+        <p v-if="!folderReady" role="status" class="muted">{{ t('Загружаются зашифрованные папки…') }}</p>
         <p v-if="folderError" role="alert" class="error-text">{{ folderError }}</p>
         <p v-if="folderNotice&&!createFolderOpen&&!editingFolderId&&!pendingFolder&&!moveTarget" role="status" :class="folderNotice.startsWith('Локальные изменения сохранены.')?'browser-announcement':'muted'">{{ folderNotice }}</p>
 
@@ -2640,36 +2641,36 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         :aria-label="browserSettingsOpen?'Настройки Browser':undefined"
         @keydown="browserSettingsKeydown">
         <header v-if="browserSettingsOpen" class="dialog-heading">
-          <strong>Настройки Browser</strong>
+          <strong>{{ t('Настройки Browser') }}</strong>
           <button type="button" data-testid="browser-settings-close"
-            aria-label="Закрыть настройки Browser" @click="closeBrowserSettings">✕</button>
+            :aria-label="t('Закрыть настройки Browser')" @click="closeBrowserSettings">✕</button>
         </header>
         <div class="dialog-content">
         <template v-if="settingsDraft">
-        <label for="browser-pref-open-first">Открывать первым
+        <label for="browser-pref-open-first">{{ t('Открывать первым') }}
           <select id="browser-pref-open-first" v-model="settingsDraft.opening"
             data-testid="browser-pref-open-first">
-            <option value="all">Все</option>
-            <option value="personal">Мои фото</option>
-            <option value="assignments">Задания</option>
-              <option value="archive" :disabled="!settingsDraft.archive.useArchive">Архив</option>
+            <option value="all">{{ t('Все') }}</option>
+            <option value="personal">{{ t('Мои фото') }}</option>
+            <option value="assignments">{{ t('Задания') }}</option>
+              <option value="archive" :disabled="!settingsDraft.archive.useArchive">{{ t('Архив') }}</option>
           </select>
         </label>
         <label>
-          <span>Сортировка</span>
+          <span>{{ t('Сортировка') }}</span>
           <select v-model="settingsDraft.sort" data-testid="browser-sort">
-            <option value="newest">Сначала новые</option>
-            <option value="oldest">Сначала старые</option>
-            <option value="name">По названию</option>
-            <option value="expiry">По дате удаления — ближайшие</option>
-            <option value="modified">По дате изменения — новые</option>
+            <option value="newest">{{ t('Сначала новые') }}</option>
+            <option value="oldest">{{ t('Сначала старые') }}</option>
+            <option value="name">{{ t('По названию') }}</option>
+            <option value="expiry">{{ t('По дате удаления — ближайшие') }}</option>
+            <option value="modified">{{ t('По дате изменения — новые') }}</option>
           </select>
         </label>
-        <label class="settings-row"><span><strong>Папки всегда сверху</strong><small>Независимо от сортировки</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-folders-first"
+        <label class="settings-row"><span><strong>{{ t('Папки всегда сверху') }}</strong><small>{{ t('Независимо от сортировки') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-folders-first"
             v-model="settingsDraft.foldersFirst"></label>
-        <label class="settings-row"><span><strong>Показывать оставшиеся дни</strong><small>Вместо даты удаления</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-days-left"
+        <label class="settings-row"><span><strong>{{ t('Показывать оставшиеся дни') }}</strong><small>{{ t('Вместо даты удаления') }}</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-days-left"
             v-model="settingsDraft.daysLeft"></label>
-        <label class="settings-row"><span><strong>Использовать архив</strong><small>При выключении файлы удаляются сразу</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-use-archive"
+        <label class="settings-row"><span><strong>{{ t('Использовать архив') }}</strong><small>При выключении файлы удаляются сразу</small></span><input class="setting-toggle" type="checkbox" data-testid="browser-pref-use-archive"
             :checked="settingsDraft.archive.useArchive"
             :disabled="archivePrefsBusy||!!archivePrefs?.pending"
             @change="setArchivePref('useArchive',($event.target as HTMLInputElement).checked)"></label>
@@ -2679,7 +2680,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             @change="setArchivePref('autoDeleteAfter7Days',($event.target as HTMLInputElement).checked)"></label>
         <button class="primary-action" type="button" :disabled="settingsApplying
           ||(archivePrefsBusy||!!archivePrefs?.pending)&&Object.keys(settingsDraft.archiveChanges).length>0"
-          @click="applyBrowserSettings">Применить</button>
+          @click="applyBrowserSettings">{{ t('Применить') }}</button>
         <p v-if="settingsError" role="alert">{{settingsError}}</p>
         </template>
         </div>
@@ -2716,7 +2717,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         </div>
       <p v-if="syncFeedback" role="status">{{syncFeedback}}</p>
       <div class="action-row">
-        <button type="button" :disabled="busy" @click="sync">Синхронизировать</button>
+        <button type="button" :disabled="busy" @click="sync">{{ t('Синхронизировать') }}</button>
         <button type="button" :disabled="busy" @click="refresh()">Обновить</button>
       </div>
         <div id="browser-import-settings"></div>
@@ -2767,7 +2768,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             @keydown.esc.stop.prevent="closeArchiveConfirmation" @keydown.tab="itemMenuTab">
             <header class="dialog-heading">
               <strong id="browser-archive-dialog-title">{{archiveConfirmation.action==='delete'?'Удалить':archiveConfirmation.action==='archive'?'Переместить в архив':'Восстановить'}}</strong>
-              <button type="button" aria-label="Закрыть" @click="closeArchiveConfirmation">✕</button>
+              <button type="button" :aria-label="t('Закрыть')" @click="closeArchiveConfirmation">✕</button>
             </header>
             <div class="dialog-content">
               <div class="info">{{archiveConfirmation.description}}</div>
@@ -2782,28 +2783,28 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         <label class="search-line">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
           <input id="browser-query" v-model="search" type="search" autocomplete="off"
-            maxlength="160" spellcheck="false" aria-label="Поиск файлов и папок"
-            placeholder="Название или ID файла"
+            maxlength="160" spellcheck="false" :aria-label="t('Поиск файлов и папок')"
+            :placeholder="t('Название или ID файла')"
             data-testid="browser-search">
         </label>
       <div class="search-controls">
         <label class="search-scope-label">
-          <span>Искать в папке</span>
+          <span>{{ t('Искать в папке') }}</span>
           <select id="search-folder" :value="searchFolderScope==='selected'?searchSelectedFolder:searchFolderScope"
-            aria-label="Область поиска" data-testid="browser-search-folder-scope"
+            :aria-label="t('Область поиска')" data-testid="browser-search-folder-scope"
             @change="selectSearchFolder(($event.target as HTMLSelectElement).value)">
-            <option value="all">Во всех папках</option>
+            <option value="all">{{ t('Во всех папках') }}</option>
             <option value="current">Текущая папка: {{currentFolderName}}</option>
             <option v-for="folder in searchFolderOptions" :key="folder.id"
               :value="folder.id">{{ folder.label }}</option>
           </select>
         </label>
-        <div class="type-filters" role="group" aria-label="Типы файлов">
+        <div class="type-filters" role="group" :aria-label="t('Типы файлов')">
           <button v-for="tab in (['all','photo','video','audio'] as const)" :key="tab"
             type="button" :data-type="tab" :aria-pressed="filter===tab"
             :class="{selected:filter===tab}" :data-testid="'browser-filter-'+tab"
             @click="filter=tab">
-            {{ tab==='all'?'Все файлы':tab==='photo'?'Фото':tab==='video'?'Видео':'Аудио' }}
+            {{ tab==='all'?t('Все файлы'):tab==='photo'?t('Фото'):tab==='video'?t('Видео'):t('Аудио') }}
           </button>
         </div>
       </div>
@@ -2815,24 +2816,24 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         data-testid="browser-selection-toolbar">
         <strong data-testid="browser-selection-count">Выбрано: {{selectedKeys.length}}</strong>
         <button type="button" data-testid="browser-selection-cancel"
-          @click="cancelSelectionMode">Отмена</button>
+          @click="cancelSelectionMode">{{ t('Отмена') }}</button>
           <button type="button" data-testid="browser-selection-actions"
             :aria-expanded="bulkActionsOpen" aria-haspopup="dialog"
-            @click="openBulkActions">Действия</button>
+            @click="openBulkActions">{{ t('Действия') }}</button>
           <Teleport v-if="browserTabActive" to="body"><div v-if="bulkActionsOpen" class="approved-browser dialog-overlay" @click.self="closeBulkActions">
           <div class="dialog-sheet" data-testid="browser-selection-menu" role="dialog"
-            aria-label="Действия" aria-modal="true"
+            :aria-label="t('Действия')" aria-modal="true"
             @keydown.esc.stop.prevent="closeBulkActions" @keydown.tab="itemMenuTab">
-            <header class="dialog-heading"><strong>Действия</strong><button type="button" aria-label="Закрыть" @click="closeBulkActions">✕</button></header>
+            <header class="dialog-heading"><strong>{{ t('Действия') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="closeBulkActions">✕</button></header>
             <div class="dialog-content">
             <button type="button" :disabled="folderBusy||!visible.length"
-              @click="selectVisible">Выбрать всё</button>
+              @click="selectVisible">{{ t('Выбрать всё') }}</button>
             <div v-if="selectedKeys.length" class="bulk-summary">Выбрано: {{selectedKeys.length}}</div>
         <label v-if="selectedKeys.length&&archiveTab==='all'&&!selectedKeys.some(key=>catalogAssignmentIds.has(key))">
-          Папка назначения
+          {{ t('Папка назначения') }}
           <select v-model="bulkDestination" :disabled="folderBusy"
             data-testid="browser-bulk-destination">
-            <option value="">Мои фото</option>
+            <option value="">{{ t('Мои фото') }}</option>
             <option v-for="folder in importFolderOptions" :key="folder.id"
               :value="folder.id">{{ folder.label }}</option>
           </select>
@@ -2906,7 +2907,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                 </RouterLink>
                   <div class="browser-file-menu-root" :data-testid="'browser-file-menu-'+item.key">
                   <button type="button" class="entry-more browser-file-menu-toggle"
-                    data-testid="browser-file-menu-toggle" title="Действия"
+                    data-testid="browser-file-menu-toggle" :title="t('Действия')"
                     :aria-label="'Действия: '+(catalogMetadata[item.key]?.name||item.id.slice(0,8))"
                     :aria-expanded="fileMenuKey===item.key"
                     aria-haspopup="dialog" @click.stop="toggleFileMenu(item.key)">
@@ -2942,18 +2943,18 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               :aria-label="'Архивировать файл '+item.id"
               @click="archiveAction(item,'archive');closeFileMenu()">В архив</button>
             <button v-if="archiveTab==='all'&&canSelectCatalogItem(item)&&folderReady&&!folderError&&!catalogAssignmentIds.has(item.key)"
-              type="button" :disabled="folderBusy||busy" @click="openMove({fileKey:item.key})">Переместить</button>
+              type="button" :disabled="folderBusy||busy" @click="openMove({fileKey:item.key})">{{ t('Переместить') }}</button>
             <button v-if="archiveTab==='all'&&canSelectCatalogItem(item)&&item.cloud"
               type="button" class="danger"
               :disabled="archiveBusy||busy||!activeSession.online||!archiveWriteEnabled||!archivePrefsConfirmed"
               :aria-label="'Удалить файл '+item.id"
-              @click="archiveAction(item,archivePrefsShown.useArchive?'archive':'delete');closeFileMenu()">Удалить</button>
+              @click="archiveAction(item,archivePrefsShown.useArchive?'archive':'delete');closeFileMenu()">{{ t('Удалить') }}</button>
             <template v-if="archiveTab==='all'&&canSelectCatalogItem(item)">
               <p v-if="!activeSession.online" class="info">Для удаления файла нужен доступ к серверу.</p>
               <p v-else-if="!archiveWriteEnabled" class="info">Операции архива и удаления отключены в этом экземпляре.</p>
               <template v-else-if="!item.cloud">
                 <p class="info">Чтобы удалить файл, сначала дождитесь подтверждения синхронизации.</p>
-                <button type="button" :disabled="busy" @click="closeFileMenu();sync()">Синхронизировать</button>
+                <button type="button" :disabled="busy" @click="closeFileMenu();sync()">{{ t('Синхронизировать') }}</button>
               </template>
               <p v-else-if="!archivePrefsConfirmed" class="info">Настройки архива ожидают подтверждения.</p>
             </template>
@@ -2963,7 +2964,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                 @click="archiveAction(item,'restore');closeFileMenu()">Восстановить из архива</button>
               <button type="button" class="danger" :disabled="archiveBusy||!activeSession.online||!archiveWriteEnabled"
                 :aria-label="'Запросить удаление файла '+item.id"
-                @click="archiveAction(item,'delete');closeFileMenu()">Удалить</button>
+                @click="archiveAction(item,'delete');closeFileMenu()">{{ t('Удалить') }}</button>
             </template>
             <button v-if="archivedByKey.get(item.key)?.state==='deleting'" type="button"
               :disabled="archiveBusy||!activeSession.online" @click="retryFileCleanup(item.key)">Повторить удаление</button>
@@ -3010,7 +3011,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
                 <div class="browser-folder-menu-root"
                   :data-testid="'browser-folder-menu-'+folder.id">
                   <button type="button" class="browser-folder-menu-toggle entry-more"
-                    data-testid="browser-folder-menu-toggle" title="Действия"
+                    data-testid="browser-folder-menu-toggle" :title="t('Действия')"
                     :aria-label="'Действия: '+folder.name"
                     :aria-expanded="folderMenuId===folder.id"
                     aria-haspopup="dialog" @click.stop="toggleFolderMenu(folder.id)">
@@ -3038,17 +3039,17 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               <button type="button" @click="openFolderCard(menuFolder);closeFileMenu()">Открыть папку</button>
               <template v-if="!menuFolder.assignmentId&&!menuFolder.section">
                 <button type="button" :disabled="folderBusy" :aria-label="'Переименовать '+menuFolder.name"
-                  @click="openRename(menuFolder.id,menuFolder.name);closeFileMenu()">Переименовать</button>
-                <button type="button" :disabled="folderBusy" @click="openMove({folderId:menuFolder.id})">Переместить</button>
+                  @click="openRename(menuFolder.id,menuFolder.name);closeFileMenu()">{{ t('Переименовать') }}</button>
+                <button type="button" :disabled="folderBusy" @click="openMove({folderId:menuFolder.id})">{{ t('Переместить') }}</button>
                 <button type="button" class="danger" :disabled="folderBusy" :aria-label="'Удалить папку '+menuFolder.name"
-                  @click="requestFolderDelete(menuFolder.id);closeFileMenu()">Удалить</button>
+                  @click="requestFolderDelete(menuFolder.id);closeFileMenu()">{{ t('Удалить') }}</button>
               </template>
             </div>
           </section>
         </div>
       </Teleport>
       <p v-if="assignmentFoldersLoading&&primarySection==='assignments'&&!folderCards.length&&!visible.length" role="status" class="muted">Загрузка папок заданий…</p>
-      <p v-else-if="assignmentFoldersError&&primarySection==='assignments'&&!currentAssignmentFolder" class="muted" role="status">Не удалось обновить папки заданий. <button type="button" @click="loadAssignmentFolders">Повторить</button></p>
+      <p v-else-if="assignmentFoldersError&&primarySection==='assignments'&&!currentAssignmentFolder" class="muted" role="status">Не удалось обновить папки заданий. <button type="button" @click="loadAssignmentFolders">{{ t('Повторить') }}</button></p>
       <button v-if="archiveTab==='archive'&&archiveCursor" type="button"
         :disabled="archiveBusy||busy" @click="loadArchiveMore">
         Ещё записи архива</button>
@@ -3063,7 +3064,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
               <strong id="browser-preview-title">{{quickPreview
                 ?catalogMetadata[quickPreview.key]?.name||quickPreview.id.slice(0,8)
                 :'Полученный снимок'}}</strong>
-              <button type="button" aria-label="Закрыть" @click="closeQuickPreview">✕</button>
+              <button type="button" :aria-label="t('Закрыть')" @click="closeQuickPreview">✕</button>
             </header>
             <div class="dialog-content">
               <div v-if="selectedUrl" class="photo-large"><img :src="selectedUrl" alt=""></div>
@@ -3090,7 +3091,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
           :aria-labelledby="uploadSheetOpen?'browser-import-title':undefined"
           @keydown.tab="itemMenuTab">
           <div v-if="uploadSheetOpen" class="dialog-heading">
-            <strong id="browser-import-title">Загрузить файлы</strong>
+            <strong id="browser-import-title">{{ t('Загрузить файлы') }}</strong>
             <button type="button" data-testid="browser-import-sheet-close"
               aria-label="Закрыть загрузчик" @click="closeUploadPanel">✕</button>
           </div>
