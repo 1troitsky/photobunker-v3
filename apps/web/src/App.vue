@@ -406,7 +406,7 @@ const dock = computed(() => displayedDock.value
       </RouterView>
     </main>
 
-    <nav v-show="!route.path.startsWith('/assignments/')" class="shell-dock app-dock" :aria-label="t('Главная навигация')"
+    <nav class="shell-dock app-dock" :aria-label="t('Главная навигация')"
       :style="{gridTemplateColumns:'repeat('+dock.length+',minmax(0,1fr))'}">
       <RouterLink v-for="item in dock" :key="item.to"
         :to="item.to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
