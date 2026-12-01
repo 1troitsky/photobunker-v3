@@ -35,3 +35,10 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit}bu
 @media (prefers-reduced-motion:no-preference) {
   .context-action { transition:opacity 120ms ease-out,color 120ms ease-out; }
 }
+
+/* The privacy cover is never animated or delayed. */
+@media (prefers-reduced-motion:no-preference) {
+  .sheet-layer { animation:none; }
+  .sheet-layer > .sheet { animation:camera-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes camera-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
+}
