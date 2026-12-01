@@ -73,3 +73,48 @@ test('UX Dock retap: editor -> viewer -> browser without external history back',
       .toBe(historyPosition)
   } finally {await context.close()}
 })
+
+test('Dock tabs restore independent nested routes and list controls in one unlocked session',async({page})=>{
+  test.setTimeout(130000)
+  await page.goto('/settings')
+  await page.getByRole('button',{name:'Создать ключ'}).click()
+  await page.getByLabel('Я сохранил ключ восстановления').check()
+  await page.getByRole('button',{name:'Завершить регистрацию'}).click()
+  await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
+  const dock=page.getByRole('navigation',{name:'Главная навигация'})
+  const settings=dock.getByRole('link',{name:'Профиль / Настройки',exact:true})
+  const assignments=dock.getByRole('link',{name:'Задания',exact:true})
+  const browser=dock.getByRole('link',{name:'Browser',exact:true})
+  await page.locator('.shell-header').getByRole('button',{name:'Поиск по настройкам'}).click()
+  await page.getByTestId('settings-search-input').fill('dock')
+  await page.getByTestId('settings-search-result-dock').click()
+  await expect(page).toHaveURL(/\/settings\/appearance\?field=dock$/)
+
+  await assignments.click()
+  await page.getByRole('tab',{name:'Архив',exact:true}).click()
+  await page.locator('.shell-header').getByRole('button',{name:'Поиск',exact:true}).click()
+  await page.getByRole('searchbox',{name:'Поиск заданий'}).fill('local query')
+
+  await browser.click()
+  await page.getByTestId('browser-view-list').click()
+  await page.getByTestId('browser-header-search').click()
+  await page.getByTestId('browser-search').fill('local photo')
+
+  await settings.click()
+  await expect(page).toHaveURL(/\/settings\/appearance\?field=dock$/)
+  // Back must remain inside Settings, even though the immediately preceding
+  // browser history entry belongs to Browser.
+  await settings.click()
+  await expect(page).toHaveURL(/\/settings\/search\?q=dock$/)
+  await expect(page.getByTestId('settings-search-input')).toHaveValue('dock')
+  await assignments.click()
+  await expect(page.getByRole('tab',{name:'Архив',exact:true})).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('searchbox',{name:'Поиск заданий'})).toHaveValue('local query')
+  await browser.click()
+  await expect(page.getByTestId('browser-view-list')).toHaveAttribute('aria-pressed','true')
+  await expect(page.getByTestId('browser-search')).toHaveValue('local photo')
+  await settings.click()
+  await expect(page).toHaveURL(/\/settings\/search\?q=dock$/)
+  await settings.click()
+  await expect(page).toHaveURL(/\/settings$/)
+})
