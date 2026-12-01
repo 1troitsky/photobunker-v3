@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {RouterLink,useRoute,useRouter} from 'vue-router'
 import {searchSettings} from '../ui/fieldwork/settings-search'
@@ -51,18 +52,18 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onEscape))
       <div class="search-input-wrap">
         <SettingsIcon name="search"/>
         <input id="settings-query" ref="searchInput" v-model="query"
-          type="search" maxlength="200" placeholder="Поиск по настройкам" aria-label="Поиск по настройкам"
+          type="search" maxlength="200" :placeholder="t('Поиск по настройкам')" :aria-label="t('Поиск по настройкам')"
           autocomplete="off" autocapitalize="none" spellcheck="false" data-testid="settings-search-input">
-        <button v-if="query" type="button" class="clear-button" aria-label="Очистить поиск" @click="clear">
+        <button v-if="query" type="button" class="clear-button" :aria-label="t('Очистить поиск')" @click="clear">
           <SettingsIcon name="close"/>
         </button>
       </div>
-      <button type="button" class="close-search" @click="close">Отмена</button>
+      <button type="button" class="close-search" @click="close">{{ t('Отмена') }}</button>
     </div>
   </Teleport>
   <section class="settings-content" data-testid="settings-search-page">
     <div class="profile-narrow">
-      <div class="page-heading"><h1>Поиск по настройкам</h1></div>
+      <div class="page-heading"><h1>{{ t('Поиск по настройкам') }}</h1></div>
       <p class="result-count" data-testid="settings-search-count">
         {{query.trim()?'Найдено: '+results.length:'Все разделы настроек'}}
       </p>
@@ -80,7 +81,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onEscape))
           </div>
         </template>
       </div>
-      <div v-else class="empty" role="status"><strong>Ничего не найдено</strong>Попробуйте другое название настройки.</div>
+      <div v-else class="empty" role="status"><strong>{{ t('Ничего не найдено') }}</strong>{{ t('Попробуйте другое название настройки.') }}</div>
     </div>
   </section>
 </template>
