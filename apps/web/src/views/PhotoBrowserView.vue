@@ -244,7 +244,7 @@ function closeMaintenance():void{
   const query={...route.query}
   delete query.panel
   void router.replace({path:'/browser',query})
-  void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="browser-header-settings"]')?.focus())
+  void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="browser-header-more"]')?.focus())
 }
 const sharePhotoId=ref<string|null>(null)
 const shareMediaId=ref<string|null>(null)
@@ -346,7 +346,7 @@ function cancelFolderDelete():void{
   folderNotice.value=''
   void nextTick(()=>{
     const target=document.querySelector<HTMLButtonElement>('[data-testid="browser-folder-menu-'+id+'"] [data-testid="browser-folder-menu-toggle"]')
-      ??document.querySelector<HTMLButtonElement>('[data-testid="browser-header-folder"]')
+      ??document.querySelector<HTMLButtonElement>('[data-testid="browser-header-add"]')
     target?.focus()
   })
 }
@@ -1352,7 +1352,7 @@ function closeArchiveConfirmation():void{
   archiveConfirmation.value=null
   if(focus)void nextTick(()=>{
     if(focus.isConnected)focus.focus()
-    else document.querySelector<HTMLElement>('[data-testid="browser-header-settings"]')?.focus()
+    else document.querySelector<HTMLElement>('[data-testid="browser-header-more"]')?.focus()
   })
 }
 function confirmArchiveOperation():void{
@@ -2122,7 +2122,7 @@ function closeCreateFolder():void{
   newFolderName.value=''
   void nextTick(()=>{
     document.querySelector<HTMLButtonElement>(
-      '[data-testid="browser-header-folder"]')?.focus()
+      '[data-testid="browser-header-add"]')?.focus()
   })
 }
 function newFolderSheetKeydown(event:KeyboardEvent):void{
@@ -2234,7 +2234,7 @@ function closeUploadPanel():void{
   uploadSheetOpen.value=false
   void nextTick(()=>{
     document.querySelector<HTMLButtonElement>(
-      '[data-testid="browser-header-upload"]')?.focus()
+      '[data-testid="browser-header-add"]')?.focus()
   })
 }
 function focusPrivateSearch():void{
@@ -2268,7 +2268,7 @@ function closeBrowserSettings():void{
   settingsDraft.value=null
   void nextTick(()=>{
     document.querySelector<HTMLButtonElement>(
-      '[data-testid="browser-header-settings"]')?.focus()
+      '[data-testid="browser-header-more"]')?.focus()
   })
 }
 function browserSettingsKeydown(event:KeyboardEvent):void{
