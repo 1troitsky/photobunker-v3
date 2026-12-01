@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test'
 test('Cloud-only P2 grant after device recovery shares manifest keys without fetching original data',async({browser})=>{
-  test.setTimeout(210000)
+  test.setTimeout(300000)
   const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
   const [origin,recipient,recovered]=await Promise.all(contexts.map(c=>c.newPage()))
   async function enroll(page:Page){
@@ -103,8 +103,9 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     const assignmentId=await origin.evaluate(async()=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const id=await a.queueAssignmentCreation({title:'Cloud assignment',instructions:'',photoGoal:1,
-        initialPolicy:{allowedMedia:['photo'],videoGoal:null,audioGoal:null,numberFiles:true,requiredCategory:false,
-          descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]}}})
+        initialPolicy:{allowedMedia:['photo','video'],videoGoal:1,audioGoal:null,numberFiles:true,requiredCategory:false,
+          descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]},
+          videoAdvanced:{allowedCategories:[],requiredTags:[]}}})
       await a.flushAssignmentOutbox()
       return id
     })
@@ -149,9 +150,9 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       await m.flushMediaOutbox()
       return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.ownerAssignmentState
     },photo),{timeout:45000}).toBe('synced')
-    const openAssignmentShare=async()=>{
+    const openAssignmentShare=async(mediaId=photo)=>{
       await recovered.goto('/browser?assignmentId='+assignmentId)
-      const row=recovered.getByTestId('browser-row-media:'+photo)
+      const row=recovered.getByTestId('browser-row-media:'+mediaId)
       await expect(row).toBeVisible({timeout:30000})
       await expect(row).toHaveAttribute('data-location','cloud')
       await row.getByTestId('browser-file-menu-toggle').click()
@@ -217,5 +218,64 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       image.close();return value
     },tiny.id)
     expect(tinySize).toEqual({width:80,height:80,name:'preview.jpg',description:null})
+    await recovered.getByTestId('browser-media-share-close').click()
+
+    // A real decodable WebM becomes a distinct, still-only JPEG grant.
+    // The recovered device has no local copy of the video.
+    const video=await origin.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240
+      const ctx=canvas.getContext('2d')!;ctx.fillStyle='#1567a0';ctx.fillRect(0,0,320,240)
+      const stream=canvas.captureStream(12)
+      const parts:Blob[]=[]
+      try{
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm'})
+        const finished=new Promise<Blob>((resolve,reject)=>{
+          recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
+          recorder.onerror=()=>reject(Error('recording_failed'))
+          recorder.onstop=()=>resolve(new Blob(parts,{type:'video/webm'}))
+        })
+        const at=Date.now(),capture=await a.signedMediaCaptureIntent(id,'video',at)
+        recorder.start()
+        for(let i=0;i<8;i++){
+          ctx.fillStyle=i%2?'#1567a0':'#2277b0';ctx.fillRect(0,0,320,240)
+          await new Promise(resolve=>setTimeout(resolve,85))
+        }
+        recorder.stop()
+        const blob=await finished
+        return m.enqueueEncryptedMedia(new File([blob],'PRIVATE-VIDEO.webm',{type:'video/webm'}),
+          {...capture,finishedAt:Math.max(Date.now(),at+1)},{description:'video secret'})
+      }finally{stream.getTracks().forEach(track=>track.stop())}
+    },assignmentId)
+    await expect.poll(()=>origin.evaluate(async id=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      await m.flushMediaOutbox()
+      return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.ownerAssignmentState
+    },video),{timeout:45000}).toBe('synced')
+    await openAssignmentShare(video)
+    await expect(action).toBeDisabled()
+    await expect(preview).toBeEnabled({timeout:30000})
+    recovered.once('dialog',d=>d.accept())
+    await preview.click()
+    await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
+    const videoStill=await recovered.evaluate(async source=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const row=(await g.listOutgoingMediaGrants()).find(x=>JSON.parse(x.contract).sourceMediaId===source)!
+      return {id:row.id,state:row.state,contract:JSON.parse(row.contract),
+        originalCached:(await m.listLocalMedia()).some(x=>x.mediaId===source)}
+    },video)
+    expect(videoStill).toMatchObject({state:'sent',contract:{version:4,scope:'preview_read',sourceMediaId:video,assignmentId},originalCached:false})
+    expect(videoStill.contract.mediaId).not.toBe(video)
+    const result=await recipient.evaluate(async grantId=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const r=await g.readReceivedMediaGrant(grantId)
+      const image=await createImageBitmap(r.blob)
+      try{return {mime:r.blob.type,width:image.width,height:image.height,name:r.metadata.fileName,
+        description:r.metadata.description??null}}
+      finally{image.close()}
+    },videoStill.id)
+    expect(result).toEqual({mime:'image/jpeg',width:80,height:80,name:'preview.jpg',description:null})
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
