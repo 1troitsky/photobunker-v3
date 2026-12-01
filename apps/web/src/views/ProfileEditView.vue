@@ -210,6 +210,9 @@ async function save():Promise<void>{
 .inline-input { display:block }
 .avatar-actions strong { font-size:12px }
 .text-button:disabled { opacity:.43 }
-.form-footer .profile-cancel { display:grid;place-items:center;min-height:44px;background:#343434;
+.form-footer .profile-cancel { display:grid;place-items:center;min-height:44px;background:var(--ui-raised);
   color:inherit;text-decoration:none;border-radius:7px;font-size:12px;font-weight:700 }
+
+.avatar-actions strong{font-size:17px}
+.form-footer .profile-cancel{background:var(--ui-control);color:var(--ui-text);border-radius:25px;font-size:17px;min-height:50px}
 </style>
