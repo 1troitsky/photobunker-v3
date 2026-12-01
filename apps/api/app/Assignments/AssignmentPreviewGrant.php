@@ -24,6 +24,7 @@ final class AssignmentPreviewGrant
         if($creating)$query->lockForUpdate();
         $a=$query->first();
         abort_unless($a&&$a->owner_account_id===$grant['ownerAccountId']
+            &&AssignmentFileAccess::viewMode($a)!=='none'
             &&AssignmentRetention::filesOpen($a,$now)
             &&(!$creating||($a->state==='active'&&AssignmentSchedule::permitsNow($a))),$status);
         AssignmentGrantScope::requireAccepted($a->id,$a->owner_account_id,$grant['recipientAccountId']);

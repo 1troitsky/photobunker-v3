@@ -135,7 +135,7 @@ final class AssignmentV1Controller extends Controller
         $raw=$r->json('contract');
         $shape=is_string($raw)?json_decode($raw,true,32):null;
         $policyVersion=is_array($shape)?($shape['version']??null):null;
-        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8,9,10],true);
+        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8,9,10,11],true);
         $keys=[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousPolicyHash',
@@ -144,14 +144,16 @@ final class AssignmentV1Controller extends Controller
         if($withRequirements)$keys=array_merge($keys,[
             'requiredCategory','descriptionMinLength','requiredGps',
         ]);
-        if(in_array($policyVersion,[4,5,6,7,8,9,10],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
-        if(in_array($policyVersion,[5,6,7,8,9,10],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
-        if(in_array($policyVersion,[6,7,8,9,10],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
-        if(in_array($policyVersion,[7,8,9,10],true))$keys[]='allowImport';
-        if(in_array($policyVersion,[8,9,10],true))$keys[]='numberFiles';
-        if(in_array($policyVersion,[9,10],true))$keys[]='allowEdit';
-        if($policyVersion===10)$keys[]='replaceOriginal';
+        if(in_array($policyVersion,[4,5,6,7,8,9,10,11],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
+        if(in_array($policyVersion,[5,6,7,8,9,10,11],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
+        if(in_array($policyVersion,[6,7,8,9,10,11],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[7,8,9,10,11],true))$keys[]='allowImport';
+        if(in_array($policyVersion,[8,9,10,11],true))$keys[]='numberFiles';
+        if(in_array($policyVersion,[9,10,11],true))$keys[]='allowEdit';
+        if(in_array($policyVersion,[10,11],true))$keys[]='replaceOriginal';
+        if($policyVersion===11)$keys[]='viewMode';
         $domain=match($policyVersion){
+            11=>'pb3.assignment-policy.v11',
             10=>'pb3.assignment-policy.v10',
             9=>'pb3.assignment-policy.v9',
             8=>'pb3.assignment-policy.v8',
@@ -224,10 +226,11 @@ final class AssignmentV1Controller extends Controller
             $differentImport=$c['version']>=7&&$c['allowImport']!==($previousValues['allowImport']??true);
             $differentNumbering=$c['version']>=8&&$c['numberFiles']!==($previousValues['numberFiles']??false);
             $differentEdit=$c['version']>=9&&$c['allowEdit']!==($previousValues['allowEdit']??true);
-            $differentReplacement=$c['version']===10&&$c['replaceOriginal']!==($previousValues['replaceOriginal']??false);
+            $differentReplacement=$c['version']>=10&&$c['replaceOriginal']!==($previousValues['replaceOriginal']??false);
             if($differentReplacement&&$c['replaceOriginal'])
                 abort_unless(\App\Assignments\AssignmentOwnedReplacement::enabled(),409,'assignment.replacement_disabled');
-            abort_unless($differentReplacement||$differentEdit||$differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
+            $differentView=$c['version']===11&&$c['viewMode']!==($previousValues['viewMode']??'full');
+            abort_unless($differentView||$differentReplacement||$differentEdit||$differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
                 ||($a->photo_goal===null?null:(int)$a->photo_goal)!==$c['photoGoal'],409);
             $previous=hash('sha256',$a->latest_policy_contract??$a->contract_json);
             abort_unless(hash_equals($previous,$c['previousPolicyHash']),409);

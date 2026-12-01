@@ -35,18 +35,19 @@ final class MediaGrantController extends Controller
         $v2=($c['version']??null)===2;
         $v3=($c['version']??null)===3;
         $v4=($c['version']??null)===4;
+        $v5=($c['version']??null)===5;
         P::exact($c,['version','grantId','mediaId','ownerAccountId',
-            'recipientAccountId',...($v2||$v4?['assignmentId']:[]),
+            'recipientAccountId',...($v2||$v4||$v5?['assignmentId']:[]),
             ...($v3||$v4?['sourceMediaId','sourceContractHash']:[]),
             'recipientKeyDigest','mediaContractHash',
             'scope','expiresAt','envelope']);
-        abort_unless(in_array($c['version'],[1,2,3,4],true)
+        abort_unless(in_array($c['version'],[1,2,3,4,5],true)
             &&$c['scope']===($v4?'preview_read':($v3?'safe_read':'read'))
             &&is_int($c['expiresAt'])
             &&$c['expiresAt']>PhotoSync::nowMs()
             &&$c['expiresAt']<=PhotoSync::nowMs()+86400000,422);
         foreach(['grantId','mediaId','ownerAccountId','recipientAccountId',
-            ...($v2||$v4?['assignmentId']:[]),
+            ...($v2||$v4||$v5?['assignmentId']:[]),
             ...($v3||$v4?['sourceMediaId']:[])] as $field){
             abort_unless(is_string($c[$field]),422);
             P::uuid($c[$field]);
@@ -143,6 +144,8 @@ final class MediaGrantController extends Controller
                     ||$existing->expires_at<=PhotoSync::nowMs(),410);
                 if($grant['version']===4)
                     \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,false);
+                if($grant['version']===5)
+                    \App\Assignments\AssignmentMemberMediaGrant::requireEligible($grant,$media,false);
                 return $this->sync->json([
                     'grantId'=>$existing->id,'state'=>'active','unchanged'=>true,
                 ]);
@@ -154,12 +157,17 @@ final class MediaGrantController extends Controller
             }
             if($grant['version']===4)
                 \App\Assignments\AssignmentPreviewGrant::requireEligible($grant,$media,$source,true);
+            if($grant['version']===5)
+                \App\Assignments\AssignmentMemberMediaGrant::requireEligible($grant,$media,true);
+            if(in_array($grant['version'],[1,3],true))
+                \App\Assignments\AssignmentMemberMediaGrant::requireUnscopedCreation($owner->id,
+                    $grant['version']===3?[$media->id,$source->id]:[$media->id]);
             DB::table('media_recipient_grants_v1')->insert([
                 'id'=>$grant['grantId'],'media_id'=>$media->id,
                 'owner_account_id'=>$owner->id,
                 'recipient_account_id'=>$recipient->id,
                 'recipient_key_digest'=>$directory->descriptor_hash,
-                'assignment_id'=>in_array($grant['version'],[2,4],true)?$grant['assignmentId']:null,
+                'assignment_id'=>in_array($grant['version'],[2,4,5],true)?$grant['assignmentId']:null,
                 'source_media_id'=>in_array($grant['version'],[3,4],true)
                     ?$grant['sourceMediaId']:null,
                 'source_contract_hash'=>in_array($grant['version'],[3,4],true)

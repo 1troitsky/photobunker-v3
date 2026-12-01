@@ -13,14 +13,37 @@ final class AssignmentFileAccess
         $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
         $v=$p['version']??null;
         return in_array($v,[1,2,3,4,5,6,7,8],true)
-            ||(in_array($v,[9,10],true)&&($p['allowEdit']??null)===true);
+            ||(in_array($v,[9,10,11],true)&&($p['allowEdit']??null)===true);
     }
 
     public static function permitsReplacement(object $assignment):bool
     {
         $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
-        return ($p['version']??null)===10&&($p['replaceOriginal']??null)===true
+        return in_array($p['version']??null,[10,11],true)&&($p['replaceOriginal']??null)===true
             &&self::permitsEdit($assignment)&&in_array('photo',$p['allowedMedia']??[],true);
+    }
+
+    /** Member-facing viewing ceiling; own files and incoming submissions
+     * are separate. Unknown contracts deny. */
+    public static function viewMode(object $assignment):string
+    {
+        $raw=$assignment->latest_policy_contract??$assignment->contract_json;
+        try{$p=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+        catch(\Throwable){return 'none';}
+        $v=$p['version']??null;
+        if(!in_array($v,[1,2,3,4,5,6,7,8,9,10,11],true))return 'none';
+        if($v===11){
+            $spki=DB::table('identity_accounts')->where('id',$assignment->owner_account_id)
+                ->where('status','ready')->value('account_spki');
+            if(!is_string($spki)||($p['assignmentId']??null)!==$assignment->id
+                ||($p['ownerAccountId']??null)!==$assignment->owner_account_id
+                ||($p['toPolicyRevision']??null)!==(int)$assignment->policy_revision
+                ||!hash_equals(hash('sha256',$assignment->contract_json),(string)($p['rootPolicyHash']??''))
+                ||!\App\Identity\Protocol::verify($spki,"pb3.assignment-policy.v11\n".$raw,$assignment->latest_policy_signature))
+                return 'none';
+            return in_array($p['viewMode']??null,['none','preview','full'],true)?$p['viewMode']:'none';
+        }
+        return 'full';
     }
 
     public static function requireEdit(object $assignment):void

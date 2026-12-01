@@ -413,7 +413,7 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
     const id=await owner.evaluate(async()=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const id=await a.queueAssignmentCreation({title:'Encrypted 80px preview',instructions:'',photoGoal:1,
-        initialPolicy:{allowedMedia:['photo'],numberFiles:true,requiredCategory:false,
+        initialPolicy:{allowedMedia:['photo'],videoGoal:null,audioGoal:null,numberFiles:true,requiredCategory:false,
           descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]}}})
       await a.flushAssignmentOutbox()
       return id

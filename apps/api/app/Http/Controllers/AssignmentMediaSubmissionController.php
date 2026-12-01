@@ -87,7 +87,7 @@ final class AssignmentMediaSubmissionController extends Controller
             $p=json_decode($policy,true,32,JSON_THROW_ON_ERROR);
             $v=$p['version']??null;
             if($p2Photo){
-                abort_unless(in_array($v,[1,2,3,4,5,6,7,8,9,10],true)
+                abort_unless(in_array($v,[1,2,3,4,5,6,7,8,9,10,11],true)
                     &&hash_equals(hash('sha256',$policy),$d['policyHash']),409);
                 if((int)$a->policy_revision===1){
                     abort_unless($a->latest_policy_contract===null
@@ -114,7 +114,7 @@ final class AssignmentMediaSubmissionController extends Controller
                     &&in_array('photo',$p['allowedMedia'],true)),409);
             }else{
                 // Older signed AV versions still require explicit v3+ opt-in.
-                abort_unless(in_array($v,[3,4,5,6,7,8,9,10],true)
+                abort_unless(in_array($v,[3,4,5,6,7,8,9,10,11],true)
                     &&is_array($p['allowedMedia']??null)
                     &&C::allowedMedia($p['allowedMedia'],true,$v>=6)
                     &&in_array($d['kind'],$p['allowedMedia'],true)
@@ -339,7 +339,7 @@ final class AssignmentMediaSubmissionController extends Controller
             abort_unless(is_string($policy)&&hash_equals(hash('sha256',$policy),$c['policyHash']),409);
             $p=json_decode($policy,true,32,JSON_THROW_ON_ERROR);
             $v=$p['version']??null;
-            abort_unless(in_array($v,[1,2,3,4,5,6,7,8,9,10],true)
+            abort_unless(in_array($v,[1,2,3,4,5,6,7,8,9,10,11],true)
                 &&($p['assignmentId']??null)===$assignmentId&&($p['ownerAccountId']??null)===$actor->id
                 &&C::allowedMedia($p['allowedMedia']??null,$v>=3,$v>=6)
                 &&in_array($c['mediaType'],$p['allowedMedia'],true),409);

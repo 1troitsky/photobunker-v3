@@ -48,7 +48,7 @@ final class MediaGrantEffectiveAccess
         catch(\Throwable){abort(410);}
         if(!is_array($signed)||array_is_list($signed))abort(410);
         $v=$signed['version']??null;
-        if(!in_array($v,[1,2,3,4],true)
+        if(!in_array($v,[1,2,3,4,5],true)
             ||json_encode($signed,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)!==$json
             ||($signed['grantId']??null)!==$g->id
             ||($signed['mediaId']??null)!==$g->media_id
@@ -115,6 +115,12 @@ final class MediaGrantEffectiveAccess
                 AssignmentGrantScope::requireAccepted(
                     $g->assignment_id,$g->recipient_account_id,
                     $g->owner_account_id);
+            }elseif($v===5){
+                if(!is_string($g->assignment_id)||($signed['assignmentId']??null)!==$g->assignment_id)abort(410);
+                $media=DB::table('media_files_v1')->where('id',$g->media_id)
+                    ->where('account_id',$g->owner_account_id)->first();
+                abort_unless($media,410);
+                \App\Assignments\AssignmentMemberMediaGrant::requireEligible($signed,$media,false);
             }elseif($g->assignment_id!==null
                 ||isset($signed['assignmentId']))abort(410);
         }
