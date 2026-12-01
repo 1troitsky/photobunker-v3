@@ -185,14 +185,14 @@ async function create():Promise<void>{
   finally{busy.value=false}
 }
 
-const isCreation=true,editable=true,peopleCount=1
+const editable=true,peopleCount=1
 const videoEnabled=video,audioEnabled=audio
 
 function resetForm():void{void router.push('/assignments')}
 const submitForm=create
 const editorShellOwner={}
 const editorShellPath=route.path
-watch([busy,activeSession],()=>{
+watch([()=>route.path,busy,activeSession],()=>{
   if(route.path!==editorShellPath){clearAssignmentEditorShellActions(editorShellOwner);return}
   assignmentEditorShellActions.value={
     owner:editorShellOwner,path:editorShellPath,busy:busy.value,
