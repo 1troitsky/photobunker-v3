@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {t} from '../ui/fieldwork/ui-language'
+import {assignmentEditorShellActions,clearAssignmentEditorShellActions} from '../features/assignments/application/assignment-shell-actions'
 import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
-import {computed,nextTick,reactive,ref,watch} from 'vue'
+import {computed,nextTick,onUnmounted,reactive,ref,watch} from 'vue'
 import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import type {AssignmentCreateDraft} from '../ui/fieldwork/dock-tab-memory'
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
@@ -189,12 +190,24 @@ const videoEnabled=video,audioEnabled=audio
 
 function resetForm():void{void router.push('/assignments')}
 const submitForm=create
+const editorShellOwner={}
+const editorShellPath=route.path
+watch([busy,activeSession],()=>{
+  if(route.path!==editorShellPath){clearAssignmentEditorShellActions(editorShellOwner);return}
+  assignmentEditorShellActions.value={
+    owner:editorShellOwner,path:editorShellPath,busy:busy.value,
+    canSave:!busy.value&&!!activeSession.value,
+    save:()=>{void submitForm()},reset:()=>{void resetForm()},
+  }
+},{immediate:true})
+onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
+
 
 </script>
 <template>
 <section class="approved-assignment-editor app" data-testid="assignment-create">
 <div class="app-main" id="editor-content"><div class="content-inner">
-<div class="editor-heading"><h1>{{isCreation?t('Новое задание'):t('Редактор задания')}}</h1><span id="draft-state">{{busy?t('Сохранение…'):t('Черновик')}}</span></div>
+<div class="editor-heading native-draft-state"><span id="draft-state">{{busy?t('Сохранение…'):t('Черновик')}}</span></div>
 <nav class="editor-tabs" role="tablist" :aria-label="t('Разделы задания')"><button type="button" role="tab" :class="{selected:activeTab==='main'}" :aria-selected="activeTab==='main'" @click="activeTab='main'">{{ t('Основное') }}</button><button type="button" role="tab" :class="{selected:activeTab==='files'}" :aria-selected="activeTab==='files'" @click="activeTab='files'">{{ t('Файлы') }}</button><button type="button" role="tab" :class="{selected:activeTab==='people'}" :aria-selected="activeTab==='people'" @click="activeTab='people'">{{ t('Участники') }}</button><button type="button" role="tab" :class="{selected:activeTab==='rules'}" :aria-selected="activeTab==='rules'" @click="activeTab='rules'">{{ t('Правила') }}</button></nav>
 <section class="tab-pane" data-pane="basics" v-show="activeTab==='main'">
 <div class="form-section"><h2>{{ t('Общие данные') }}</h2>
@@ -239,7 +252,7 @@ const submitForm=create
 <div class="rule-group"><h2>{{ t('Передача файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить делиться файлами') }}</strong><small>{{ t('В пределах разрешённых прав') }}</small></span><input class="switch" type="checkbox" role="switch" name="sharingAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>{{ t('Только между участниками') }}</strong><small>{{ t('Кому можно передавать материалы') }}</small></span><input class="switch" type="checkbox" role="switch" name="participantsOnly" disabled></label><label class="rule-row"><span><strong>{{ t('Только кураторы могут делиться') }}</strong><small>{{ t('Кто имеет право инициировать передачу') }}</small></span><input class="switch" type="checkbox" role="switch" name="curatorsOnly" disabled></label></div></div>
 </section><p v-if="error" class="validation-error" id="form-error" role="alert">{{ t(error) }}</p>
 </div></div>
-<footer class="editor-footer"><div class="footer-caption"><small id="draft-caption">{{ t('Черновик') }}</small><button type="button" @click="resetForm">{{ t('Отмена') }}</button></div><button class="primary-save" type="button" @click="submitForm" :disabled="busy||!activeSession">{{busy?t('Сохранение…'):isCreation?t('Создать задание'):t('Сохранить изменения')}} <span aria-hidden="true">✓</span></button></footer>
+
 
 </section>
 </template>
