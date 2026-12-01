@@ -176,3 +176,23 @@
   .approved-editor.editor-modal[open] { animation:editor-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
   @keyframes editor-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
 }
+
+/* Native photo-only workspace; the same renderer/export path remains in use. */
+.native-photo-workspace .approved-editor{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+.native-photo-workspace .approved-editor .page{padding:8px 14px 18px}
+.native-photo-workspace .file-viewer-photo-editor.workspace{background:transparent;padding:0;border-radius:0}
+.native-photo-workspace .approved-editor .stage{--frame-height:clamp(180px,40dvh,520px);height:calc(var(--frame-height) + 12px);background:var(--ui-bg);padding:6px;border-radius:0}
+.native-photo-workspace .approved-editor .photo-actions{justify-content:center;padding:9px 0}
+.native-photo-workspace .approved-editor .photo-actions button{min-height:44px;border-radius:22px;font-size:15px;padding-inline:14px}
+.native-photo-workspace .approved-editor .toolbody{padding:12px 0}
+.native-photo-workspace .approved-editor .toolpane{gap:13px}
+.native-photo-workspace .approved-editor .field,.native-photo-workspace .approved-editor .slider,.native-photo-workspace .approved-editor .color-field{font-size:17px}
+.native-photo-workspace .approved-editor .choices button{min-height:43px;border:0;border-radius:22px;font-size:16px;padding:9px 15px}
+.native-photo-workspace .approved-editor .icon-tools button{border-radius:20px;font-size:13px;min-height:58px}
+.native-photo-workspace .approved-editor .icon-tools svg{width:26px;height:26px}
+.native-photo-workspace .approved-editor .hint,.native-photo-workspace .approved-editor .muted{font-size:14px}
+.native-photo-workspace .approved-editor .native-photo-tools{position:sticky;bottom:0;z-index:4;border-radius:40px;gap:2px;padding:5px;min-height:76px;border:1px solid var(--ui-border);background:var(--ui-control);background:color-mix(in srgb,var(--ui-control) 92%,transparent);backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
+.native-photo-workspace .approved-editor .native-photo-tools button{min-height:65px;border-radius:33px;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:5px 1px}
+.native-photo-workspace .approved-editor .native-photo-tools button.active{background:var(--ui-bg);color:var(--ui-accent-text)}
+.native-photo-workspace .native-photo-tools svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.native-photo-workspace .native-draw-switch{margin-bottom:14px}
