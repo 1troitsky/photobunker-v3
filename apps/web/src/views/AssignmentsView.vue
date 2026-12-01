@@ -389,16 +389,16 @@ async function operate(fn:()=>Promise<void>):Promise<void>{
 async function hydrate():Promise<void>{
   if(!assignmentTabActive)return
   const identity=activeSession.value,epoch=activationEpoch
-  const current=()=>assignmentTabActive&&epoch===activationEpoch&&activeSession.value===identity
+  const stillActive=()=>assignmentTabActive&&epoch===activationEpoch&&activeSession.value===identity
   if(!identity){resetSensitive();return}
   // Render durable local drafts and signed queued operations BEFORE any HTTP.
   const [local,ops,localPhotos,localMedia,mixed]=await Promise.all([
     listLocalAssignmentDrafts(),listAssignmentOperations(),listLocalPhotos(),
     listLocalMedia(),listPendingMixedCreations(),
   ])
-  if(!current())return
+  if(!stillActive())return
   void listLocalTeams().then(teams=>{
-    if(current())
+    if(stillActive())
       teamNames.value=Object.fromEntries(teams.map(team=>[team.teamId,team.name]))
   }).catch(()=>{})
   operations.value=ops;photos.value=localPhotos;mediaFiles.value=localMedia
@@ -428,7 +428,7 @@ async function hydrate():Promise<void>{
       blockBeforeStart:true,blockAfterEnd:item.endsAt!==null,
     }
   }))
-  if(!current())return
+  if(!stillActive())return
   assignments.value=localRows
   let offline=!identity.online||!navigator.onLine
   showingOfflineSnapshot.value=offline
@@ -453,7 +453,7 @@ async function hydrate():Promise<void>{
       // navigator.onLine may remain true during API/S3 outages or captive
       // portals. Fall back to the previously verified encrypted cache, NEVER
       // claim fresh grants/receipts, and surface the failed verification.
-      if(!current())return
+      if(!stillActive())return
       offline=true
       showingOfflineSnapshot.value=true
       error.value=explain(e)
@@ -462,7 +462,7 @@ async function hydrate():Promise<void>{
       ])
     }
   }
-  if(!current())return
+  if(!stillActive())return
   // Receipt history is always read separately from live membership; it
   // cannot make a removed assignment visible again.
   removalNotices.value=[]
@@ -471,7 +471,7 @@ async function hydrate():Promise<void>{
   if(!offline){
     try{
       const notices=await listAssignmentRemovalNotices()
-      if(!current())return
+      if(!stillActive())return
       removalNotices.value=notices
       const verified=notices.filter(x=>x.verified).map(x=>x.notice)
       const verifiedIds=new Set(verified.map(x=>x.inviteId))
@@ -484,7 +484,7 @@ async function hydrate():Promise<void>{
       snapshots=snapshots.filter(item=>item.ownerAccountId===identity.accountId
         ||!verifiedAssignments.has(item.assignmentId))
     }catch(e){
-      if(!current())return
+      if(!stillActive())return
       removalNoticesError.value=explain(e)
     }
   }
@@ -493,17 +493,17 @@ async function hydrate():Promise<void>{
   // key without network access; do not resurrect deleted invitations.
   try{
     const cached=await listCachedVerifiedAssignmentRemovals()
-    if(!current())return
+    if(!stillActive())return
     const current=new Set(removalNotices.value.map(row=>row.notice.inviteId))
     cachedRemovalNotices.value=cached.filter(row=>!current.has(row.proof.inviteId))
   }catch(e){
-    if(!current())return
+    if(!stillActive())return
     if(!removalNoticesError.value)removalNoticesError.value=explain(e)
   }
   invites.value=received
   const rows=[...localRows]
   for(const item of snapshots){
-    if(!current())return
+    if(!stillActive())return
     if(!assignmentOpenAt(item,Date.now()))continue
     const previous=rows.find(a=>a.id===item.assignmentId)
     // A fresh signed private revision must invalidate prior root/plaintext
@@ -576,7 +576,7 @@ async function hydrate():Promise<void>{
   // decrypted a previously received private envelope. Check just before
   // publishing reactive rows; never show revoked recipient titles again.
   const denied=await listLocallyRevokedAssignmentIds()
-  if(!current())return
+  if(!stillActive())return
   assignments.value=rows.filter(row=>row.isOwner||!denied.has(row.id))
 }
 // Coalesce overlapping initial offline hydration, subsequent online proof and
