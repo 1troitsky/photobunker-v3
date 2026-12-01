@@ -10,7 +10,7 @@ import {
 import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
-  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,queueCloudMediaRecipientGrant,
+  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,queueCloudMediaRecipientGrant,queueContributorCuratorGrant,
   readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,readOutgoingMediaReview,type MediaReviewDecision,
 } from '../application/media-grants'
 import type {
@@ -58,6 +58,8 @@ const outgoing=ref<OutgoingMediaGrant[]>([])
 const incoming=ref<ReceivedMediaGrant[]>([])
 const memberModes=ref<Record<string,AssignmentViewMode>>({})
 const cloudSource=ref<CloudMediaGrantSource|null>(null)
+const cloudReportMode=ref<AssignmentViewMode>('none')
+const cloudReportId=computed(()=>cloudSource.value?.ownerAssignmentId===null&&cloudSource.value.assignmentIds.length===1?cloudSource.value.assignmentIds[0]??null:null)
 const cloudAllowed=computed(()=>!!cloudSource.value&&(
   cloudSource.value.assignmentIds.length===0||
   cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
@@ -150,7 +152,7 @@ async function hydrate():Promise<void>{
     safeCandidates.value=localSafe
     incoming.value=received
     const modes:Record<string,AssignmentViewMode>={}
-    cloudSource.value=null
+    cloudSource.value=null;cloudReportMode.value='none'
     if(session.online){
       const a=await import('../../assignments/application/assignment-outbox')
       const ids=[...new Set(props.localMedia.map(ownedAssignmentId).filter((x):x is string=>!!x))]
@@ -158,6 +160,14 @@ async function hydrate():Promise<void>{
         const source=await readCloudMediaGrantSource(props.selectedMediaId)
         if(!latest())return
         cloudSource.value=source
+        if(source.ownerAssignmentId===null&&source.assignmentIds.length===1){
+          try{
+            const id=source.assignmentIds[0]!
+            const item=(await a.listAllServerAssignments()).find(x=>x.assignmentId===id)
+            const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id&&x.state==='accepted')
+            if(item&&invite){await a.verifyAssignmentInvite(invite);if(latest()&&JSON.parse(invite.contract).role==='contributor'&&signedShareAllowed(item))cloudReportMode.value=signedViewMode(item)}
+          }catch{/* no signed contributor scope */}
+        }
         if(source.ownerAssignmentId&&!ids.includes(source.ownerAssignmentId))ids.push(source.ownerAssignmentId)
       }
       for(const id of ids){
@@ -250,6 +260,24 @@ function fullAllowed(media:StoredMedia):boolean{
 function previewAllowed(media:StoredMedia):boolean{
   const id=previewAssignmentId(media)
   return id!==null&&['full','preview'].includes(memberModes.value[id]??'none')
+}
+function sendCloudReport(previewOnly:boolean):void{
+  void action(async()=>{
+    const peer=recipientPeer.value,source=cloudSource.value,id=cloudReportId.value
+    if(!peer?.confirmed||!source||!id||source.mediaId!==props.selectedMediaId
+      ||(previewOnly?cloudReportMode.value==='none':cloudReportMode.value!=='full'))throw Error('assignment.view_restricted')
+    if(!window.confirm(t(previewOnly?'Передать куратору только превью 80×80 без оригинала?':'Передать куратору оригинал отчёта, включая приватные метаданные?')))return
+    const session=activeSession.value,epoch=identityEpoch
+    const grant=await queueContributorCuratorGrant(id,source.mediaId,peer.id,previewOnly)
+    await flushMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    const rows=await listOutgoingMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    outgoing.value=rows
+    const state=rows.find(x=>x.id===grant)?.state
+    if(state==='conflict')throw Error('assignment.curator_grant_denied')
+    status.value=t(state==='sent'?'Доступ к отчёту подтверждён сервером.':'Разрешение ожидает подтверждения сервера.')
+  })
 }
 function sendAssignmentPreview(media:StoredMedia|CloudMediaGrantSource):void{
   void action(async()=>{
@@ -571,7 +599,7 @@ watch(activeSession,(next,previous)=>{
   acknowledgedRecipient.value=false
   acknowledgedOwner.value=false
   recipientPeer.value=null;ownerPeer.value=null
-  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null;reviews.value={}
+  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null;cloudReportMode.value='none';reviews.value={}
   busy.value=false
   error.value=''
   status.value=''
@@ -653,7 +681,11 @@ onUnmounted(()=>{
         <button v-if="cloudSource.ownerAssignmentId&&['photo','video','audio'].includes(cloudSource.mediaType)" type="button"
           :disabled="busy||!activeSession?.online||!cloudPreviewAllowed" data-testid="media-send-assignment-preview"
           @click="sendAssignmentPreview(cloudSource)">{{t('Передать только превью 80×80')}}</button>
-        <p v-if="!cloudAllowed&&!cloudPreviewAllowed" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
+        <template v-if="cloudReportId">
+          <button type="button" :disabled="busy||!activeSession?.online||cloudReportMode!=='full'" data-testid="media-cloud-report-full" @click="sendCloudReport(false)">{{t('Передать отчёт куратору')}}</button>
+          <button type="button" :disabled="busy||!activeSession?.online||cloudReportMode==='none'" data-testid="media-cloud-report-preview" @click="sendCloudReport(true)">{{t('Передать превью куратору')}}</button>
+        </template>
+        <p v-if="!cloudAllowed&&!cloudPreviewAllowed&&cloudReportMode==='none'" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
       </div>
     </template>
     <template v-if="scopedSafeCandidates.length||recipientPeer?.confirmed">

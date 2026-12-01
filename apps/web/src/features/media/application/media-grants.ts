@@ -199,12 +199,12 @@ async function queueGrant(
   const localRow=local.find(x=>x.mediaId===mediaId)
   const row=cloudSource??localRow
   if(cloudSource&&(cloudSource.mediaId!==mediaId||candidate||previewSource
-    ||assignmentId!==undefined&&!memberGrant))throw Error('media_grant.invalid_scope')
+    ||assignmentId!==undefined&&!memberGrant&&!curatorGrant))throw Error('media_grant.invalid_scope')
   const sourceId=previewSource?.mediaId??safeSourceMediaId
   const localSource=sourceId?local.find(x=>x.mediaId===sourceId):null
   const source=cloudPreviewSource??localSource
   if(cloudPreviewSource&&(!previewSource||cloudPreviewSource.mediaId!==sourceId
-    ||cloudPreviewSource.ownerAssignmentId!==assignmentId
+    ||(curatorGrant?cloudPreviewSource.ownerAssignmentId!==null:cloudPreviewSource.ownerAssignmentId!==assignmentId)
     ||cloudPreviewSource.assignmentIds.length!==1||cloudPreviewSource.assignmentIds[0]!==assignmentId))
     throw Error('assignment.preview_source_invalid')
   if(previewSource&&(!assignmentId||!source||(!cloudPreviewSource&&localSource?.state!=='synced')||!row
@@ -666,27 +666,34 @@ export async function queueContributorCuratorGrant(assignmentId:string,mediaId:s
   if(!invite)throw Error('assignment.capture_role_required')
   await a.verifyAssignmentInvite(invite)
   if(JSON.parse(invite.contract).role!=='contributor')throw Error('assignment.capture_role_required')
-  const receipt=(await a.listAssignmentOperations()).find(x=>{
-    if(x.kind!=='media-submit'||x.state!=='sent')return false
-    try{const p=JSON.parse(x.contract);return p.assignmentId===assignmentId&&p.mediaId===mediaId}catch{return false}
-  })
-  if(!receipt)throw Error('assignment.confirmed_report_required')
-  const parent=(await listOutgoingMediaGrants()).find(x=>x.id===JSON.parse(receipt.contract).mediaGrantId&&x.state==='sent')
-  if(!parent)throw Error('assignment.confirmed_report_required')
-  const p=parseMediaGrantContract(JSON.parse(parent.contract))
-  if(p.version!==2||p.assignmentId!==assignmentId||p.mediaId!==mediaId||p.recipientAccountId!==item.ownerAccountId)
-    throw Error('assignment.confirmed_report_required')
   await pinnedPeer(curatorId)
+  const proof=await jsonApi<{submissionContract:string;submissionSignature:string;parentContract:string;parentSignature:string}>(
+    '/assignments/v1/'+encodeURIComponent(assignmentId)+'/report-source/'+encodeURIComponent(mediaId)+'?curatorId='+encodeURIComponent(curatorId))
   same(session)
-  const limit=Math.min(p.expiresAt,item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity)
-  if(!previewOnly)return queueGrant(mediaId,curatorId,assignmentId,limit,
-    undefined,undefined,false,undefined,undefined,true)
-  const source=(await listLocalMedia()).find(x=>x.mediaId===mediaId&&x.state==='synced')
+  const receipt=JSON.parse(proof.submissionContract)
+  const p=parseMediaGrantContract(JSON.parse(proof.parentContract))
+  const key=await importSpki(session.pkg.accountSpki)
+  if(![1,2,3,4].includes(receipt.version)||receipt.assignmentId!==assignmentId
+    ||receipt.contributorAccountId!==session.accountId||receipt.mediaId!==mediaId
+    ||receipt.mediaGrantId!==p.grantId||receipt.mediaContractHash!==p.mediaContractHash
+    ||p.version!==2||p.ownerAccountId!==session.accountId||p.assignmentId!==assignmentId
+    ||p.mediaId!==mediaId||p.recipientAccountId!==item.ownerAccountId||p.expiresAt<=Date.now()
+    ||!await verify(key,a.mediaSubmissionSigningDomain(receipt.version)+proof.submissionContract,proof.submissionSignature)
+    ||!await verify(key,SCOPED_GRANT_DOMAIN+proof.parentContract,proof.parentSignature))
+    throw Error('assignment.confirmed_report_required')
+  const local=(await listLocalMedia()).find(x=>x.mediaId===mediaId&&x.state==='synced')
+  const cloud=local?undefined:await readCloudMediaGrantSource(mediaId)
+  const source=local??cloud
   if(!source||!['photo','video','audio'].includes(source.mediaType)||source.expiresAt<=Date.now()
+    ||cloud&&(cloud.ownerAssignmentId!==null||cloud.assignmentIds.length!==1||cloud.assignmentIds[0]!==assignmentId)
     ||p.mediaContractHash!==await sha(enc.encode(JSON.stringify(source.contract))))throw Error('assignment.preview_source_invalid')
+  same(session)
+  const limit=Math.min(p.expiresAt,item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt)
+  if(!previewOnly)return queueGrant(mediaId,curatorId,assignmentId,limit,
+    undefined,undefined,false,cloud,undefined,true)
   const image=await (async()=>{
     if(source.mediaType==='audio')return makeAssignmentAudioTile(()=>same(session))
-    const original=await readLocalMedia(mediaId)
+    const original=cloud?await readCloudMedia(mediaId):await readLocalMedia(mediaId)
     return source.mediaType==='video'?makeAssignmentVideoStill(original.blob,()=>same(session)):makeBrowserFolderThumbnail(original.blob,80)
   })()
   const tiny=await stripAssignmentPhotoPreviewMetadata(image)
@@ -697,7 +704,7 @@ export async function queueContributorCuratorGrant(assignmentId:string,mediaId:s
   await flushMediaOutbox()
   same(session)
   return queueGrant(derivative,curatorId,assignmentId,limit,undefined,
-    {mediaId,contractHash:p.mediaContractHash},false,undefined,undefined,true)
+    {mediaId,contractHash:p.mediaContractHash},false,undefined,cloud,true)
 }
 
 export type OwnerReportReview={grantId:string;reviewerAccountId:string;decision:MediaReviewDecision;previewOnly?:true}
