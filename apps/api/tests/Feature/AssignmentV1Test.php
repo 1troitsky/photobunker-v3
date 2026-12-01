@@ -2248,6 +2248,8 @@ final class AssignmentV1Test extends TestCase
             return $m;
         };
         $source=$file();$preview=$file();$other=$file();
+        $sourceExpiry=(int)DB::table('media_files_v1')->where('id',$source['id'])->value('expires_at');
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
         $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
         $this->postJson('/assignments/v1/'.$a->id.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
             'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
@@ -2270,7 +2272,9 @@ final class AssignmentV1Test extends TestCase
         $send([...$grant,'sourceMediaId'=>$other['id'],'sourceContractHash'=>$other['hash']])->assertConflict();
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>65537]);
         $send($grant)->assertConflict();
-        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256]);
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256,'expires_at'=>$sourceExpiry+1]);
+        $send($grant)->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
         $send($grant)->assertCreated();
         $send($grant)->assertOk()->assertJsonPath('unchanged',true);
         $this->as('recipient');

@@ -37,8 +37,13 @@ final class AssignmentPreviewGrant
             &&(int)$preview->plain_bytes>0&&(int)$preview->plain_bytes<=self::MAX_PREVIEW_BYTES
             &&$grant['expiresAt']<=(int)$source->expires_at
             &&$grant['expiresAt']<=(int)$preview->expires_at
+            &&(int)$preview->expires_at<=(int)$source->expires_at
             &&hash_equals($source->contract_hash,$grant['sourceContractHash'])
             &&hash_equals($preview->contract_hash,$grant['mediaContractHash']),$status);
+        // A newly created derivative may not outlive an already signed
+        // assignment cutoff. Later shortened cutoffs still deny grant reads.
+        if($creating)foreach([$a->files_access_until,$a->assignment_access_until] as $cutoff)
+            abort_unless($cutoff===null||(int)$preview->expires_at<=(int)$cutoff,$status);
         $binding=DB::table('assignment_owned_media_v1')->where('media_id',$source->id)
             ->where('assignment_id',$a->id)->where('owner_account_id',$a->owner_account_id)->first();
         abort_unless($binding&&hash_equals($binding->media_contract_hash,$source->contract_hash),$status);

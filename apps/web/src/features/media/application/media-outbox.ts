@@ -96,6 +96,7 @@ export async function enqueueEncryptedMedia(
   assertCurrent:()=>void=()=>{},
   assignmentImport?:OwnerMediaImportIntent,
   assignmentEdit?:OwnerMediaEditIntent,
+  expiresAtLimit?:number,
 ):Promise<string>{
   assertCurrent()
   if([capture,assignmentImport,assignmentEdit].filter(Boolean).length>1)throw Error('assignment.conflicting_source')
@@ -108,7 +109,10 @@ export async function enqueueEncryptedMedia(
   if(replacement&&(!Number.isSafeInteger(replacement.sourceExpiresAt)
     ||replacement.sourceExpiresAt<=createdAt||! /^[a-f0-9]{64}$/.test(replacement.sourceContractHash)))
     throw Error('assignment.invalid_edit_intent')
-  const expiresAt=Math.min(newSignedExpiry(createdAt,session),replacement?.sourceExpiresAt??Number.POSITIVE_INFINITY)
+  if(expiresAtLimit!==undefined&&(!Number.isSafeInteger(expiresAtLimit)||expiresAtLimit<=createdAt))
+    throw Error('media.invalid_expiry_limit')
+  const expiresAt=Math.min(newSignedExpiry(createdAt,session),replacement?.sourceExpiresAt??Number.POSITIVE_INFINITY,
+    expiresAtLimit??Number.POSITIVE_INFINITY)
   const {contract,chunks}=await encryptMediaFile(
     file,session.pkg,expiresAt,()=>same(session),
     privateFields,capture?.startedAt??createdAt)

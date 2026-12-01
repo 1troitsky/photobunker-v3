@@ -465,9 +465,10 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
       const outgoing=(await g.listOutgoingMediaGrants()).find(x=>x.id===result.grantId)!
       return {...result,state:outgoing.state,contract:JSON.parse(outgoing.contract),
         independent:source.contract.wrappedDEK.ciphertext!==preview.contract.wrappedDEK.ciphertext,
+        ttlBounded:preview.expiresAt<=source.expiresAt,
         originalChunk:source.contract.chunks[0]!.chunkId}
     },{id,original,peerId:peer.id})
-    expect(grant).toMatchObject({state:'sent',independent:true,contract:{
+    expect(grant).toMatchObject({state:'sent',independent:true,ttlBounded:true,contract:{
       version:4,scope:'preview_read',sourceMediaId:original,assignmentId:id,
     }})
     expect(grant.mediaId).not.toBe(original)

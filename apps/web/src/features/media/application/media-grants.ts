@@ -296,12 +296,12 @@ export async function queueAssignmentPhotoPreview(
   const tiny=await makeBrowserFolderThumbnail(original.blob,80)
   await assertAssignmentPhotoPreview(tiny)
   same(session)
+  const expiresAtLimit=Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt)
   const mediaId=await enqueueEncryptedMedia(new File([tiny],ASSIGNMENT_PREVIEW_FILENAME,{type:'image/jpeg'}),
-    undefined,{},()=>same(session))
+    undefined,{},()=>same(session),undefined,undefined,expiresAtLimit)
   await flushMediaOutbox()
   same(session)
-  const grantId=await queueGrant(mediaId,recipientAccountId,assignmentId,
-    Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt),
+  const grantId=await queueGrant(mediaId,recipientAccountId,assignmentId,expiresAtLimit,
     undefined,{mediaId:sourceMediaId,contractHash:await sha(enc.encode(JSON.stringify(source.contract)))})
   return {mediaId,grantId}
 }
