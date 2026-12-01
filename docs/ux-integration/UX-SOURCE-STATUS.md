@@ -1,0 +1,34 @@
+# PB3 UX source status — 2026-12-01
+
+**Normative entry point for new development.** This registry supersedes visual precedence statements embedded in the historical `docs/ux/` snapshot. Do not edit or copy historical visual rules over the new Native UI. Preserve the original 117-file snapshot and source-integrity gate. This is a status overlay, not a claim that every screen is implemented or device-tested.
+
+## Active visual baseline — owner approved
+
+[Native UI specification](NATIVE-UI-20261201.md). Exact source HTML, imported without modification from the recovered owner-approved ZIP:
+
+| Screen | Active visual source | Historical source — SUPERSEDED VISUALLY |
+|---|---|---|
+| Assignments | [Native Assignments](native-20261201/PB3-Assignments-Concept-v2.html) | [Fieldwork 5.0](../ux/assignments/v5/README.md), [4.2 archive](../ux/assignments/README.md) |
+| Assignment Editor | [Native Assignment Editor](native-20261201/PB3-Assignment-Editor-Concept.html) | [Editor Media 2.2](../ux/assignments/editor/README.md) |
+| Browser | [Native Browser](native-20261201/PB3-Browser-Concept.html) | [Browser v3](../ux/browser/README.md) |
+| Camera | [Native Camera](native-20261201/PB3-Camera-Concept.html) | [historical Camera](../ux/camera/README.md) |
+| File Viewer (photo reference) | [Native Photo Viewer](native-20261201/PB3-Photo-Viewer-Concept.html) | [File Viewer](../ux/browser/viewer/README.md) |
+| Photo Editor | [Native Photo Editor](native-20261201/PB3-Photo-Editor-Concept.html) | [Photo editor](../ux/browser/editor/README.md), [Media Editor](../ux/browser/media-editor/README.md) for photo visual treatment only |
+| Shared Shell | [Native common system](NATIVE-UI-20261201.md) | [Fieldwork Shell](../ux/UI-SHELL-CONTRACT.md) visual geometry, colors and navigation chrome |
+
+All HTML/CSS/JS and README files under the listed historical screen directories inherit this visual status, not just the standalone HTML. Historical video/audio-specific functional contracts remain applicable where no new design exists.
+
+## Other screens
+
+Contacts/Teams, Notifications, Messages, Settings/Profile, Appearance, Data/Storage, Security/Privacy, Help/Legal and Payments/Checkout inherit the Native system for shared Header/Dock, semantic colors, typography, controls, list/menu/sheet treatments and navigation. Their existing screen-specific functional contracts remain applicable; no separate new owner-approved standalone mock is asserted for them. Welcome, Loader, PIN, authorization error and Public Card remain standalone without authenticated Shell; do not add Dock or regress security boundaries. Their historical functional/structural UX remains applicable unless explicitly superseded. The older `docs/_uiux/` is historical evidence only.
+
+## Assignments — current interaction and policy rules
+
+- List row opens the action menu: Capture, View files, Edit, Archive (or Restore when archived), subject to actual authorization and state. Search, list mode and sorting take effect immediately without Apply/Sync. Compact mode shows only aggregate target progress; do not invent progress without goals.
+- Assignment editing uses General / Files / Participants / Rules, signed verified baseline, local-first outbox, no second save required on reconnect. Keep the approved editor structure and real data; do not add demo controls. Ordinary form save remains the explicit header action in the approved editor, distinct from immediate list preferences.
+- Rules for original retention: preserve originals by default, including legacy signed policies. If editing is forbidden, original-retention options cannot authorize edits. Explicit replacement is restricted to the assignment context and authorized media owner; preserve the prior file until ciphertext and replacement association are durably confirmed. Independent originals, other assignments, grants, public links and other account copies must not be silently deleted or transferred. Keep stable assignment progress/number across revisions. Do not expose an effective delete-original toggle until safe replacement and retry are implemented and verified.
+- Preview-only and transfer rules require actual key and server authorization; no CSS-only restrictions or fake toggles. The outstanding scope is tracked in PR #428.
+
+## Status and verification
+
+Source bytes are owner-approved design, not production acceptance. Existing integration and security checks stay enabled. New Native SHA-256 verification is additive; no changes to the historical source manifest. Runtime/physical iOS acceptance remains separate. No merge or deployment authorized.
