@@ -53,7 +53,7 @@ final class AssignmentGrantScope
         $raw=$assignment->latest_policy_contract??$assignment->contract_json;
         $policy=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         $version=$policy['version']??null;
-        if(!in_array($version,[1,2,3,4,5,6,7,8,9],true))return false;
+        if(!in_array($version,[1,2,3,4,5,6,7,8,9,10],true))return false;
         $media=$policy['allowedMedia']??null;
         return AssignmentContract::allowedMedia($media,$version>=3,$version>=6)
             &&in_array($kind,$media,true);
@@ -65,7 +65,7 @@ final class AssignmentGrantScope
         $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
         $v=$p['version']??null;
         return in_array($v,[1,2,3,4,5,6],true)
-            ||(in_array($v,[7,8,9],true)&&($p['allowImport']??null)===true);
+            ||(in_array($v,[7,8,9,10],true)&&($p['allowImport']??null)===true);
     }
 
     /** A legacy photo's accepted immutable upload contract already binds its capture. */

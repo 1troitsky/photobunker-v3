@@ -13,7 +13,14 @@ final class AssignmentFileAccess
         $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
         $v=$p['version']??null;
         return in_array($v,[1,2,3,4,5,6,7,8],true)
-            ||($v===9&&($p['allowEdit']??null)===true);
+            ||(in_array($v,[9,10],true)&&($p['allowEdit']??null)===true);
+    }
+
+    public static function permitsReplacement(object $assignment):bool
+    {
+        $p=json_decode($assignment->latest_policy_contract??$assignment->contract_json,true,32,JSON_THROW_ON_ERROR);
+        return ($p['version']??null)===10&&($p['replaceOriginal']??null)===true
+            &&self::permitsEdit($assignment)&&in_array('photo',$p['allowedMedia']??[],true);
     }
 
     public static function requireEdit(object $assignment):void

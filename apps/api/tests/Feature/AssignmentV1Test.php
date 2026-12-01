@@ -2135,15 +2135,27 @@ final class AssignmentV1Test extends TestCase
             'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>'photo'];
         $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$base))->assertCreated();
         $replace=function(array $file,array $original)use($base){
+            $current=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
             return $this->signed('owner','pb3.assignment-owned-replace.v1',[
                 ...$base,'source'=>'replace','mediaId'=>$file['id'],'mediaContractHash'=>$file['hash'],
+                'policyRevision'=>(int)$current->policy_revision,'policyHash'=>hash('sha256',$current->latest_policy_contract),
                 'sourceMediaId'=>$original['id'],'sourceContractHash'=>$original['hash'],
             ]);
         };
         $proof=$replace($next,$source);
+        $this->getJson('/assignments/v1/capabilities')->assertOk()->assertJsonPath('ownerPhotoReplacement',false);
         $this->postJson($url.'/owned-media',$proof)->assertConflict(); // operator default off
+        $policy=json_decode($this->signedEditPolicy(true,2)['contract'],true,32,JSON_THROW_ON_ERROR);
+        $policy['version']=10;$policy['replaceOriginal']=true;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$policy))->assertConflict();
         config()->set('media_sync.assignment_replacement_enabled',true);
         config()->set('media_sync.cleanup_enabled',true);
+        $this->getJson('/assignments/v1/capabilities')->assertOk()->assertJsonPath('ownerPhotoReplacement',true);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // old policy keeps originals
+        $bad=$policy;$bad['allowEdit']=false;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$bad))->assertUnprocessable();
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$policy))->assertOk();
+        $proof=$replace($next,$source);
         $this->postJson($url.'/owned-media',$proof)->assertConflict(); // no durable receipt
         $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'active']);
         $this->assertDatabaseCount('media_tombstones_v1',0);

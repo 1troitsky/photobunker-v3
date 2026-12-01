@@ -172,6 +172,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
     Route::get('/{assignmentId}/editor',[AssignmentV1Controller::class,'editor'])
         ->whereUuid('assignmentId')->name('assignments.editor');
     Route::get('/usage',[AssignmentV1Controller::class,'usage']);
+    Route::get('/capabilities',[AssignmentV1Controller::class,'capabilities']);
     Route::post('/',[AssignmentV1Controller::class,'create']);
     Route::get('/invites/received',[AssignmentV1Controller::class,'inbox']);
     Route::post('/{assignmentId}/state',[AssignmentV1Controller::class,'changeState'])->whereUuid('assignmentId');

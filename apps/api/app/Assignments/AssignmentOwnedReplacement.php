@@ -20,6 +20,12 @@ final class AssignmentOwnedReplacement
 
     public function __construct(private readonly MediaLifecycle $lifecycle){}
 
+    public static function enabled():bool
+    {
+        return config('media_sync.assignment_replacement_enabled',false)
+            &&config('media_sync.cleanup_enabled',false);
+    }
+
     public function accept(object $actor,string $assignmentId,array $raw):array
     {
         $c=AssignmentContract::signed($raw['contract'],$raw['signature'],
@@ -56,10 +62,10 @@ final class AssignmentOwnedReplacement
                     &&hash_equals($prior->account_signature,$raw['signature']),409);
                 return [$this->receipt($prior,true),200];
             }
-            abort_unless(config('media_sync.assignment_replacement_enabled',false)
-                &&config('media_sync.cleanup_enabled',false),409,'assignment.replacement_disabled');
+            abort_unless(self::enabled(),409,'assignment.replacement_disabled');
             $now=PhotoSync::nowMs();
             AssignmentFileAccess::requireEdit($a);
+            abort_unless(AssignmentFileAccess::permitsReplacement($a),409,'assignment.replacement_policy_required');
             abort_unless(AssignmentSchedule::permits($a,$now)
                 &&AssignmentGrantScope::permitsMedia($a,'photo'),409);
             $policy=$a->latest_policy_contract??$a->contract_json;
