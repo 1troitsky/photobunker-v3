@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import {useRoute,useRouter} from 'vue-router'
+import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
 import {
@@ -481,13 +482,35 @@ watch(activeSession,(now,previous)=>{
     void reloadTeams()
   }
 })
+let contactsTabMounted=false
+onBeforeRouteLeave((_to,from)=>{
+  dockTabMemory.save('contacts',{route:from.fullPath,query:query.value,teamId:selectedTeamId.value,
+    contactId:selected.value,scrollTop:dockScrollTop()})
+})
 onMounted(()=>{
+  contactsTabMounted=true
   contactsShellActions.value={owner:shellOwner,open:showBlacklist.value,
     toggle:toggleBlacklist}
-  void reload();void reloadTeams()
+  const saved=dockTabMemory.read('contacts'),owner=identity()
+  const state=saved?.route===route.fullPath?saved:undefined
+  if(state)query.value=state.query
+  const loadingContacts=reload(),loadingTeams=reloadTeams()
+  if(state)void Promise.allSettled([loadingContacts,loadingTeams]).then(async()=>{
+    if(!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
+    if(!route.query.teamId&&!selectedTeamId.value&&!selected.value){
+      const team=teams.value.find(row=>row.teamId===state.teamId)
+      const contact=contacts.value.find(row=>row.peerAccountId===state.contactId)
+      if(team)openTeamCard(team)
+      else if(joinedTeams.value.some(row=>row.teamId===state.teamId)&&state.teamId)openJoinedTeam(state.teamId)
+      else if(contact)view(contact)
+    }
+    await nextTick()
+    if(contactsTabMounted&&identity()===owner&&route.fullPath===state.route)restoreDockScroll(state.scrollTop)
+  })
   window.addEventListener('online',handleTeamOnline)
 })
 onUnmounted(()=>{
+  contactsTabMounted=false
   ++mutationRun
   clearContactsShellActions(shellOwner)
   ++run;++teamRun;candidate.value=null;contacts.value=[];blocked.value=[]
