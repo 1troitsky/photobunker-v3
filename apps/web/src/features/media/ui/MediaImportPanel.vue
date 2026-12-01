@@ -18,6 +18,7 @@ import type {
 import { MAX_MEDIA_BYTES,type MediaMetadata,type MediaPrivateFields } from '../domain/media-crypto'
 import type { GPSFix } from '../../photo-sync/domain/capture-metadata'
 import { parseRulesCsv } from '../../assignments/domain/advanced-rules'
+import {enqueueOwnerAssignmentImport,requireOwnerImportPolicy} from '../../assignments/application/owner-import'
 import { enqueueEncryptedImportBatch } from '../application/encrypted-import-batch'
 import { downloadHttpsMedia,MAX_HTTPS_IMPORT_BYTES }
   from '../application/https-link-import'
@@ -26,11 +27,11 @@ import { appendAuthenticatedCatalogPage }
 type DestinationFolder={id:string;label:string}
 const props=withDefaults(defineProps<{
   destinationFolders?:DestinationFolder[];defaultFolderId?:string|null;rootLabel?:string;open?:boolean
-  shareEmbedded?:boolean
+  shareEmbedded?:boolean;assignmentId?:string;assignmentName?:string
 }>(),{destinationFolders:()=>[],defaultFolderId:null,rootLabel:'Все (корень)',open:true,shareEmbedded:true})
 const emit=defineEmits<{
   (event:'catalog-change'):void
-  (event:'media-imported',data:{mediaIds:string[];folderId:string|null;complete:boolean}):void
+  (event:'media-imported',data:{mediaIds:string[];folderId:string|null;complete:boolean;assignmentId?:string}):void
 }>()
 const targetFolder=ref(props.defaultFolderId??'')
 const local=ref<StoredMedia[]>([])
@@ -141,10 +142,15 @@ async function importFiles(
 ):Promise<boolean>{
   if(files.length===0||busy.value)return false
   const identity=activeSession.value
-  const folderId=destinationOverride===undefined
+  const assignmentId=props.assignmentId
+  const folderId=assignmentId?null:destinationOverride===undefined
     ?targetFolder.value||null:destinationOverride
+  const stillCurrent=()=>sameSessionDevice(identity,activeSession.value)&&props.assignmentId===assignmentId
+  const assertCurrent=()=>{if(!stillCurrent())throw Error('identity.changed')}
   busy.value=true;notice.value='';error.value=''
   try{
+    if(assignmentId)await requireOwnerImportPolicy(assignmentId)
+    assertCurrent()
     if(folderId&&!props.destinationFolders.some(item=>item.id===folderId))
       throw Error('browser.folder_missing')
     // One snapshot for the entire selection: typed private values, GPS and
@@ -154,13 +160,13 @@ async function importFiles(
       gps:privateGps.value,tags:parseRulesCsv(privateTags.value,12,48),
     }
     const output=await enqueueEncryptedImportBatch(files,
-      file=>enqueueEncryptedMedia(file,undefined,metadata),
-      ()=>sameSessionDevice(identity,activeSession.value))
-    if(!sameSessionDevice(identity,activeSession.value))return false
+      file=>assignmentId?enqueueOwnerAssignmentImport(assignmentId,file,metadata,assertCurrent)
+        :enqueueEncryptedMedia(file,undefined,metadata,assertCurrent),stillCurrent)
+    if(!stillCurrent())return false
     // The per-file AES-GCM operation is durable already. A failed folder
     // placement must not roll back/delete successful encrypted originals.
     if(output.mediaIds.length){
-      emit('media-imported',{mediaIds:output.mediaIds,folderId,complete:output.failed===0})
+      emit('media-imported',{mediaIds:output.mediaIds,folderId,complete:output.failed===0,...(assignmentId?{assignmentId}:{})})
       // Durable AES-GCM outbox is already committed. Never block a second
       // selection on a secondary, potentially offline catalog refresh.
       void refresh()
@@ -191,6 +197,7 @@ async function importHttpsLink():Promise<void>{
   remoteAbort=abort;remoteBusy.value=true;remoteStage.value='downloading'
   remoteDownloaded.value=0;notice.value='';error.value=''
   try{
+    if(props.assignmentId)await requireOwnerImportPolicy(props.assignmentId)
     const file=await downloadHttpsMedia(
       link,abort.signal,
       ()=>identity===activeSession.value&&!abort.signal.aborted,
@@ -312,7 +319,8 @@ onUnmounted(()=>{
 
 <template>
   <form class="dialog-content" data-testid="media-import-https-form" novalidate @submit.prevent="importHttpsLink">
-    <label class="upload-destination">Папка назначения
+    <p v-if="props.assignmentId" data-testid="assignment-import-destination">{{ t('Задание') }}: {{props.assignmentName||props.assignmentId}}</p>
+    <label v-else class="upload-destination">{{ t('Папка назначения') }}
       <select id="media-import-destination" v-model="targetFolder" data-testid="media-import-destination"
         :aria-label="t('Выбрать папку для загрузки')" :disabled="busy||remoteBusy">
         <option value="">{{props.rootLabel}}</option>
@@ -346,9 +354,7 @@ onUnmounted(()=>{
       <span>{{ t('Могут потребоваться проверки прав, лимитов, шифрования и безопасной серверной загрузки.') }}</span>
       <span>{{ t('На вашем устройстве лимит') }} {{deviceLimitMiB}} {{ t('МиБ на файл. По ссылке —') }} {{linkLimitMiB}} {{ t('МиБ.') }}</span>
     </div>
-    <Teleport defer to="#browser-import-settings">
-      <section class="media-import-tools" data-testid="browser-import-tools">
-        <p v-if="catalogError" role="alert" class="error-text">{{ t(catalogError) }}</p>
+    <Teleport defer to="#browser-import-settings" :disabled="!!props.assignmentId">
     <div class="foundation-card">
       <h3>{{ t('Приватные метаданные импорта') }}</h3>
       <label for="media-import-category">{{ t('Категория') }}</label>
@@ -365,6 +371,10 @@ onUnmounted(()=>{
       <p v-if="gpsError" role="alert" class="error-text">{{ t(gpsError) }}</p>
       <p class="muted">{{ t('Значения шифруются вместе с файлом. После импорта нельзя выдать ключ заданию, если его свежие подписанные требования к метаданным не выполнены.') }}</p>
     </div>
+    </Teleport>
+    <Teleport defer to="#browser-import-settings">
+      <section class="media-import-tools" data-testid="browser-import-tools">
+        <p v-if="catalogError" role="alert" class="error-text">{{ t(catalogError) }}</p>
 <div class="action-row"><button type="button" :disabled="busy||remoteBusy" @click="sync">{{ t('Отправить медиа') }}</button><button type="button" :disabled="busy||remoteBusy" @click="refresh">{{ t('Обновить') }}</button></div>    <h3>{{ t('Зашифровано на этом устройстве') }}</h3>
     <p v-if="!local.length" class="muted">{{ t('Нет импортированных файлов.') }}</p>
     <div v-for="row in local" :key="row.key" class="photo-row">

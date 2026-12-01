@@ -108,7 +108,7 @@ function context(contract:MediaContract,index:number,kind:'data'|'metadata',
     index,kind,plainBytes,
   }))
 }
-function mediaTypeForMime(mime:string):MediaType{
+export function mediaTypeForMime(mime:string):MediaType{
   for(const [kind,formats]of Object.entries(allowed))
     if(formats.includes(mime))return kind as MediaType
   throw Error('media.unsupported_mime')

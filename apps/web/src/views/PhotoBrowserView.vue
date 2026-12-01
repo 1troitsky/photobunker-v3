@@ -206,6 +206,9 @@ const folderBusy=ref(false)
 const canWritePersonalFolders=computed(()=>!!activeSession.value&&folderReady.value
   &&!folderError.value&&!folderBusy.value&&primarySection.value!=='assignments'
   &&archiveTab.value==='all')
+const canImportAssignment=computed(()=>!!activeSession.value&&archiveTab.value==='all'
+  &&currentAssignmentFolder.value?.canImport===true)
+const canUpload=computed(()=>canWritePersonalFolders.value||canImportAssignment.value)
 const folderSyncBusy=ref(false)
 const folderSyncStatus=ref('')
 const mergePlan=ref<FolderConflictPlan|null>(null)
@@ -935,10 +938,11 @@ const catalogAssignmentIds=computed(()=>{
     if(id)scoped.set('media:'+media.mediaId,id)
   }
   for(const media of localMedia.value){
-    if(!media.capture||media.ownerAssignmentState==='conflict'||scoped.has('media:'+media.mediaId))continue
+    const proof=media.assignmentImport??media.capture
+    if(!proof||media.ownerAssignmentState==='conflict'||scoped.has('media:'+media.mediaId))continue
     try{
       // Display classification only; the file reader still verifies its proof.
-      const capture=JSON.parse(media.capture.contract) as {assignmentId?:unknown}
+      const capture=JSON.parse(proof.contract) as {assignmentId?:unknown}
       const id=readAssignmentScope(capture.assignmentId)
       if(id)scoped.set('media:'+media.mediaId,id)
     }catch{ /* Malformed capture data cannot broaden a scoped list. */ }
@@ -1722,12 +1726,20 @@ function selectVisible():void{
   closeBulkActions()
 }
 async function placeImportedMedia(data:{
-  mediaIds:string[];folderId:string|null;complete:boolean
+  mediaIds:string[];folderId:string|null;complete:boolean;assignmentId?:string
 }):Promise<void>{
   const identity=activeSession.value
   if(!identity)return
   if(data.mediaIds.length<1||data.mediaIds.length>20
     ||new Set(data.mediaIds).size!==data.mediaIds.length)return
+  if(data.assignmentId){
+    if(data.assignmentId===assignmentScope.value&&uploadSheetOpen.value&&data.complete){
+      closeUploadPanel()
+      folderNotice.value='Файлы сохранены. Принятие в задание подтверждается отдельно.'
+    }
+    void refresh()
+    return
+  }
   if(data.folderId!==null){
     const keys=data.mediaIds.map(id=>'media:'+id)
     const moved=await changeFolders({kind:'move-files',
@@ -2222,7 +2234,7 @@ function fileShareKeydown(event:KeyboardEvent):void{
   }
 }
 function openUploadPanel():void{
-  if(!canWritePersonalFolders.value)return
+  if(!canUpload.value)return
   createFolderOpen.value=false
   browserSettingsOpen.value=false
   importMounted.value=true
@@ -2297,12 +2309,12 @@ function toggleBatchSelection():void{
     closeFileMenu()
   }
 }
-watch([browserTabActive,activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,selectionMode,primarySection,archiveTab],()=>{
+watch([browserTabActive,activeSession,folderReady,folderError,folderBusy,visible,selectedKeys,selectionMode,primarySection,archiveTab,canUpload],()=>{
   if(!isBrowserActive()){clearBrowserShellActions(browserHeaderOwner);return}
   browserShellActions.value={
     owner:browserHeaderOwner,
     canCreateFolder:canWritePersonalFolders.value,
-    canUpload:canWritePersonalFolders.value,
+    canUpload:canUpload.value,
     canSelect:!!activeSession.value&&folderReady.value
       &&!folderError.value&&!folderBusy.value
       &&(selectionMode.value||visible.value.some(canSelectCatalogItem)),
@@ -3106,6 +3118,8 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
             root-label="Мои фото"
             :destination-folders="importFolderOptions"
             :default-folder-id="selectedFolder"
+            :assignment-id="assignmentScope||undefined"
+            :assignment-name="currentAssignmentFolder?.name"
             :share-embedded="shareMediaId===null"
             @media-imported="placeImportedMedia"
             @catalog-change="refresh"/>

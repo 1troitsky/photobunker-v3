@@ -18,6 +18,9 @@ export type MediaCaptureIntent={
   policyRevision:number;policyHash:string
   mediaType:'photo'|'video'|'audio';startedAt:number;finishedAt:number
 }
+export type OwnerMediaImportIntent={
+  assignmentId:string;ownerAccountId:string;policyRevision:number;policyHash:string;mediaType:MediaType
+}
 export type SignedMediaCapture={
   contract:string;signature:string
 }
@@ -29,6 +32,7 @@ export type StoredMedia={
   state:MediaState;lastError?:string
   contract:MediaContract;signature:string
   capture?:SignedMediaCapture // signed opaque assignment scope, never raw GPS
+  assignmentImport?:SignedMediaCapture // distinct signed import, not capture provenance
   ownerAssignmentState?:MediaState
   ownerAssignmentError?:string
   chunks:StoredMediaChunk[] // each Blob is AES-GCM ciphertext, never raw media
@@ -84,8 +88,10 @@ export async function enqueueEncryptedMedia(
   file:File,capture?:MediaCaptureIntent,privateFields:MediaPrivateFields={},
   // Volatile caller consent/context; throwing aborts the atomic new write.
   assertCurrent:()=>void=()=>{},
+  assignmentImport?:OwnerMediaImportIntent,
 ):Promise<string>{
   assertCurrent()
+  if(capture&&assignmentImport)throw Error('assignment.conflicting_source')
   if(capture&&privateFields.coordinates)throw Error('media.capture_coordinates_invalid')
   const session=requireSession()
   const createdAt=Date.now()
@@ -134,6 +140,23 @@ export async function enqueueEncryptedMedia(
       'pb3.assignment-media-capture.v1\n'+captureContract)
     proof={contract:captureContract,signature:captureSignature}
   }
+  let importProof:SignedMediaCapture|undefined
+  if(assignmentImport){
+    if(assignmentImport.ownerAccountId!==session.accountId
+      ||assignmentImport.mediaType!==contract.mediaType
+      ||!Number.isSafeInteger(assignmentImport.policyRevision)
+      ||assignmentImport.policyRevision<1||assignmentImport.policyRevision>1001
+      ||! /^[a-f0-9]{64}$/.test(assignmentImport.policyHash)
+      ||! /^[a-f0-9-]{36}$/.test(assignmentImport.assignmentId))
+      throw Error('assignment.invalid_import_intent')
+    const claim=JSON.stringify({version:1,assignmentId:assignmentImport.assignmentId,
+      ownerAccountId:session.accountId,source:'import',
+      policyRevision:assignmentImport.policyRevision,policyHash:assignmentImport.policyHash,
+      mediaId:contract.mediaId,mediaContractHash:await sha(new TextEncoder().encode(signed)),
+      mediaType:contract.mediaType})
+    importProof={contract:claim,signature:await sign(await importSigner(session.pkg.accountPkcs8),
+      'pb3.assignment-owned-import.v1\n'+claim)}
+  }
   same(session)
   const stored:StoredMedia={
     key:session.accountId+'/'+contract.mediaId,
@@ -142,7 +165,8 @@ export async function enqueueEncryptedMedia(
     createdAt,expiresAt,mediaType:contract.mediaType,
     plainBytes:contract.plainBytes,
     state:'queued',contract,signature,capture:proof,chunks,
-    ...(capture?.ownerAccountId===session.accountId?{ownerAssignmentState:'queued' as const}:{}),
+    ...(importProof?{assignmentImport:importProof}:{}),
+    ...(importProof||capture?.ownerAccountId===session.accountId?{ownerAssignmentState:'queued' as const}:{}),
   }
   assertCurrent()
   await db.transaction('rw',db.files,async()=>{
@@ -328,11 +352,13 @@ async function flushPass():Promise<void>{
   const synced=await db.files.where('[accountId+state]').equals([session.accountId,'synced']).toArray()
   for(const row of synced){
     if(activeSession.value!==session||!navigator.onLine)return
-    if(!row.capture||row.expiresAt<=Date.now()
+    const proof=row.assignmentImport??row.capture
+    if(!proof||row.expiresAt<=Date.now()
       ||row.ownerAssignmentState==='synced'||row.ownerAssignmentState==='conflict')continue
-    let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string}
-    try{claim=JSON.parse(row.capture.contract)}catch{continue}
-    if(claim.ownerAccountId!==session.accountId||claim.contributorAccountId!==session.accountId)continue
+    let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string;source?:string}
+    try{claim=JSON.parse(proof.contract)}catch{continue}
+    if(claim.ownerAccountId!==session.accountId
+      ||(row.assignmentImport?claim.source!=='import':claim.contributorAccountId!==session.accountId))continue
     const id=claim.assignmentId
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)){
       await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.invalid_capture'})
@@ -341,7 +367,7 @@ async function flushPass():Promise<void>{
     try{
       same(session)
       const ack=await jsonApi<{mediaId:string;assignmentId:string;unchanged:boolean}>(
-        '/assignments/v1/'+encodeURIComponent(id)+'/owned-media','POST',row.capture)
+        '/assignments/v1/'+encodeURIComponent(id)+'/owned-media','POST',proof)
       same(session)
       if(ack.mediaId!==row.mediaId||ack.assignmentId!==id||typeof ack.unchanged!=='boolean')
         throw Error('assignment.invalid_owned_receipt')

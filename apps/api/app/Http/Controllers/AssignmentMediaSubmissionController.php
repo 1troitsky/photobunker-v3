@@ -256,15 +256,29 @@ final class AssignmentMediaSubmissionController extends Controller
         [$actor]=$this->sync->actor($r);
         $raw=P::exact($r->json()->all(),['contract','signature']);
         abort_unless(is_string($raw['contract'])&&is_string($raw['signature']),422);
+        // Imports have a distinct signature domain and no capture-time claim.
+        // Never reinterpret an imported file as a camera capture.
+        $shape=json_decode($raw['contract'],true,32);
+        $import=($shape['source']??null)==='import';
         $c=C::signed($raw['contract'],$raw['signature'],$actor->account_spki,
-            'pb3.assignment-media-capture.v1',[
-                'version','assignmentId','ownerAccountId','contributorAccountId',
-                'policyRevision','policyHash','mediaId','mediaContractHash','mediaType','startedAt','finishedAt',
+            $import?'pb3.assignment-owned-import.v1':'pb3.assignment-media-capture.v1',[
+                'version','assignmentId','ownerAccountId',
+                ...($import?['source']:['contributorAccountId']),
+                'policyRevision','policyHash','mediaId','mediaContractHash','mediaType',
+                ...($import?[]:['startedAt','finishedAt']),
             ]);
-        C::mediaCapture($c,$actor->id,$assignmentId);
+        if($import){
+            abort_unless($c['version']===1&&$c['source']==='import'
+                &&$c['assignmentId']===$assignmentId
+                &&is_int($c['policyRevision'])&&$c['policyRevision']>=1&&$c['policyRevision']<=1001
+                &&in_array($c['mediaType'],['photo','video','audio'],true),422);
+            foreach(['assignmentId','ownerAccountId','mediaId'] as $key)C::uuid($c,$key);
+            foreach(['policyHash','mediaContractHash'] as $key)
+                abort_unless(is_string($c[$key])&&preg_match('/^[a-f0-9]{64}$/D',$c[$key])===1,422);
+        }else C::mediaCapture($c,$actor->id,$assignmentId);
         abort_unless($c['ownerAccountId']===$actor->id,403);
         $hash=hash('sha256',$raw['contract']);
-        return DB::transaction(function()use($actor,$assignmentId,$c,$raw,$hash){
+        return DB::transaction(function()use($actor,$assignmentId,$c,$raw,$hash,$import){
             $a=DB::table('assignment_records_v1')->where('id',$assignmentId)
                 ->where('owner_account_id',$actor->id)->lockForUpdate()->first();
             abort_unless($a,404);
@@ -281,7 +295,8 @@ final class AssignmentMediaSubmissionController extends Controller
             }
             $now=PhotoSync::nowMs();
             abort_unless($a->state==='active'&&R::filesOpen($a,$now)&&S::permits($a,$now)
-                &&S::permits($a,$c['startedAt'])&&S::permits($a,$c['finishedAt'])
+                &&($import?\App\Assignments\AssignmentGrantScope::permitsImport($a)
+                    :(S::permits($a,$c['startedAt'])&&S::permits($a,$c['finishedAt'])))
                 &&\App\Assignments\AssignmentGrantScope::permitsMedia($a,$c['mediaType']),409);
             abort_unless($media->state==='active'&&$media->expires_at>$now
                 &&$media->media_type===$c['mediaType']
@@ -289,7 +304,7 @@ final class AssignmentMediaSubmissionController extends Controller
             abort_if(DB::table('browser_archive_entries_v1')->where('kind','media')
                 ->where('asset_id',$media->id)->whereIn('state',['archived','deleting'])->exists(),409);
             $rev=$c['policyRevision'];
-            abort_unless($rev<=(int)$a->policy_revision,409);
+            abort_unless($import?$rev===(int)$a->policy_revision:$rev<=(int)$a->policy_revision,409);
             $event=$rev===1?null:DB::table('assignment_policy_events_v1')->where('assignment_id',$assignmentId)
                 ->where('to_revision',$rev)->first();
             $policy=$rev===1?$a->contract_json:($event->contract_json??null);
@@ -303,11 +318,13 @@ final class AssignmentMediaSubmissionController extends Controller
             $domain=$rev===1?'pb3.assignment.v1':'pb3.assignment-policy.v'.$v;
             $signature=$rev===1?$a->owner_signature:($event->owner_signature??null);
             abort_unless(is_string($signature)&&P::verify($actor->account_spki,$domain."\n".$policy,$signature),409);
-            $accepted=$rev===1?(int)(strtotime((string)$a->created_at)*1000):(int)$event->occurred_at_ms;
-            $next=DB::table('assignment_policy_events_v1')->where('assignment_id',$assignmentId)
-                ->where('to_revision',$rev+1)->value('occurred_at_ms');
-            abort_unless($accepted>0&&$c['startedAt']>=$accepted-120000
-                &&($next===null||$c['finishedAt']<=(int)$next+120000),409);
+            if(!$import){
+                $accepted=$rev===1?(int)(strtotime((string)$a->created_at)*1000):(int)$event->occurred_at_ms;
+                $next=DB::table('assignment_policy_events_v1')->where('assignment_id',$assignmentId)
+                    ->where('to_revision',$rev+1)->value('occurred_at_ms');
+                abort_unless($accepted>0&&$c['startedAt']>=$accepted-120000
+                    &&($next===null||$c['finishedAt']<=(int)$next+120000),409);
+            }
             DB::table('assignment_owned_media_v1')->insert([
                 'media_id'=>$media->id,'assignment_id'=>$assignmentId,'owner_account_id'=>$actor->id,
                 'media_type'=>$media->media_type,'media_contract_hash'=>$media->contract_hash,
