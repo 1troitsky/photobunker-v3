@@ -190,3 +190,17 @@
   .settings-content { padding:21px 12px 28px }
   .settings-content .page-heading h1 { font-size:26px }
 }
+
+/* Native-like readable settings hierarchy; preserve grouped rows and destinations. */
+.settings-content .page-heading h1 { font-weight:700; letter-spacing:-.035em; }
+.settings-content .row-copy strong { font-size:15px; font-weight:600; line-height:1.3; }
+.settings-content .row-copy small { font-size:12px; line-height:1.35; color:#a5a5a5; }
+.settings-content .settings-list, .settings-content .account-overview { border-radius:12px; }
+.settings-content .account-copy strong { font-size:17px; font-weight:650; }
+.settings-content .settings-row:active, .settings-content .account-overview:active { background:var(--outline); }
+@media (hover:none) {
+  .settings-content .settings-row:hover:not(:active), .settings-content .account-overview:hover:not(:active) { background:var(--surface); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .settings-content .settings-row,.settings-content .account-overview { transition:background-color 120ms ease-out; }
+}
