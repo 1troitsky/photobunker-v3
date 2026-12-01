@@ -2235,26 +2235,38 @@ final class AssignmentV1Test extends TestCase
 
     public function test_owner_assignment_preview_grant_is_source_bound_and_never_exposes_original():void
     {
+        $this->assertAssignmentStillPreview('photo');
+    }
+
+    public function test_owner_assignment_video_still_grant_never_exposes_video_or_audio():void
+    {
+        $this->assertAssignmentStillPreview('video');
+    }
+
+    private function assertAssignmentStillPreview(string $sourceKind):void
+    {
         $this->createAssignment();$invite=$this->invite();$this->accept($invite);
         $this->as('owner');
         $owner=$this->people['owner']['account'];
         $recipient=$this->people['recipient']['account'];
-        $file=function()use($owner){
-            $m=$this->mediaAndGrant('photo');
+        $file=function(string $kind='photo')use($owner){
+            $m=$this->mediaAndGrant($kind);
             DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
             DB::table('media_files_v1')->where('id',$m['id'])->update([
                 'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
             ]);
             return $m;
         };
-        $source=$file();$preview=$file();$other=$file();
+        $source=$file($sourceKind);$preview=$file();$other=$file();
+        if($sourceKind==='video')$this->postJson('/assignments/v1/'.$this->assignmentId.'/policy',
+            $this->signedNumberPolicy(true))->assertOk();
         $sourceExpiry=(int)DB::table('media_files_v1')->where('id',$source['id'])->value('expires_at');
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
         $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
         $this->postJson('/assignments/v1/'.$a->id.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
             'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
-            'policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
-            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>'photo',
+            'policyRevision'=>(int)$a->policy_revision,'policyHash'=>hash('sha256',$a->latest_policy_contract??$a->contract_json),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>$sourceKind,
         ]))->assertCreated();
         $grant=[
             'version'=>4,'grantId'=>(string)Str::uuid(),'mediaId'=>$preview['id'],
@@ -2275,6 +2287,9 @@ final class AssignmentV1Test extends TestCase
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256,'expires_at'=>$sourceExpiry+1]);
         $send($grant)->assertConflict();
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
+        DB::table('media_files_v1')->where('id',$source['id'])->update(['media_type'=>'audio']);
+        $send($grant)->assertUnprocessable();
+        DB::table('media_files_v1')->where('id',$source['id'])->update(['media_type'=>$sourceKind]);
         $send($grant)->assertCreated();
         $send($grant)->assertOk()->assertJsonPath('unchanged',true);
         $this->as('recipient');
@@ -2303,8 +2318,9 @@ final class AssignmentV1Test extends TestCase
             return $this->signed('owner','pb3.assignment-policy.v11',$v9);
         };
         $policyUrl='/assignments/v1/'.$this->assignmentId.'/policy';
-        $this->postJson($policyUrl,$policy('invalid',1))->assertUnprocessable();
-        $this->postJson($policyUrl,$policy('preview',1))->assertOk();
+        $from=(int)$a->policy_revision;
+        $this->postJson($policyUrl,$policy('invalid',$from))->assertUnprocessable();
+        $this->postJson($policyUrl,$policy('preview',$from))->assertOk();
         $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertConflict();
         $personal=[...$full,'version'=>1,'grantId'=>(string)Str::uuid()];
         unset($personal['assignmentId']);
@@ -2313,13 +2329,13 @@ final class AssignmentV1Test extends TestCase
         $this->getJson($url.'/'.$full['grantId'])->assertGone();
         $this->getJson($url.'/'.$grant['grantId'])->assertOk();
         $this->as('owner');
-        $this->postJson($policyUrl,$policy('none',2))->assertOk();
+        $this->postJson($policyUrl,$policy('none',$from+1))->assertOk();
         $send([...$grant,'grantId'=>(string)Str::uuid()])->assertConflict();
         $this->as('recipient');
         $this->getJson($url.'/'.$grant['grantId'])->assertGone();
         $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
         $this->as('owner');
-        $this->postJson($policyUrl,$policy('full',3))->assertOk();
+        $this->postJson($policyUrl,$policy('full',$from+2))->assertOk();
         $this->as('recipient');
         $this->getJson($url.'/'.$full['grantId'])->assertOk();
         $this->getJson($url.'/'.$grant['grantId'])->assertOk();

@@ -81,7 +81,7 @@ final class MediaGrantEffectiveAccess
                 ->where('account_id',$g->owner_account_id)->first();
             abort_if(!$source
                 ||$source->state!=='active'
-                ||$source->media_type!=='photo'
+                ||($v===3?$source->media_type!=='photo':!in_array($source->media_type,['photo','video'],true))
                 ||$source->expires_at<=$now
                 ||!hash_equals($source->contract_hash,
                     $g->source_contract_hash)

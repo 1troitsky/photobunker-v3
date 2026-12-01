@@ -63,7 +63,7 @@ const cloudAllowed=computed(()=>!!cloudSource.value&&(
   cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
     &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
     &&memberModes.value[cloudSource.value.ownerAssignmentId]==='full'))
-const cloudPreviewAllowed=computed(()=>!!cloudSource.value&&cloudSource.value.mediaType==='photo'
+const cloudPreviewAllowed=computed(()=>!!cloudSource.value&&['photo','video'].includes(cloudSource.value.mediaType)
   &&cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
   &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
   &&['full','preview'].includes(memberModes.value[cloudSource.value.ownerAssignmentId]??'none'))
@@ -240,7 +240,7 @@ function ownedAssignmentId(media:StoredMedia):string|null{
   return scopes[0]!
 }
 function previewAssignmentId(media:StoredMedia):string|null{
-  return media.mediaType==='photo'?ownedAssignmentId(media):null
+  return ['photo','video'].includes(media.mediaType)?ownedAssignmentId(media):null
 }
 function fullAllowed(media:StoredMedia):boolean{
   const id=ownedAssignmentId(media)
@@ -638,7 +638,7 @@ onUnmounted(()=>{
         <code>{{cloudSource.mediaType}} · {{cloudSource.mediaId.slice(0,8)}} · {{t('Облако')}}</code>
         <button type="button" :disabled="busy||!cloudAllowed||!activeSession?.online"
           @click="send(cloudSource.mediaId)">Передать медиа</button>
-        <button v-if="cloudSource.ownerAssignmentId&&cloudSource.mediaType==='photo'" type="button"
+        <button v-if="cloudSource.ownerAssignmentId&&['photo','video'].includes(cloudSource.mediaType)" type="button"
           :disabled="busy||!activeSession?.online||!cloudPreviewAllowed" data-testid="media-send-assignment-preview"
           @click="sendAssignmentPreview(cloudSource)">{{t('Передать только превью 80×80')}}</button>
         <p v-if="!cloudAllowed&&!cloudPreviewAllowed" class="muted">{{t('Передача запрещена правилами задания.')}}</p>

@@ -101,3 +101,47 @@ export async function assertAssignmentPhotoPreview(blob:Blob,metadata?:MediaMeta
     }finally{image.onload=null;image.onerror=null;image.src='';URL.revokeObjectURL(url)}
   }
 }
+
+/** Decode one still frame, never play audio or expose the original URL to UI.
+ * The result is subject to the same canonical JPEG validation as photo previews.
+ * Session guard runs before drawing and after encoding; all exits revoke the URL. */
+export async function makeAssignmentVideoStill(source:Blob,guard:()=>void):Promise<Blob>{
+  if(!/^video\/(?:mp4|webm|quicktime)$/.test(source.type)
+    ||source.size<1||source.size>128*1024*1024)invalid()
+  guard()
+  const video=document.createElement('video')
+  video.muted=true;video.playsInline=true;video.preload='auto'
+  const url=URL.createObjectURL(source)
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      let settled=false
+      const finish=(error?:Error)=>{
+        if(settled)return
+        settled=true;clearTimeout(timer)
+        video.onloadeddata=null;video.onerror=null
+        if(error)reject(error);else resolve()
+      }
+      const timer=setTimeout(()=>finish(Error('assignment.preview_invalid')),8000)
+      video.onloadeddata=()=>finish()
+      video.onerror=()=>finish(Error('assignment.preview_invalid'))
+      video.src=url
+    })
+    guard()
+    const width=video.videoWidth,height=video.videoHeight
+    if(width<1||height<1||width>16384||height>16384)invalid()
+    const canvas=document.createElement('canvas')
+    canvas.width=80;canvas.height=80
+    const context=canvas.getContext('2d')
+    if(!context)invalid()
+    const crop=Math.min(width,height)
+    context.drawImage(video,Math.floor((width-crop)/2),Math.floor((height-crop)/2),crop,crop,0,0,80,80)
+    const result=await new Promise<Blob>((resolve,reject)=>{
+      canvas.toBlob(blob=>blob?resolve(blob):reject(Error('assignment.preview_invalid')),'image/jpeg',0.68)
+    })
+    guard()
+    return result
+  }finally{
+    video.onloadeddata=null;video.onerror=null
+    video.removeAttribute('src');video.load();URL.revokeObjectURL(url)
+  }
+}

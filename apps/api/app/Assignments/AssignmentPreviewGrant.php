@@ -7,7 +7,7 @@ use App\Photo\PhotoSync;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Explicit owner-to-accepted-contributor photo preview grant.
+ * Explicit owner-to-accepted-contributor still-image preview grant.
  * An independent encrypted derivative is the only readable asset. No
  * original DEK, original manifest, public access or submission permission.
  * Pixel dimensions are checked by clients, never claimed as server attestation.
@@ -33,7 +33,7 @@ final class AssignmentPreviewGrant
         abort_unless($source->account_id===$a->owner_account_id
             &&$preview->account_id===$a->owner_account_id
             &&$source->id!==$preview->id
-            &&$preview->media_type==='photo'&&$source->media_type==='photo'
+            &&$preview->media_type==='photo'&&in_array($source->media_type,['photo','video'],true)
             &&$preview->state==='active'&&$source->state==='active'
             &&(int)$preview->plain_bytes>0&&(int)$preview->plain_bytes<=self::MAX_PREVIEW_BYTES
             &&$grant['expiresAt']<=(int)$source->expires_at

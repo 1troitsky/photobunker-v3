@@ -12,7 +12,7 @@ import {
 } from '../../sharing/key-directory'
 import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox,readCloudMediaGrantSource,readCloudMedia,type CloudMediaGrantSource} from './media-outbox'
 import {makeBrowserFolderThumbnail} from '../../browser/application/browser-folder-thumbnail'
-import {assertAssignmentPhotoPreview,stripAssignmentPhotoPreviewMetadata,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
+import {assertAssignmentPhotoPreview,stripAssignmentPhotoPreviewMetadata,makeAssignmentVideoStill,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
 import {requireSafeDerivativeCandidate} from './safe-derivatives'
 import type {MediaReceipt} from './media-outbox'
 import {
@@ -204,7 +204,7 @@ async function queueGrant(
     ||cloudPreviewSource.assignmentIds.length!==1||cloudPreviewSource.assignmentIds[0]!==assignmentId))
     throw Error('assignment.preview_source_invalid')
   if(previewSource&&(!assignmentId||!source||(!cloudPreviewSource&&localSource?.state!=='synced')||!row
-    ||source.mediaType!=='photo'||row.mediaType!=='photo'||source.mediaId===row.mediaId
+    ||!['photo','video'].includes(source.mediaType)||row.mediaType!=='photo'||source.mediaId===row.mediaId
     ||row.plainBytes>ASSIGNMENT_PREVIEW_MAX_BYTES
     ||previewSource.contractHash!==await sha(enc.encode(JSON.stringify(source.contract)))))
     throw Error('assignment.preview_source_invalid')
@@ -352,7 +352,7 @@ export async function queueAssignmentPhotoPreview(
   const localSource=local.find(x=>x.mediaId===sourceMediaId)
   const cloudSource=localSource?undefined:await readCloudMediaGrantSource(sourceMediaId)
   const source=localSource??cloudSource
-  if(!source||localSource&&localSource.state!=='synced'||source.mediaType!=='photo'
+  if(!source||localSource&&localSource.state!=='synced'||!['photo','video'].includes(source.mediaType)
     ||source.expiresAt<=Date.now())throw Error('assignment.preview_source_invalid')
   const scope=await import('../../assignments/application/assignment-edit-guard')
   if(localSource&&!scope.assignmentEditScopes(localSource).includes(assignmentId)
@@ -361,7 +361,9 @@ export async function queueAssignmentPhotoPreview(
     throw Error('assignment.preview_source_invalid')
   same(session)
   const original=cloudSource?await readCloudMedia(sourceMediaId):await readLocalMedia(sourceMediaId)
-  const tiny=await stripAssignmentPhotoPreviewMetadata(await makeBrowserFolderThumbnail(original.blob,80))
+  const tiny=await stripAssignmentPhotoPreviewMetadata(source.mediaType==='video'
+    ?await makeAssignmentVideoStill(original.blob,()=>same(session))
+    :await makeBrowserFolderThumbnail(original.blob,80))
   await assertAssignmentPhotoPreview(tiny)
   same(session)
   const expiresAtLimit=Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt)
