@@ -2030,9 +2030,34 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('media_revision_links_v1',1);
         $this->postJson($url.'/policy',$this->signedEditPolicy(true,2))->assertOk();
         $this->postJson('/media/v1/revisions',$blocked)->assertCreated();
+        // An accepted version shares the assignment's restrictions but not
+        // its grants. Generic archive must not silently remove either version.
+        config()->set('browser_archive.write_enabled',true);
+        foreach([$root,$next] as $file){
+            $archive=$this->signed('owner','pb3.browser-archive.v1',[
+                'version'=>1,'accountId'=>$owner,
+                'writerDeviceId'=>$this->people['owner']['device'],
+                'operationId'=>(string)Str::uuid(),'kind'=>'media',
+                'assetId'=>$file['id'],'action'=>'archive','expectedRevision'=>0,
+            ]);
+            $this->postJson('/browser/v1/archive/actions',[
+                'command'=>$archive['contract'],'signature'=>$archive['signature'],
+            ])->assertConflict();
+            $this->assertDatabaseMissing('browser_archive_entries_v1',['asset_id'=>$file['id']]);
+        }
+        $this->assertSame([$this->assignmentId],
+            \App\Assignments\AssignmentFileAccess::mediaScopeIds($owner,[$next['id']]));
+        $this->assertSame([],\App\Assignments\AssignmentFileAccess::mediaScopeIds($owner,[$personalNext['id']]));
         $this->postJson($url.'/policy',$this->signedEditPolicy(false,3))->assertOk();
         $this->postJson('/media/v1/revisions',$blocked)->assertOk()->assertJsonPath('unchanged',true);
         $this->postJson('/media/v1/revisions',$revision('owner',$root,$next,$third,2))->assertConflict();
+        // The restriction must also hold for a mutator given only the new ID.
+        try{
+            \App\Assignments\AssignmentFileAccess::requireMediaEdit($owner,[$next['id']]);
+            $this->fail('linked version must not bypass current assignment policy');
+        }catch(\Symfony\Component\HttpKernel\Exception\HttpException $error){
+            $this->assertSame(409,$error->getStatusCode());
+        }
         $this->assertDatabaseCount('media_revision_links_v1',2);
         $this->assertDatabaseHas('media_files_v1',['id'=>$root['id'],'state'=>'active','contract_hash'=>$root['hash']]);
         $this->assertDatabaseHas('media_files_v1',['id'=>$submitted['id'],'state'=>'active','contract_hash'=>$submitted['hash']]);

@@ -23,18 +23,37 @@ final class AssignmentFileAccess
             &&self::permitsEdit($assignment),409,'assignment.edit_disabled');
     }
 
-    /** The mutation already authenticated and locked the owned media rows.
-     * Check every known assignment scope, including prior revision roots.
-     * No other account's independent originals or unrelated grants change. */
-    public static function requireMediaEdit(string $accountId,array $mediaIds):void
+    /**
+     * Expand only server-accepted, account-signed revision links. An independent
+     * copy is not a linked version and does not acquire an assignment scope.
+     * Scope inheritance here only restricts mutations; it NEVER grants access.
+     */
+    public static function mediaScopeIds(string $accountId,array $mediaIds):array
     {
+        if(!$mediaIds)return [];
+        $roots=DB::table('media_revision_links_v1')->where('account_id',$accountId)
+            ->where(static function($q)use($mediaIds){
+                $q->whereIn('root_media_id',$mediaIds)->orWhereIn('new_media_id',$mediaIds);
+            })->distinct()->pluck('root_media_id')->all();
+        if($roots){
+            $versions=DB::table('media_revision_links_v1')->where('account_id',$accountId)
+                ->whereIn('root_media_id',$roots)->pluck('new_media_id')->all();
+            $mediaIds=array_values(array_unique(array_merge($mediaIds,$roots,$versions)));
+        }
         $owned=DB::table('assignment_owned_media_v1')
             ->where('owner_account_id',$accountId)->whereIn('media_id',$mediaIds)
             ->pluck('assignment_id')->all();
         $submitted=DB::table('assignment_media_submissions_v1')
             ->where('contributor_account_id',$accountId)->whereIn('media_id',$mediaIds)
             ->pluck('assignment_id')->all();
-        $ids=array_values(array_unique(array_merge($owned,$submitted)));
+        return array_values(array_unique(array_merge($owned,$submitted)));
+    }
+
+    /** The authenticated mutator holds its account/asset locks; re-check
+     * each live assignment's policy before editing a linked version. */
+    public static function requireMediaEdit(string $accountId,array $mediaIds):void
+    {
+        $ids=self::mediaScopeIds($accountId,$mediaIds);
         if(!$ids)return;
         $assignments=DB::table('assignment_records_v1')->whereIn('id',$ids)
             ->orderBy('id')->lockForUpdate()->get();
