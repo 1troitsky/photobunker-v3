@@ -593,8 +593,13 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await page.goto('/assignments/'+id+'/edit')
   await edit.getByRole('tab',{name:'Правила',exact:true}).click()
   await expect(edit.locator('[name="allowEdit"]')).toBeChecked()
+  // Save with transport unavailable; automatic reconnect must reconcile
+  // the durable signed edit without another click on Save or refresh.
+  await page.context().setOffline(true)
   await edit.locator('[name="allowEdit"]').uncheck()
   await page.getByTestId('assignment-editor-save').click()
+  await expect(edit.getByText('Подписанное изменение сохранено локально в зашифрованной очереди.',{exact:true})).toBeVisible({timeout:30000})
+  await page.context().setOffline(false)
   await expect(edit.getByText('Изменение подписано и принято сервером.',{exact:true})).toBeVisible({timeout:30000})
   await page.reload()
   await edit.getByRole('tab',{name:'Правила',exact:true}).click()
