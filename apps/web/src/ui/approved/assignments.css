@@ -63,3 +63,18 @@
 .approved-assignments .dialog-heading strong{font-size:20px}
 .approved-assignments .dialog-content>:is(button,a),.approved-assignments .dialog-select,.approved-assignments .dialog-rule,.approved-assignments .dialog-note{font-size:17px}
 .approved-assignments .dialog-content>:is(button,a){min-height:50px;border-radius:16px}
+
+/* Native compact list: one aggregate bar and condensed dates. The signed
+   expiry notices and real capture/catalog actions remain available. */
+.approved-assignments .task-compact{padding:13px 0;gap:8px}
+.approved-assignments .task-compact .task-description{display:none}
+.approved-assignments .task-compact .task-dates{display:flex;flex-wrap:wrap;gap:5px 12px;margin-block:2px}
+.approved-assignments .task-compact .task-dates>div{display:flex;align-items:baseline;gap:4px;flex:0 1 auto;min-width:0;padding:0;background:transparent}
+.approved-assignments .task-compact .task-dates small{font-size:12px}
+.approved-assignments .task-compact .task-dates strong{font-size:13px}
+.approved-assignments .task-compact .task-avatar{width:48px;height:48px;flex-basis:48px}
+.approved-assignments .task-compact .media-summary{margin:0}
+.approved-assignments .task-compact .task-total{margin:0}
+.approved-assignments .task-compact .task-track{height:6px;margin-block:2px}
+.approved-assignments .task-compact .task-actions{margin-top:4px}
+.approved-assignments .dialog-select select{min-height:50px;font-size:17px;border-radius:15px}
