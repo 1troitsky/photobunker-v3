@@ -9,7 +9,7 @@ export async function openBrowserSettings(page:Page):Promise<void>{
   if(await page.getByTestId('browser-import-sheet').isVisible())
     await page.getByTestId('browser-import-sheet-close').click()
   if(!await page.getByTestId('browser-archive-preferences').isVisible())
-    await page.getByTestId('browser-header-settings').click()
+    await clickBrowserHeader(page,'settings')
   await expect(page.getByTestId('browser-archive-preferences')).toBeVisible()
 }
 export async function closeBrowserSettings(page:Page):Promise<void>{
@@ -25,7 +25,7 @@ export async function browserControl(scope:Page|Locator,name:'Синхрониз
     if(uploading)await openImportSheet(page)
     return
   }
-  const page=scope,browser=await page.getByTestId('browser-header-settings').count()>0
+  const page=scope,browser=await page.getByTestId('browser-header-more').count()>0
   if(browser){
     await openBrowserMaintenance(page)
     await page.getByTestId('browser-maintenance').getByRole('button',{name,exact:true}).click()
@@ -58,7 +58,7 @@ export async function exchangeReady(page:Page,timeout=20000):Promise<void>{
   await openBrowserMaintenance(page)
   await expect(page.getByText('Ключ обмена подготовлен')).toBeVisible({timeout})
   await closeBrowserSettings(page)
-  if(uploading)await page.getByTestId('browser-header-upload').click()
+  if(uploading)await clickBrowserHeader(page,'upload')
 }
 export async function openPhotoExchange(page:Page):Promise<void>{
   if(!await page.getByTestId('browser-photo-share-sheet').isVisible())
@@ -71,5 +71,14 @@ export async function browserHeader(page:Page,action:string):Promise<void>{
   if(await page.getByTestId('browser-import-sheet').isVisible())
     await page.getByTestId('browser-import-sheet-close').click()
   await closeBrowserSettings(page)
-  await page.getByTestId('browser-header-'+action).click()
+  await clickBrowserHeader(page,action)
+}
+
+export async function clickBrowserHeader(page:Page,action:string):Promise<void>{
+  const target=page.getByTestId('browser-header-'+action)
+  if(!await target.isVisible()){
+    if(action==='folder'||action==='upload')await page.getByTestId('browser-header-add').click()
+    else if(action==='select'||action==='settings')await page.getByTestId('browser-header-more').click()
+  }
+  await target.click()
 }
