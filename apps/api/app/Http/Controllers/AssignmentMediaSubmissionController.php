@@ -408,8 +408,11 @@ final class AssignmentMediaSubmissionController extends Controller
             ->join('media_recipient_grants_v1 as g','g.id','=','review.grant_id')
             ->join('media_files_v1 as m','m.id','=','g.media_id')
             ->where('review.assignment_id',$a->id)->where('g.assignment_id',$a->id)
-            ->where('g.media_id',$s->media_id)->where('g.owner_account_id',$s->contributor_account_id)
-            ->where('g.media_contract_hash',$s->media_contract_hash)
+            ->where('g.owner_account_id',$s->contributor_account_id)
+            ->where(function($q)use($s){
+                $q->where(function($original)use($s){$original->where('g.media_id',$s->media_id)->where('g.media_contract_hash',$s->media_contract_hash);})
+                    ->orWhere(function($preview)use($s){$preview->where('g.source_media_id',$s->media_id)->where('g.source_contract_hash',$s->media_contract_hash);});
+            })
             ->whereColumn('review.reviewer_account_id','g.recipient_account_id');
         if($after!==null)$q->where('g.id','>',$after);
         $rows=$q->orderBy('g.id')->limit(51)->get(['g.*','m.state as media_state',
@@ -417,7 +420,7 @@ final class AssignmentMediaSubmissionController extends Controller
             'review.contract_json as review_contract','review.reviewer_signature as review_signature']);
         $items=[];
         foreach($rows->take(50) as $g){
-            if((json_decode($g->contract_json,true)['version']??null)!==6)continue;
+            if(!in_array(json_decode($g->contract_json,true)['version']??null,[6,7],true))continue;
             try{\App\Media\MediaGrantEffectiveAccess::requireReadable($g);}
             catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface){continue;}
             $items[]=['grantId'=>$g->id,'grantContract'=>$g->contract_json,'grantSignature'=>$g->account_signature,

@@ -3045,9 +3045,28 @@ final class AssignmentV1Test extends TestCase
         $this->as('outsider');$this->getJson($reviews)->assertNotFound();
         $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(1,'items')
             ->assertJsonPath('items.0.grantContract',$grant['contract'])->assertJsonPath('items.0.contract',$review['contract']);
+        // Independent tiny derivative, not a second submission or original key.
+        $this->as('recipient');
+        $tiny=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$tiny['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$tiny['id'])->update(['expires_at'=>$g['expiresAt']]);
+        $v7=$g;$v7['version']=7;$v7['grantId']=(string)Str::uuid();$v7['mediaId']=$tiny['id'];
+        $v7['mediaContractHash']=$tiny['hash'];$v7['sourceMediaId']=$media['id'];
+        $v7['sourceContractHash']=$media['hash'];$v7['scope']='preview_read';
+        $tinyGrant=$this->signed('recipient','pb3.media-grant.v7',$v7);
+        $this->postJson($url,$tinyGrant)->assertCreated();
+        $this->as('outsider');$this->getJson($url.'/'.$v7['grantId'])->assertOk()->assertJsonPath('mediaId',$tiny['id']);
+        $tinyReview=$this->signed('outsider','pb3.assignment-media-review.v1',[
+            'version'=>1,'grantId'=>$v7['grantId'],'assignmentId'=>$this->assignmentId,
+            'reviewerAccountId'=>$v7['recipientAccountId'],'grantContractHash'=>hash('sha256',$tinyGrant['contract']),
+            'decision'=>'approved',
+        ]);
+        $this->postJson($url.'/'.$v7['grantId'].'/review',$tinyReview)->assertCreated();
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(2,'items');
         DB::table('media_recipient_grants_v1')->where('id',$parent->id)->update(['state'=>'revoked']);
         $this->as('outsider');
         $this->getJson($url.'/'.$g['grantId'])->assertStatus(410);
+        $this->getJson($url.'/'.$v7['grantId'])->assertStatus(410);
         $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(0,'items');
     }
 

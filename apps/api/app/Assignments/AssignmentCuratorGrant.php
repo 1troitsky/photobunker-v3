@@ -11,26 +11,43 @@ use Illuminate\Support\Facades\DB;
  * No owner DEK forwarding and no additional report/progress entry. */
 final class AssignmentCuratorGrant
 {
-    public static function requireEligible(array $grant,object $media,bool $creating):void
+    public static function requireEligible(array $grant,object $media,bool $creating,?object $source=null):void
     {
         $status=$creating?409:410;
+        $preview=($grant['version']??null)===7;
+        abort_unless($preview===($source!==null),$status);
+        $asset=$media;
+        if($preview){
+            abort_unless($source->account_id===$asset->account_id&&$source->id!==$asset->id
+                &&in_array($source->media_type,['photo','video','audio'],true)&&$asset->media_type==='photo'
+                &&$source->state==='active'&&$asset->state==='active'
+                &&(int)$asset->plain_bytes>0&&(int)$asset->plain_bytes<=AssignmentPreviewGrant::MAX_PREVIEW_BYTES
+                &&(int)$asset->expires_at<=(int)$source->expires_at
+                &&$grant['expiresAt']<=(int)$asset->expires_at
+                &&hash_equals($source->contract_hash,$grant['sourceContractHash'])
+                &&hash_equals($asset->contract_hash,$grant['mediaContractHash']),$status);
+            abort_if(AssignmentFileAccess::mediaScopeIds($asset->account_id,[$asset->id])!==[]
+                ||DB::table('safe_assignment_editorial_links_v1')->where('safe_media_id',$asset->id)->exists(),$status);
+            $media=$source;
+        }
         $q=DB::table('assignment_records_v1')->where('id',$grant['assignmentId']);
         if($creating)$q->lockForUpdate();
         $a=$q->first();
         abort_unless($a&&$a->owner_account_id!==$grant['ownerAccountId']
             &&$a->owner_account_id!==$grant['recipientAccountId']
             &&$media->account_id===$grant['ownerAccountId']
-            &&AssignmentRetention::filesOpen($a)&&AssignmentFileAccess::viewMode($a)==='full'
+            &&AssignmentRetention::filesOpen($a)&&($preview?AssignmentFileAccess::viewMode($a)!=='none':AssignmentFileAccess::viewMode($a)==='full')
             &&(!$creating||($a->state==='active'&&AssignmentSchedule::permitsNow($a)
                 &&AssignmentFileAccess::permitsShare($a))),$status);
         abort_unless(AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$grant['ownerAccountId'])==='contributor'
             &&AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$grant['recipientAccountId'])==='curator',$status);
         foreach([$a->files_access_until,$a->assignment_access_until] as $cutoff)
-            abort_unless($cutoff===null||$grant['expiresAt']<=(int)$cutoff,$status);
+            abort_unless($cutoff===null||($grant['expiresAt']<=(int)$cutoff
+                &&(!$preview||!$creating||(int)$asset->expires_at<=(int)$cutoff)),$status);
         $s=DB::table('assignment_media_submissions_v1')->where('assignment_id',$a->id)
             ->where('media_id',$media->id)->where('contributor_account_id',$media->account_id)->first();
         abort_unless($s&&hash_equals($s->media_contract_hash,$media->contract_hash)
-            &&hash_equals($grant['mediaContractHash'],$media->contract_hash),$status);
+            &&hash_equals($preview?$grant['sourceContractHash']:$grant['mediaContractHash'],$media->contract_hash),$status);
         $spki=DB::table('identity_accounts')->where('id',$media->account_id)->where('status','ready')->value('account_spki');
         $signed=json_decode($s->contract_json,true);
         $v=$signed['version']??null;
@@ -48,6 +65,7 @@ final class AssignmentCuratorGrant
                 'm.expires_at as media_expires','m.contract_hash as actual_media_hash')->first();
         abort_unless($parent&&$grant['expiresAt']<=(int)$parent->expires_at
             &&(json_decode($parent->contract_json,true)['version']??null)===2,$status);
+        if($preview&&$creating)abort_unless((int)$asset->expires_at<=(int)$parent->expires_at,$status);
         MediaGrantEffectiveAccess::requireReadable($parent);
     }
 }
