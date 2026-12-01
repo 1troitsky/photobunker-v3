@@ -113,5 +113,5 @@ test('Anonymous public card failure is localized without exposing a file',async(
   await page.goto('/p/nonexistent-localization-test')
   await expect(page.getByRole('heading',{name:'Access closed',exact:true})).toBeVisible()
   await expect(page.getByText('This file is unavailable via the public link.',{exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'Download file',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Download file',exact:true})).toBeDisabled()
 })
