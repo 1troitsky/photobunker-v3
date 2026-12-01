@@ -131,7 +131,7 @@ export type AssignmentParticipant={
   inviteId:string;recipientAccountId:string;role:AssignmentRole
   state:'pending'|'accepted'|'removed';expiresAt:number;expired:boolean
   contract:string;signature:string
-  removalContract?:string|null;removalSignature?:string|null
+  removalContract?:string|null;removalSignature?:string|null;reinvited?:boolean
 }
 type AssignmentParticipantsPage={
   items:AssignmentParticipant[];nextCursor:string|null;serverNowMs:number
@@ -2081,7 +2081,7 @@ export async function reinviteAssignmentMember(assignmentId:string,person:Assign
   const item=await getServerAssignmentForEdit(assignmentId)
   const roster=await listAssignmentParticipants(assignmentId)
   const old=roster.find(x=>x.inviteId===person.inviteId)
-  if(!old||old.state!=='removed'||old.removalContract!==person.removalContract||!old.removalContract
+  if(!old||old.state!=='removed'||old.reinvited||old.removalContract!==person.removalContract||!old.removalContract
     ||roster.some(x=>x.recipientAccountId===old.recipientAccountId&&x.state!=='removed')
     ||item.ownerAccountId!==s.accountId||item.state!=='active'||!assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.reinvite_conflict')
   const peer=await pinnedPeer(old.recipientAccountId)

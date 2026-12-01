@@ -269,6 +269,54 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('assignment_member_removals_v1',1);
     }
 
+    public function test_reinvitation_requires_fresh_consent_and_closes_old_scoped_grants():void
+    {
+        $this->createAssignment();$oldId=$this->invite();$this->accept($oldId);
+        $a='/assignments/v1/'.$this->assignmentId;
+        $old=DB::table('assignment_invites_v1')->where('id',$oldId)->first();
+        $scoped=$this->signedP2PhotoGrantFixture();
+        $independent=$this->mediaAndGrant('photo');
+        $this->as('owner');
+        $remove=$this->signed('owner','pb3.assignment-member-remove.v1',[
+            'version'=>1,'action'=>'remove','operationId'=>(string)Str::uuid(),
+            'assignmentId'=>$this->assignmentId,'inviteId'=>$oldId,
+            'ownerAccountId'=>$old->owner_account_id,'recipientAccountId'=>$old->recipient_account_id,
+        ]);
+        $this->postJson($a.'/invites/'.$oldId.'/remove',$remove)->assertOk();
+        $new=json_decode($old->contract_json,true);$newId=(string)Str::uuid();
+        $new['inviteId']=$newId;$new['role']='viewer';$new['envelope']['iv']=P::encode(random_bytes(12));
+        $invite=$this->signed('owner','pb3.assignment-invite.v1',$new);
+        $payload=['version'=>1,'operationId'=>(string)Str::uuid(),'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$old->owner_account_id,'recipientAccountId'=>$old->recipient_account_id,
+            'previousInviteId'=>$oldId,'previousRemovalHash'=>hash('sha256',$remove['contract']),
+            'newInviteId'=>$newId,'inviteContract'=>$invite['contract'],'inviteSignature'=>$invite['signature']];
+        $proof=$this->signed('owner','pb3.assignment-reinvite.v1',$payload);
+        $url=$a.'/invites/'.$oldId.'/reinvite';
+        $this->postJson($a.'/invites',$invite)->assertConflict();
+        $this->postJson($url,$this->signed('owner','pb3.assignment-reinvite.v1',[...$payload,'previousRemovalHash'=>str_repeat('f',64)]))->assertConflict();
+        $this->as('recipient');$this->postJson($url,$proof)->assertUnauthorized();
+        $this->as('owner');$this->postJson($url,$proof)->assertCreated()->assertJsonPath('inviteId',$newId);
+        $this->postJson($url,$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$scoped['grantId'],'state'=>'revoked']);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$independent['grantId'],'state'=>'active']);
+        $this->as('recipient');
+        $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
+        $this->getJson('/assignments/v1/invites/received')->assertJsonPath('items.0.inviteId',$newId)
+            ->assertJsonPath('items.0.reinviteChain.0.contract',$proof['contract']);
+        $this->postJson($a.'/invites/'.$oldId.'/accept',['contract'=>$old->accepted_contract,'signature'=>$old->accepted_signature])->assertConflict();
+        $consent=['version'=>1,'action'=>'accept','inviteId'=>$newId,'assignmentId'=>$this->assignmentId,
+            'recipientAccountId'=>$old->recipient_account_id,'operationId'=>(string)Str::uuid()];
+        $this->postJson($a.'/invites/'.$newId.'/accept',$this->signed('recipient','pb3.assignment-accept.v1',$consent))->assertConflict();
+        $consent['version']=2;$consent['inviteContractHash']=hash('sha256',$invite['contract']);
+        $this->postJson($a.'/invites/'.$newId.'/accept',$this->signed('recipient','pb3.assignment-accept.v2',$consent))->assertOk();
+        $this->getJson('/assignments/v1')->assertJsonCount(1,'items');
+        $this->getJson('/assignments/v1/invites/removals')->assertJsonPath('items.0.inviteId',$oldId);
+        $this->as('owner');$this->postJson($a.'/invites/'.$oldId.'/remove',$remove)->assertOk();
+        $this->assertDatabaseHas('assignment_invites_v1',['id'=>$newId,'state'=>'accepted']);
+        $this->assertDatabaseHas('assignment_invites_v1',['id'=>$oldId,'state'=>'removed']);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$scoped['grantId'],'state'=>'revoked']);
+    }
+
     public function test_p2_pending_invitation_can_be_cancelled_with_signed_removal():void
     {
         $this->createAssignment();

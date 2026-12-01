@@ -255,7 +255,7 @@ function applySchedule(row:AssignmentListing):void{
 function applyRetention(row:AssignmentListing):void{
   const values=retentionDraftFromListing(row)
   Object.assign(retentionDraft,values)
-  baselineRetention.value=JSON.stringify(values)
+  baselineRetention.value=JSON.stringify(retentionDraft)
   baselineRetentionRevision.value=row.retentionRevision??1
 }
 async function fromRow(row:AssignmentListing,session:NonNullable<typeof activeSession.value>,
@@ -778,7 +778,7 @@ onUnmounted(()=>{
 
 const memberSheet=ref<AssignmentParticipant|null>(null),ownerSheet=ref(false)
 const replacementRole=ref<AssignmentRole>('contributor')
-const mayReinvite=computed(()=>!!memberSheet.value&&memberSheet.value.state==='removed'&&!participants.value.some(p=>p.recipientAccountId===memberSheet.value?.recipientAccountId&&p.state!=='removed'))
+const mayReinvite=computed(()=>!!memberSheet.value&&memberSheet.value.state==='removed'&&!memberSheet.value.reinvited&&!participants.value.some(p=>p.recipientAccountId===memberSheet.value?.recipientAccountId&&p.state!=='removed'))
 async function reinviteMember():Promise<void>{
   const person=memberSheet.value,session=activeSession.value,generation=run
   if(!person||!mayReinvite.value||!session?.online||!owner.value||busy.value||rosterStatus.value!=='ready')return

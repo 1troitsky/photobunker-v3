@@ -1189,6 +1189,7 @@ final class AssignmentV1Controller extends Controller
                 'signature'=>$x->owner_signature,
                 'removalContract'=>$x->removal_contract,
                 'removalSignature'=>$x->removal_signature,
+                'reinvited'=>DB::table('assignment_member_reinvites_v1')->where('previous_invite_id',$x->id)->exists(),
             ])->all(),
             'nextCursor'=>$more?$page->last()->id:null,
             'serverNowMs'=>$now,

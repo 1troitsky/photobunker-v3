@@ -29,10 +29,10 @@ export function retentionDraftFromListing(item:AssignmentListing):RetentionDraft
   return {
     filesEnabled:value.filesAccessUntil!==null,
     filesDate:value.filesAccessUntil===null?'':localDatetime(value.filesAccessUntil),
-    deleteOriginals:value.deleteOriginals,
     assignmentEnabled:value.assignmentAccessUntil!==null,
     assignmentDate:value.assignmentAccessUntil===null
       ?'':localDatetime(value.assignmentAccessUntil),
+    deleteOriginals:value.deleteOriginals,
   }
 }
 export function buildEditorRetention(

@@ -429,6 +429,48 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     await recipient.getByTestId('browser-received-'+newPreview).click({timeout:30000})
     await expect(recipient.getByTestId('received-image')).toBeVisible({timeout:30000})
     await expect(recipient.getByTestId('assignment-curator-review')).toHaveCount(0)
+    // Remove the viewer, cache the signed denial, and reinvite the same
+    // recipient through the Native member sheet under a distinct UUID.
+    const oldInviteId=await recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!.inviteId
+    },assignmentId)
+    await origin.reload()
+    await edit.getByRole('tab',{name:'Участники',exact:true}).click()
+    await member.getByRole('button').click()
+    origin.once('dialog',d=>d.accept())
+    await origin.getByRole('button',{name:'Исключить участника',exact:true}).click()
+    const removed=edit.getByTestId('editor-removed-'+oldInviteId)
+    await expect(removed).toBeVisible({timeout:30000})
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.listAssignmentRemovalNotices()
+      return (await a.listLocallyRevokedAssignmentIds()).has(id)
+    },assignmentId),{timeout:30000}).toBe(true)
+    await removed.getByRole('button').click()
+    await origin.getByTestId('assignment-member-role').selectOption('contributor')
+    origin.once('dialog',d=>d.accept())
+    await origin.getByTestId('assignment-member-reinvite').click()
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const row=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id)
+      return row?{id:row.inviteId,state:row.state,role:row.role}:null
+    },assignmentId),{timeout:30000}).toMatchObject({state:'pending',role:'contributor'})
+    await recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const row=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!
+      if(!(await a.listLocallyRevokedAssignmentIds()).has(id))throw Error('denial cleared before consent')
+      await a.queueAssignmentAcceptance(row);await a.flushAssignmentOutbox()
+    },assignmentId)
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const row=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id)
+      await a.listAssignmentRemovalNotices()
+      const history=await a.listCachedVerifiedAssignmentRemovals()
+      return {id:row?.inviteId,state:row?.state,blocked:(await a.listLocallyRevokedAssignmentIds()).has(id),
+        oldRemoval:history.some(x=>x.verified&&x.proof.assignmentId===id)}
+    },assignmentId),{timeout:30000}).toMatchObject({state:'accepted',blocked:false,oldRemoval:true})
+    await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,newPreview)).toBe(410)
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
 
