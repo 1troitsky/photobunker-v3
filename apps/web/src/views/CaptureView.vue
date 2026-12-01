@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave,useRoute,useRouter } from 'vue-router'
+import {dockTabMemory} from '../ui/fieldwork/dock-tab-memory'
 import {cameraShellActions,clearCameraShellActions}
   from '../features/media/application/camera-shell-actions'
 import { GPS_CAPTURE_MAX_AGE_MS, cameraLocationScope, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
@@ -102,7 +103,8 @@ const visiblePrivateInstructions=computed(()=>{
   return assignmentPrivateScope.value===expected?assignmentPrivate.value:null
 })
 let instructionGeneration=0
-const captureMode=ref<'photo'|'video'|'audio'>('photo')
+const savedCameraTab=dockTabMemory.read('camera')
+const captureMode=ref<'photo'|'video'|'audio'>(savedCameraTab?.route===route.fullPath?savedCameraTab.mode:'photo')
 // Explicit migration path; legacy P1 photo remains the default until P2
 // camera/photo cross-account release is accepted by the product owner.
 const photoStorage=ref<'p1'|'p2'>('p1')
@@ -1471,6 +1473,9 @@ watch(captureMode,()=>{
     cameraWanted=true
     void nextTick().then(startCamera)
   }
+})
+onBeforeRouteLeave((_to,from)=>{
+  dockTabMemory.save('camera',{route:from.fullPath,mode:captureMode.value})
 })
 onUnmounted(()=>{
   gpsAttempt++
