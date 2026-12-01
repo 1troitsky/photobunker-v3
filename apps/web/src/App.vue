@@ -376,11 +376,11 @@ const dock = computed(() => displayedDock.value
       <div class="shell-header-actions viewer-header-actions"
         v-else-if="route.name==='browser-viewer'" data-testid="viewer-shell-actions"
         :aria-label="t('Действия с файлом')">
-        <button type="button" disabled :aria-label="t('Избранное')"
-          :title="t('Синхронизированная E2EE-коллекция Избранное ещё не реализована')">
+        <button type="button" data-testid="viewer-action-share" :aria-label="t('Поделиться')"
+          :disabled="!viewerShellActions?.share" @click="viewerShellActions?.share?.()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
-            <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/>
+            <path d="M12 16V3m-4 4 4-4 4 4M5 11H3v10h18V11h-2"/>
           </svg>
         </button>
         <button type="button" :disabled="!viewerShellActions?.copyPhoto" :aria-label="t('Копировать')"

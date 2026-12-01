@@ -84,6 +84,19 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     },sent.id)
     expect(received).toEqual({name:'CLOUD-ONLY.wav',length:8192,valid:true})
     await recovered.getByTestId('browser-media-share-close').click()
+    // Viewing is an explicit separate action. It may read the original,
+    // unlike the manifest-only Browser share above.
+    await recovered.unroute('**/media/v1/'+mediaId+'/chunks/**')
+    await row.getByTestId('browser-file-menu-toggle').click()
+    await recovered.getByRole('link',{name:'Полный просмотр файла '+mediaId}).click()
+    await expect(recovered.getByTestId('file-viewer-audio')).toBeVisible({timeout:30000})
+    await expect(recovered.getByTestId('viewer-action-share')).toBeEnabled()
+    await recovered.getByTestId('viewer-action-share').click()
+    const viewerShare=recovered.getByTestId('viewer-share-sheet')
+    await expect(viewerShare).toBeVisible()
+    await expect(viewerShare.getByTestId('media-share-panel')).toBeVisible()
+    await recovered.keyboard.press('Escape')
+    await expect(viewerShare).toBeHidden()
 
     // Existing owner-to-member policy must apply to a recovered device
     // exactly as on the capturing device. Never downgrade to a personal v1.
@@ -174,7 +187,11 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
       const s=await import('/src/features/identity/application/session.ts')
       if(!s.activeSession.value?.online)return 'proof_pending'
-      return p.signedViewMode(await a.getServerAssignmentForEdit(id))
+      try{return p.signedViewMode(await a.getServerAssignmentForEdit(id))}
+      catch(error){
+        if(error instanceof Error&&error.message==='assignment.offline')return 'proof_pending'
+        throw error
+      }
     },assignmentId),{timeout:30000}).toBe('preview')
     await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,full.id)).toBe(410)
     await openAssignmentShare()

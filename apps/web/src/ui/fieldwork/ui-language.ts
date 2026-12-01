@@ -23,6 +23,8 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Редактирование файлов": "File editing",
   "Просмотр файлов участниками": "Member file viewing",
   "Соседние файлы": "Adjacent files",
+  "Передача запрещена правилами задания.": "Sharing is prohibited by the assignment policy.",
+  "Подтверждённые файлы": "Confirmed files",
   "Полученные файлы": "Received files",
   "Полученный файл": "Received file",
   "Обновить полученные файлы": "Refresh received files",
