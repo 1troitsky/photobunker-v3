@@ -2440,7 +2440,7 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
     </defs></svg>
     <div class="browser-heading">
       <div class="browser-heading-copy">
-        <h1>Browser</h1>
+        
         <small id="browser-count">{{ headingSummary?.total??0 }} {{ headingSummary?.hasOtherMedia?t('файлов'):t('фото') }} · {{ headingFolderCount }} {{ headingFolderLabel }}</small>
       </div>
       <div v-if="activeSession" class="view-switch"
