@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
 import {saveRecoveryKeyWithSystemDialog} from '../ui/fieldwork/recovery-key-save'
@@ -14,6 +15,7 @@ import {
 
 const router=useRouter()
 const route=useRoute()
+const tabLease=dockTabMemory.lease()
 const showAccess=computed(()=>route.query.section==='access'||route.hash==='#identity-access')
 const generatedKey=ref('')
 const inputKey=ref('')
@@ -53,6 +55,9 @@ function beforeHardExit(event:BeforeUnloadEvent):void{
   event.returnValue=''
 }
 onMounted(()=>{
+  const snapshot=dockTabMemory.take(tabLease,'settingsHome')
+  if(activeSession.value&&!showAccess.value&&snapshot?.route===route.fullPath)
+    void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===snapshot.route)restoreDockScroll(snapshot.scrollTop)})
   void checkPendingRegistration()
   window.addEventListener('beforeunload',beforeHardExit)
 })
@@ -63,7 +68,10 @@ onUnmounted(()=>{
   savedPendingKey.value=''
   inputKey.value=''
 })
-onBeforeRouteLeave(()=>{
+onBeforeRouteLeave((to,from)=>{
+  // AccountView also owns Recovery Key forms: do not KeepAlive this component.
+  if(activeSession.value&&!showAccess.value&&dockTabMemory.isSwitch(from,to))
+    dockTabMemory.save(tabLease,'settingsHome',{route:from.fullPath,scrollTop:dockScrollTop()})
   if(!hasUnfinishedVisibleKey())return true
   return window.confirm(
     'Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. '+
