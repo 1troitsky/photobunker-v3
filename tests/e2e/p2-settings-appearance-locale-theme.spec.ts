@@ -91,7 +91,9 @@ test('English camera settings and Browser import keep user folder names unchange
   const settings=page.getByTestId('camera-settings-panel')
   await expect(settings).toBeVisible()
   await expect(settings.getByText('Camera presets',{exact:true})).toBeVisible()
-  await expect(settings.getByText('Photo quality',{exact:true})).toBeVisible()
+  await expect(settings.getByTestId('camera-photo-quality')).toBeVisible()
+  await expect(settings.locator('label[for="camera-photo-quality"]')).toContainText('Photo quality')
+  await expect(settings.getByTestId('camera-photo-quality').locator('option[value="high"]')).toHaveText('High')
   await settings.getByRole('button',{name:'Close settings',exact:true}).click()
   await dock.locator('a[href="/browser"]').click()
   await expect(page.getByTestId('browser-tab-personal')).toHaveText('My photos')
@@ -104,4 +106,12 @@ test('English camera settings and Browser import keep user folder names unchange
   const upload=page.getByTestId('browser-import-sheet')
   await expect(upload.getByText('Choose files from device',{exact:true})).toBeVisible()
   await expect(upload.getByRole('button',{name:'Import from link',exact:true})).toBeVisible()
+})
+
+
+test('Anonymous public card failure is localized without exposing a file',async({page})=>{
+  await page.goto('/p/nonexistent-localization-test')
+  await expect(page.getByRole('heading',{name:'Access closed',exact:true})).toBeVisible()
+  await expect(page.getByText('This file is unavailable via the public link.',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Download file',exact:true})).toHaveCount(0)
 })
