@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {localText,t} from '../../../ui/fieldwork/ui-language'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {brand} from '../../../config/brand'
 import {
@@ -54,14 +55,14 @@ async function submitPin():Promise<void>{
   try{
     const result=await unlockPinnedDevice(candidate)
     if(pendingPinUnlock.value?.sessionNonce!==attemptNonce)return
-    if(result.status==='invalid')feedback.value='Неверный PIN'
-    else if(result.status==='locked')feedback.value='Вход временно заблокирован'
-    else if(result.status==='clock-rollback')feedback.value='Проверка времени не пройдена'
+    if(result.status==='invalid')feedback.value=localText('Неверный PIN','Incorrect PIN')
+    else if(result.status==='locked')feedback.value=localText('Вход временно заблокирован','Sign-in temporarily locked')
+    else if(result.status==='clock-rollback')feedback.value=localText('Проверка времени не пройдена','Time verification failed')
     else if(result.status==='emergency-intent')
-      feedback.value='Доступ не предоставлен'
+      feedback.value=localText('Доступ не предоставлен','Access denied')
   }catch{
     if(pendingPinUnlock.value?.sessionNonce===attemptNonce)
-      feedback.value='Проверка недоступна. Используйте ключ восстановления.'
+      feedback.value=localText('Проверка недоступна. Используйте ключ восстановления.','Verification is unavailable. Use your recovery key.')
   }finally{
     busy.value=false
   }
@@ -75,7 +76,7 @@ async function recover():Promise<void>{
   try{
     await restoreAccount(key)
   }catch{
-    feedback.value='Восстановление не выполнено. Проверьте ключ и соединение.'
+    feedback.value=localText('Восстановление не выполнено. Проверьте ключ и соединение.','Recovery failed. Check the key and connection.')
   }finally{
     busy.value=false
   }
@@ -103,61 +104,57 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <main class="approved-pin pin-screen" :aria-label="'Блокировка '+brand.name">
+  <main class="approved-pin pin-screen" :aria-label="localText('Блокировка ','Unlock ')+brand.name">
     <section class="pin-container">
       <div class="pin-brand" :aria-label="brand.name">
         <div class="brand-logo" aria-hidden="true">
-<svg viewBox="0 0 72 72" fill="none" aria-hidden="true"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="#18d65c" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="#a9f2b9" stroke-width="2.6" stroke-linecap="round"/></svg>
+<svg viewBox="0 0 72 72" fill="none" aria-hidden="true"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="var(--ui-accent-fill)" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="var(--ui-accent-text)" stroke-width="2.6" stroke-linecap="round"/></svg>
         </div>
         <strong class="brand-title">{{brand.name}}</strong>
       </div>
       <div v-if="mode==='pin' && !identityBootstrapError" class="pin-instructions">
-        <h1>Введите PIN</h1>
-        <div class="pin-indicators" aria-label="Введено цифр">
+        <h1>{{localText('Введите PIN','Enter PIN')}}</h1>
+        <div class="pin-indicators" :aria-label="localText('Введено цифр','Digits entered')">
           <span v-for="index in length" :key="index"
             :class="{filled:index<=entered.length}"
-            :aria-label="index<=entered.length?'Введено':'Пусто'"/>
+            :aria-label="index<=entered.length?localText('Введено','Entered'):localText('Пусто','Empty')"/>
         </div>
         <p id="pin-feedback" class="pin-feedback" role="status" aria-live="polite">
-          {{ props.mutationPending?'Сохраняем защиту…':busy?'Проверка…':feedback }}
+          {{ props.mutationPending?localText('Сохраняем защиту…','Saving protection…'):busy?localText('Проверка…','Verifying…'):feedback }}
         </p>
       </div>
       <div v-else class="pin-instructions pin-recovery">
-        <h1>Восстановление доступа</h1>
-        <p v-if="identityBootstrapError" class="pin-feedback">
-          Локальное состояние недоступно. Доступен только Recovery Key.
-        </p>
+        <h1>{{localText('Восстановление доступа','Recover access')}}</h1>
+        <p v-if="identityBootstrapError" class="pin-feedback">{{localText('Локальное состояние недоступно. Доступен только Recovery Key.','Local state is unavailable. Only the Recovery Key can restore access.')}}</p>
         <label for="pin-recovery-key">Account Recovery Key</label>
         <textarea id="pin-recovery-key" v-model="recoveryKey"
           rows="3" spellcheck="false" autocapitalize="off"
           autocomplete="off" autocorrect="off" :disabled="props.mutationPending||busy"
           placeholder="PB2.…"/>
         <button type="button" class="pin-recovery-submit"
-          :disabled="props.mutationPending||busy||!recoveryKey.trim()" @click="recover">
-          Восстановить аккаунт
-        </button>
+          :disabled="props.mutationPending||busy||!recoveryKey.trim()" @click="recover">{{t('Восстановить аккаунт')}}</button>
         <p id="pin-feedback" class="pin-feedback" role="status" aria-live="polite">
-          {{ props.mutationPending?'Сохраняем защиту…':busy?'Проверка…':feedback }}
+          {{ props.mutationPending?localText('Сохраняем защиту…','Saving protection…'):busy?localText('Проверка…','Verifying…'):feedback }}
         </p>
       </div>
       <div v-if="mode==='pin' && !identityBootstrapError" class="keypad"
-        aria-label="Цифровая клавиатура">
+        :aria-label="localText('Цифровая клавиатура','Numeric keypad')">
         <template v-for="(entry,index) in numbers" :key="index">
           <div v-if="entry===''" class="keypad-spacer" aria-hidden="true"/>
           <button v-else-if="entry==='delete'" type="button"
-            class="digit digit-aux aux" aria-label="Удалить последнюю цифру"
+            class="digit digit-aux aux" :aria-label="localText('Удалить последнюю цифру','Delete last digit')"
             :disabled="props.mutationPending||busy" @click="erase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H21V19H10L3 12Z"/><path d="m13 9 5 6m0-6-5 6"/></svg></button>
           <button v-else type="button" class="digit"
-            :aria-label="'Цифра '+entry" :disabled="props.mutationPending||busy" @click="digit(entry)">
+            :aria-label="localText('Цифра ','Digit ')+entry" :disabled="props.mutationPending||busy" @click="digit(entry)">
             {{ entry }}
           </button>
         </template>
       </div>
       <footer class="pin-foot">
         <button v-if="!identityBootstrapError" type="button" class="pin-recovery-toggle"
-          :aria-label="mode==='pin'?'Восстановить через Recovery Key':'Вернуться к PIN'"
+          :aria-label="mode==='pin'?localText('Восстановить через Recovery Key','Recover using Recovery Key'):localText('Вернуться к PIN','Return to PIN')"
           :disabled="props.mutationPending||busy" @click="toggleRecovery">
-          <span>{{ mode==='pin'&&!feedback?'Защищённый вход':mode==='pin'?'Восстановить через Recovery Key':'Вернуться к PIN' }}</span>
+          <span>{{ mode==='pin'&&!feedback?localText('Защищённый вход','Secure sign-in'):mode==='pin'?localText('Восстановить через Recovery Key','Recover using Recovery Key'):localText('Вернуться к PIN','Return to PIN') }}</span>
         </button>
       </footer>
     </section>
