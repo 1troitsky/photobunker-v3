@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave,useRouter } from 'vue-router'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import {icons} from '../ui/approved/notifications-icons'
 import { notificationShellActions, clearNotificationShellActions } from '../features/notifications/application/notification-shell-actions'
 import { activeSession } from '../features/identity/application/session'
@@ -234,14 +235,27 @@ function browserOnlineAgain():void{
   if(browserOnline.value)wake()
 }
 watch(activeSession,()=>{void reload()})
+let notificationsTabMounted=false
+onBeforeRouteLeave(()=>{
+  dockTabMemory.save('notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
+})
 onMounted(()=>{
-  void reload()
+  notificationsTabMounted=true
+  const saved=dockTabMemory.read('notifications'),owner=scope()
+  if(saved)tab.value=saved.tab
+  void reload().then(async()=>{
+    if(!saved||!notificationsTabMounted||scope()!==owner)return
+    if(saved.expanded&&shown.value.some(row=>row.id===saved.expanded))expanded.value=saved.expanded
+    await nextTick()
+    if(notificationsTabMounted&&scope()===owner)restoreDockScroll(saved.scrollTop)
+  })
   window.addEventListener('offline',browserOffline)
   window.addEventListener('online',browserOnlineAgain)
   window.addEventListener('focus',tickClock)
   clockTimer=setInterval(tickClock,60_000)
 })
 onUnmounted(()=>{
+  notificationsTabMounted=false
   clearNotificationShellActions(headerOwner)
   ++run;rows.value=[];expanded.value=null
   busyOwner='';busyGeneration++;busy.value=false
