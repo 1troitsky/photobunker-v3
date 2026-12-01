@@ -193,3 +193,27 @@ test('Native shared header and dock fit narrow and desktop settings layouts',asy
   await page.getByTestId('settings-native-back').click()
   await expect(page).toHaveURL(/\/settings$/)
 })
+
+
+test('Native settings detail routes use semantic theme text in light and dark',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  const routes=[
+    ['/settings/profile','profile-page','.settings-content'],
+    ['/settings/profile/edit','profile-edit','.settings-content'],
+    ['/settings/security','security-privacy-page','.security-page'],
+    ['/settings/payments','payments-page','.billing-page'],
+    ['/settings/storage','data-storage-page','.storage-view'],
+    ['/settings/help','help-shell-page','.help-center'],
+  ] as const
+  for(const [path,id,selector] of routes){
+    await page.goto(path)
+    await expect(page.getByTestId(id)).toBeVisible()
+    const surface=page.locator(selector)
+    await expect(surface).toBeVisible()
+    for(const [scheme,ink] of [['light','rgb(32, 32, 32)'],['dark','rgb(243, 243, 243)']] as const){
+      await page.emulateMedia({colorScheme:scheme})
+      await expect(page.locator('html')).toHaveAttribute('data-ui-scheme',scheme)
+      await expect(surface).toHaveCSS('color',ink)
+    }
+  }
+})
