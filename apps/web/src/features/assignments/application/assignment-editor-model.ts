@@ -5,7 +5,7 @@ import { parseRulesCsv } from '../domain/advanced-rules'
 
 export type EditorDraft={
   photoGoal:string;videoGoal:string;audioGoal:string
-  video:boolean;audio:boolean
+  photo:boolean;video:boolean;audio:boolean
   photoRequiredCategory:boolean;photoDescriptionMin:number;photoGps:boolean
   videoRequiredCategory:boolean;videoDescriptionMin:number;videoGps:boolean
   audioRequiredCategory:boolean;audioDescriptionMin:number;audioGps:boolean
@@ -14,7 +14,7 @@ export type EditorDraft={
   audioCategories:string;audioTags:string
 }
 export const blankEditorDraft=():EditorDraft=>({
-  photoGoal:'',videoGoal:'',audioGoal:'',video:false,audio:false,
+  photoGoal:'',videoGoal:'',audioGoal:'',photo:true,video:false,audio:false,
   photoRequiredCategory:false,photoDescriptionMin:0,photoGps:false,
   videoRequiredCategory:false,videoDescriptionMin:0,videoGps:false,
   audioRequiredCategory:false,audioDescriptionMin:0,audioGps:false,
@@ -30,18 +30,22 @@ export function editorDraftFromListing(row:AssignmentListing):EditorDraft{
   const pa=signedAdvancedRequirements(row,'photo')
   const va=signedAdvancedRequirements(row,'video')
   const aa=signedAdvancedRequirements(row,'audio')
+  // The Rules tab edits common values. When photo is disabled, use an
+  // enabled kind as the baseline without signing any disabled photo rules.
+  const common=kinds.includes('photo')?photo:kinds.includes('video')?video:audio
+  const commonAdvanced=kinds.includes('photo')?pa:kinds.includes('video')?va:aa
   return {
     photoGoal:goals.photoGoal===null?'':String(goals.photoGoal),
     videoGoal:goals.videoGoal===null?'':String(goals.videoGoal),
     audioGoal:goals.audioGoal===null?'':String(goals.audioGoal),
-    video:kinds.includes('video'),audio:kinds.includes('audio'),
-    photoRequiredCategory:photo.requiredCategory,
-    photoDescriptionMin:photo.descriptionMinLength,photoGps:photo.requiredGps,
+    photo:kinds.includes('photo'),video:kinds.includes('video'),audio:kinds.includes('audio'),
+    photoRequiredCategory:common.requiredCategory,
+    photoDescriptionMin:common.descriptionMinLength,photoGps:common.requiredGps,
     videoRequiredCategory:video.requiredCategory,
     videoDescriptionMin:video.descriptionMinLength,videoGps:video.requiredGps,
     audioRequiredCategory:audio.requiredCategory,
     audioDescriptionMin:audio.descriptionMinLength,audioGps:audio.requiredGps,
-    photoCategories:pa.allowedCategories.join(', '),photoTags:pa.requiredTags.join(', '),
+    photoCategories:commonAdvanced.allowedCategories.join(', '),photoTags:commonAdvanced.requiredTags.join(', '),
     videoCategories:va.allowedCategories.join(', '),videoTags:va.requiredTags.join(', '),
     audioCategories:aa.allowedCategories.join(', '),audioTags:aa.requiredTags.join(', '),
   }
@@ -69,9 +73,10 @@ function advanced(categories:string,tags:string):{
 export function buildEditorPolicy(
   draft:EditorDraft,previous?:EditorDraft,
 ):Parameters<typeof queueAssignmentPolicyChange>[1]{
-  const allowedMedia:AllowedAssignmentMedia=['photo']
+  const allowedMedia:AllowedAssignmentMedia=draft.photo?['photo']:[]
   if(draft.video)allowedMedia.push('video')
   if(draft.audio)allowedMedia.push('audio')
+  if(!allowedMedia.length)throw Error('assignment.invalid_allowed_media')
   function captureFields(kind:'video'|'audio'){
     // A changed field in the shared Rules tab applies to every enabled
     // medium. Keep older per-medium values when the owner leaves it alone.
@@ -93,16 +98,16 @@ export function buildEditorPolicy(
   }
   const video=captureFields('video'),audio=captureFields('audio')
   return {
-    photoGoal:positiveGoal(draft.photoGoal,9999),
+    photoGoal:draft.photo?positiveGoal(draft.photoGoal,9999):null,
     videoGoal:draft.video?positiveGoal(draft.videoGoal,999):null,
     audioGoal:draft.audio?positiveGoal(draft.audioGoal,999):null,
     allowedMedia,
-    requiredCategory:draft.photoRequiredCategory,
-    descriptionMinLength:minLength(draft.photoDescriptionMin),
-    requiredGps:draft.photoGps,
+    requiredCategory:draft.photo&&draft.photoRequiredCategory,
+    descriptionMinLength:draft.photo?minLength(draft.photoDescriptionMin):0,
+    requiredGps:draft.photo&&draft.photoGps,
     videoRequirements:video.requirements,
     audioRequirements:audio.requirements,
-    photoAdvanced:advanced(draft.photoCategories,draft.photoTags),
+    photoAdvanced:draft.photo?advanced(draft.photoCategories,draft.photoTags):{allowedCategories:[],requiredTags:[]},
     videoAdvanced:video.advanced,
     audioAdvanced:audio.advanced,
   }

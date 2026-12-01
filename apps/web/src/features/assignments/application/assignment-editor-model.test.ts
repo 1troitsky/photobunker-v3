@@ -86,6 +86,16 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
       audioAdvanced:{allowedCategories:['Фасад']},
     })
   })
+  it('disables photo independently, signs only enabled kind rules, and rejects empty media',()=>{
+    const previous={...blankEditorDraft(),video:true,photoGoal:'30',photoGps:true}
+    const next={...previous,photo:false,photoCategories:'Report',photoTags:'field'}
+    expect(buildEditorPolicy(next,previous)).toMatchObject({
+      allowedMedia:['video'],photoGoal:null,requiredGps:false,
+      photoAdvanced:{allowedCategories:[],requiredTags:[]},
+      videoAdvanced:{allowedCategories:['Report'],requiredTags:['field']},
+    })
+    expect(()=>buildEditorPolicy({...next,video:false})).toThrow('assignment.invalid_allowed_media')
+  })
   it('validates strict progress, description length and taxonomy prior to signing',()=>{
     const d=blankEditorDraft()
     d.photoGoal='0'

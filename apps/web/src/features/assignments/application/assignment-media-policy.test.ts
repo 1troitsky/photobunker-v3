@@ -46,6 +46,14 @@ describe('P1-13 signed media type policy',()=>{
       }))).toThrow('assignment.invalid_allowed_media')
     }
   })
+  it('v6 allows independent nonempty canonical media choices without changing older policies',()=>{
+    for(const kinds of [['video'],['audio'],['video','audio']]){
+      expect(validAllowedMedia(kinds,true)).toBe(true)
+      expect(validAllowedMedia(kinds)).toBe(false)
+      expect(signedAllowedAssignmentMedia(policy(2,{version:6,allowedMedia:kinds}))).toEqual(kinds)
+    }
+    for(const kinds of [[],['audio','video'],['video','video']])expect(validAllowedMedia(kinds,true)).toBe(false)
+  })
   it('retains required PHOTO metadata flags in v3 without treating them as verified for video',()=>{
     const root=policy(2,{
       version:3,allowedMedia:['photo','video'],

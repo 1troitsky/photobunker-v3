@@ -23,7 +23,7 @@ const teamId=ref(initialTeamId)
 const activeTab=ref<'main'|'files'|'people'|'rules'>('main')
 const publicPolicy=ref(defaultAssignmentPublicPolicy())
 const title=ref(''),instructions=ref(''),photoInstructions=ref(''),goal=ref('')
-const video=ref(false),audio=ref(false),videoGoal=ref(''),audioGoal=ref('')
+const photo=ref(true),video=ref(false),audio=ref(false),videoGoal=ref(''),audioGoal=ref('')
 const videoInstructions=ref(''),audioInstructions=ref('')
 const busy=ref(false),error=ref(''),saved=ref(false)
 const openedAt=ref(Date.now())
@@ -41,6 +41,7 @@ function snapshot():AssignmentCreateDraft{
     instructions:instructions.value,
     photoInstructions:photoInstructions.value,
     goal:goal.value,
+    photo:photo.value,
     video:video.value,
     audio:audio.value,
     videoGoal:videoGoal.value,
@@ -65,7 +66,7 @@ function snapshot():AssignmentCreateDraft{
 const suspended=dockTabMemory.take(tabLease,'assignmentCreate')
 const resume=suspended?.route===route.fullPath?suspended:undefined
 if(resume){
-  teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
+  teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;photo.value=resume.photo??true;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
   activeTab.value=resume.tab;Object.assign(retention,resume.retention)
   void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resume.route)restoreDockScroll(resume.scrollTop)})
 }
@@ -85,7 +86,7 @@ watch(()=>activeSession.value?.accountId,()=>{
   categoryRequired.value=false;categoriesEnabled.value=false;categories.value=''
   tagsEnabled.value=false;tags.value='';descriptionEnabled.value=false;descriptionMin.value=10;gpsRequired.value=false
   title.value='';instructions.value='';photoInstructions.value='';goal.value=''
-  video.value=false;audio.value=false;videoGoal.value='';audioGoal.value=''
+  photo.value=true;video.value=false;audio.value=false;videoGoal.value='';audioGoal.value=''
   videoInstructions.value='';audioInstructions.value='';error.value='';saved.value=false
 })
 onBeforeRouteLeave((to,from)=>{
@@ -95,7 +96,7 @@ onBeforeRouteLeave((to,from)=>{
     dockTabMemory.save(tabLease,'assignmentCreate',snapshot());return true
   }
   dockTabMemory.take(tabLease,'assignmentCreate')
-  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
+  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&photo.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
   &&startsAt.value===localDatetime(openedAt.value)&&!blockBefore.value&&!retention.filesEnabled&&!retention.assignmentEnabled
   &&teamId.value===initialTeamId
   &&JSON.stringify(publicPolicy.value)===JSON.stringify(defaultAssignmentPublicPolicy())
@@ -106,7 +107,8 @@ async function create():Promise<void>{
   if(busy.value||!activeSession.value)return
   error.value=''
   if(!title.value.trim()){activeTab.value='main';error.value='Введите название задания';return}
-  const photoGoal=goal.value===''?null:Number(goal.value)
+  if(!photo.value&&!video.value&&!audio.value){activeTab.value='files';error.value='assignment.invalid_allowed_media';return}
+  const photoGoal=!photo.value||goal.value===''?null:Number(goal.value)
   if(photoGoal!==null&&(!Number.isInteger(photoGoal)||photoGoal<1||photoGoal>9999)){
     activeTab.value='files';error.value='Цель для фото — от 1 до 9999';return
   }
@@ -161,13 +163,14 @@ async function create():Promise<void>{
       :'Проверьте список категорий и тегов. Уберите дубликаты, пустые строки и слишком длинные названия.'
     return
   }
-  const allowedMedia:AllowedAssignmentMedia=['photo']
+  const allowedMedia:AllowedAssignmentMedia=photo.value?['photo']:[]
   if(video.value)allowedMedia.push('video')
   if(audio.value)allowedMedia.push('audio')
   const requirements={requiredCategory:categoryRequired.value,descriptionMinLength:length,requiredGps:gpsRequired.value}
-  const initialPolicy=allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
+  const initialPolicy=!photo.value||allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
     ||photoAdvanced.allowedCategories.length||photoAdvanced.requiredTags.length
-    ?{allowedMedia,...requirements,photoAdvanced,
+    ?{allowedMedia,...(photo.value?requirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false}),
+      photoAdvanced:photo.value?photoAdvanced:{allowedCategories:[],requiredTags:[]},
       ...(video.value?{videoRequirements:requirements,videoAdvanced:photoAdvanced}:{}),
       ...(audio.value?{audioRequirements:requirements,audioAdvanced:photoAdvanced}:{}),
       videoGoal:video.value&&videoGoal.value!==''?Number(videoGoal.value):null,
@@ -186,7 +189,7 @@ async function create():Promise<void>{
 }
 
 const editable=computed(()=>!!activeSession.value),peopleCount=1
-const videoEnabled=video,audioEnabled=audio
+const photoEnabled=photo,videoEnabled=video,audioEnabled=audio
 
 function resetForm():void{void router.push('/assignments')}
 watch(hasFinish,value=>{if(!value){endsAt.value='';blockAfter.value=false}})
@@ -234,11 +237,11 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">
 <div class="form-section"><h2>{{ t('Камера') }}</h2><p class="hint">{{ t('Используются настройки камеры устройства. Индивидуальные пресеты задания пока недоступны.') }}</p><button class="secondary wide" type="button" @click="router.push('/camera')">{{ t('Открыть настройки камеры') }}</button><p class="hint">{{ t('Пресет задаёт параметры съёмки. Разрешённые типы файлов выбираются ниже.') }}</p></div>
 <div class="form-section" id="media-section"><h2>{{ t('Разрешённые типы файлов') }}</h2><p class="hint">{{ t('Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.') }}</p>
-<div class="media-type" data-type="photo"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>{{ t('Фото') }}</strong><small>{{ t('Фотографии и изображения') }}</small></span></span><span class="hint">{{ t('Всегда доступно') }}</span></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно фотографий') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество фото') }}</span><input type="number" name="photoCount" id="assignment-goal" min="1" max="9999" :placeholder="t('Без цели')" v-model="goal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для фото') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="photoShots" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
+<div class="media-type" data-type="photo" :class="{off:!photoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>{{ t('Фото') }}</strong><small>{{ t('Фотографии и изображения') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" :aria-label="t('Фото')" v-model="photo" :disabled="!editable||busy"></label><div class="media-config" v-show="photoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно фотографий') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество фото') }}</span><input type="number" name="photoCount" id="assignment-goal" min="1" max="9999" :placeholder="t('Без цели')" v-model="goal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для фото') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="photoShots" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 <div class="media-type" data-type="video" :class="{off:!videoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>{{ t('Видео') }}</strong><small>{{ t('Видеозаписи объекта') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" id="assignment-create-video" :aria-label="t('Разрешить видео')" v-model="video" :disabled="!editable||busy"></label><div class="media-config" v-show="videoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно видео') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество видео') }}</span><input type="number" name="videoCount" id="assignment-create-video-goal" min="1" max="999" :placeholder="t('Без цели')" v-model="videoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для видео') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="video">{{videoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 <div class="media-type" data-type="audio" :class="{off:!audioEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></svg></span><span><strong>{{ t('Аудио') }}</strong><small>{{ t('Голос и звуковые записи') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowAudio" id="assignment-create-audio" :aria-label="t('Разрешить аудио')" v-model="audio" :disabled="!editable||busy"></label><div class="media-config" v-show="audioEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно аудио') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество аудио') }}</span><input type="number" name="audioCount" id="assignment-create-audio-goal" min="1" max="999" :placeholder="t('Без цели')" v-model="audioGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для аудио') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="audioShots" rows="3" v-model="audioInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="audio">{{audioInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 </div>
-<AssignmentMediaSummary :photo="goal" :video="videoEnabled?videoGoal:null" :audio="audioEnabled?audioGoal:null"/>
+<AssignmentMediaSummary :photo="photoEnabled?goal:null" :video="videoEnabled?videoGoal:null" :audio="audioEnabled?audioGoal:null"/>
 </section>
 <section class="tab-pane" data-pane="participants" v-show="activeTab==='people'"><AssignmentTeamPicker v-model="teamId" :disabled="busy||!activeSession"/><div class="form-section"><div class="section-heading"><h2>{{ t('Участники') }}</h2><small id="people-count">{{peopleCount}}</small></div><div class="people-list" id="people-list"><div class="person-row owner"><span class="person-avatar">{{ t('Вы') }}</span><span class="person-data"><strong>#{{activeSession?.accountId}}</strong><small>{{ t('Владелец') }}</small></span></div></div><p class="hint">{{ t('Сохраните задание, чтобы отправить приглашения участникам.') }}</p><p class="hint">{{ t('Роль и доступ к материалам задаются отдельно. Предпросмотр не расширяет права участника автоматически.') }}</p></div></section>
 <section class="tab-pane" data-pane="rules" v-show="activeTab==='rules'">

@@ -458,13 +458,17 @@ function detachRecordingTrackListeners():void {
   releaseRecordingTrackListeners?.()
   releaseRecordingTrackListeners=null
 }
+const availableCaptureModes=computed(()=>{
+  if(!selectedAssignment.value)return ['photo','video','audio'] as const
+  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
+  return policy?signedAllowedAssignmentMedia(policy):[]
+})
 const canCaptureType=computed(()=>{
   const required=route.query.assignmentId
   if(typeof required==='string'&&required
     &&selectedAssignment.value!==required)return false
   if(!selectedAssignment.value)return true
-  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
-  return !!policy&&signedAllowedAssignmentMedia(policy).includes(captureMode.value)
+  return availableCaptureModes.value.includes(captureMode.value)
 })
 const requiredFields=computed(()=>{
   const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
@@ -1454,6 +1458,10 @@ onMounted(()=>{
     void nextTick().then(startCamera)
   }
 })
+watch(availableCaptureModes,modes=>{
+  if(!modes.includes(captureMode.value)&&modes[0]&&!recording.value&&!busy.value)
+    captureMode.value=modes[0]
+})
 watch(selectedAssignment,()=>{
   captureContextGeneration++
   category.value='';customCategory.value=false;description.value='';privateTags.value=''
@@ -1537,7 +1545,7 @@ onUnmounted(()=>{
 <nav class="approved-camera mode-tabs" :aria-label="t('Режим съёмки')" data-testid="camera-mode-tabs">
   <button v-for="mode in (['photo','video','audio'] as const)" :key="mode" type="button"
     :class="{active:captureMode===mode}" :aria-pressed="captureMode===mode"
-    :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy" @click="captureMode=mode">
+    :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy||!availableCaptureModes.includes(mode)" @click="captureMode=mode">
     {{ mode==='photo'?t('Фото'):mode==='video'?t('Видео'):t('Аудио') }}
   </button>
 </nav>
