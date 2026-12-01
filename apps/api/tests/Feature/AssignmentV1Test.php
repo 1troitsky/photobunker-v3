@@ -593,6 +593,64 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('media_recipient_grants_v1',0);
     }
 
+    public function test_owner_retention_v2_marks_only_eligible_owned_assets_after_deadline():void
+    {
+        $this->createAssignment();$this->accept($this->invite());$this->as('owner');
+        $base='/assignments/v1/'.$this->assignmentId;
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $file=function()use($owner,$a,$base){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $claim=['version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,
+                'source'=>'import','policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
+                'mediaId'=>$m['id'],'mediaContractHash'=>$m['hash'],'mediaType'=>'photo'];
+            $this->postJson($base.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$claim))->assertCreated();
+            return $m;
+        };
+        $eligible=$file();$protected=$file();
+        $participant=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->insert([
+            'id'=>(string)Str::uuid(),'media_id'=>$protected['id'],'owner_account_id'=>$owner,
+            'recipient_account_id'=>$this->people['recipient']['account'],'recipient_key_digest'=>str_repeat('a',64),
+            'media_contract_hash'=>$protected['hash'],'expires_at'=>now()->addDay()->getTimestampMs(),
+            'state'=>'active','contract_hash'=>str_repeat('c',64),'contract_json'=>'{}','account_signature'=>'fixture',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $deadline=\App\Photo\PhotoSync::nowMs()+7200000;
+        $p=json_decode($this->signedRetention(1,null,$deadline,true)['contract'],true);
+        $p['version']=2;$signed=$this->signed('owner','pb3.assignment-retention.v2',$p);
+        $this->postJson($base.'/retention',$signed)->assertConflict();
+        config()->set('assignment_retention.enabled',true);
+        config()->set('assignment_retention.owner_delete_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $this->postJson($base.'/retention',$signed)->assertOk();
+        $this->postJson($base.'/retention',$signed)->assertOk()->assertJsonPath('unchanged',true);
+        $lifecycle=app(\App\Assignments\AssignmentOwnedRetentionDeletion::class);
+        $this->assertSame([],$lifecycle->dueIds(100));
+        $this->travelTo(now()->addHours(2)->addSeconds(1));
+        $this->as('owner');
+        $this->assertContains($eligible['id'],$lifecycle->dueIds(100));
+        $this->assertNotContains($participant['id'],$lifecycle->dueIds(100));
+        $this->assertSame('marked',$lifecycle->mark($eligible['id']));
+        $this->assertSame('preserved_dependencies',$lifecycle->mark($protected['id']));
+        $this->assertSame('absent',$lifecycle->mark($eligible['id']));
+        $this->assertDatabaseHas('media_files_v1',['id'=>$eligible['id'],'state'=>'deleting']);
+        $this->assertDatabaseHas('media_tombstones_v1',['media_id'=>$eligible['id']]);
+        foreach([$protected,$participant] as $m){
+            $this->assertDatabaseHas('media_files_v1',['id'=>$m['id'],'state'=>'active']);
+            $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$m['id']]);
+        }
+        $this->assertSame([],$lifecycle->dueIds(100));
+        $this->getJson($base.'/retention-status')->assertOk()
+            ->assertJsonPath('physicalDeletionConfirmed',false)
+            ->assertJsonPath('ownerDeletion.marked',1)
+            ->assertJsonPath('ownerDeletion.preservedDependencies',1);
+    }
+
     public function test_p1_21_retention_is_signed_and_replay_safe():void
     {
         $this->createAssignment();

@@ -512,14 +512,17 @@ final class AssignmentV1Controller extends Controller
         abort_unless($a,404);
         $t=DB::table('assignment_retention_tombstones_v1')
             ->where('assignment_id',$assignmentId)->first();
+        $counts=DB::table('assignment_owner_delete_events_v1')->where('assignment_id',$assignmentId)
+            ->where('owner_account_id',$actor->id)->groupBy('result')->selectRaw('result,count(*) as n')->pluck('n','result');
         return $this->sync->json([
             'assignmentId'=>$assignmentId,
+            'ownerDeletion'=>['marked'=>(int)($counts['marked']??0),'preservedDependencies'=>(int)($counts['preserved_dependencies']??0)],
             'filesAccessExpired'=>!R::filesOpen($a),
             'assignmentAccessExpired'=>!R::assignmentOpen($a),
             'filesCutoffRecorded'=>$t!==null&&$t->files_marked_at!==null,
             'assignmentCutoffRecorded'=>$t!==null&&$t->assignment_marked_at!==null,
             'physicalDeletionConfirmed'=>false,
-            'physicalStatus'=>'not_authorized',
+            'physicalStatus'=>($counts['marked']??0)>0?'pending_gc_verification':'not_authorized',
         ]);
     }
 

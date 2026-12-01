@@ -57,6 +57,7 @@ final class AssignmentOwnedRetentionDeletion
                 ||($r['assignmentAccessUntil']??null)!==(int)$a->assignment_access_until
                 ||!is_int($r['assignmentAccessUntil'])||$r['assignmentAccessUntil']>PhotoSync::nowMs()
                 ||!hash_equals(hash('sha256',$a->contract_json),(string)($r['rootPolicyHash']??''))
+                ||!is_string($a->latest_retention_signature)
                 ||!P::verify($owner->account_spki,"pb3.assignment-retention.v2\n".$raw,$a->latest_retention_signature))
                 return 'unauthenticated';
             AssignmentRetention::validate($r,$owner->id,$a->id);
