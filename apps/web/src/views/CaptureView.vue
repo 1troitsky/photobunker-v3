@@ -1689,7 +1689,7 @@ onUnmounted(()=>{
           <label class="sheet-field" for="camera-audio-bitrate">{{ t('Качество аудио') }}<select id="camera-audio-bitrate" v-model.number="audioTargetBitrate"
             :disabled="recording||busy" data-testid="camera-audio-bitrate">
             <option v-for="rate in AUDIO_TARGET_BITRATES" :key="rate" :value="rate">
-              {{ rate/1000 }} кбит/с
+              {{ rate/1000 }} {{ t('кбит/с') }}
             </option>
           </select></label>
           <label class="sheet-slider" for="camera-audio-duration"><span class="slider-head">{{ t('Максимальная длительность аудио') }} <strong>{{cameraDurationLabel(audioMaxSeconds)}}</strong></span><input id="camera-audio-duration" v-model.number="audioMaxSeconds"
@@ -1746,8 +1746,8 @@ onUnmounted(()=>{
           <li v-for="draft in localDrafts" :key="draft.recordingId"
             :data-testid="'camera-encrypted-draft-'+draft.recordingId">
             {{ draft.kind==='audio'?t('Аудио'):t('Видео') }} ·
-            {{ draft.chunkCount }} фрагментов ·
-            {{ Math.ceil(draft.plainBytes/1024) }} КиБ ·
+            {{ draft.chunkCount }} {{ t('фрагментов') }} ·
+            {{ Math.ceil(draft.plainBytes/1024) }} {{ t('КиБ') }} ·
             {{ draft.state==='writing'?t('Возможна незавершённая запись в другой вкладке'):draft.state==='interrupted'?t('Прервана'):t('Не отправлена') }}
             <div class="action-row">
               <button v-if="draft.state==='writing'" type="button"
