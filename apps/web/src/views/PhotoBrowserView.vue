@@ -138,7 +138,7 @@ watch(()=>route.query.assignmentId,value=>{
   }
   void refresh()
 })
-const catalogMetadata=ref<Record<string,{name?:string;category?:string;tags?:string[]}>>({})
+const catalogMetadata=ref<Record<string,{name?:string;category?:string;tags?:string[];mime?:string}>>({})
 let metadataEpoch=0
 async function warmCatalogMetadata():Promise<void>{
   if(!isBrowserActive())return
@@ -154,7 +154,7 @@ async function warmCatalogMetadata():Promise<void>{
       if(epoch!==metadataEpoch||activeSession.value!==owner)return
       catalogMetadata.value={...catalogMetadata.value,[item.key]:{
         ...('fileName' in metadata?{name:metadata.fileName as string}:{}),
-        category:metadata.category,tags:metadata.tags,
+        category:metadata.category,tags:metadata.tags,mime:'mime' in metadata&&typeof metadata.mime==='string'?metadata.mime:'image/jpeg',
       }}
     }catch{ /* Failed/unauthorized metadata never becomes a fabricated label. */ }
   }
@@ -167,10 +167,18 @@ const localMedia=ref<StoredMedia[]>([])
 const cloudMedia=ref<CloudMedia[]>([])
 const catalogDisplayMetadata=computed(()=>{
   const names={...catalogMetadata.value}
+  const cloudKeys=new Set([...cloudPhotos.value.map(x=>'photo:'+x.photoId),...cloudMedia.value.map(x=>'media:'+x.mediaId)])
+  for(const row of [...localPhotos.value,...localMedia.value]){
+    const key='photoId' in row?'photo:'+row.photoId:'media:'+row.mediaId
+    const binding=row.assignmentCatalogBinding
+    if(!binding||cloudKeys.has(key)||!assignmentFolders.value.some(x=>x.id===binding.assignmentId&&x.numberFiles&&x.filesOpen))continue
+    const name=assignmentFileName(binding.assignmentId,binding.fileNumber,names[key]?.name,names[key]?.mime)
+    if(name)names[key]={...names[key],name}
+  }
   for(const [prefix,rows] of [['photo:',cloudPhotos.value],['media:',cloudMedia.value]] as const){
     for(const row of rows){
       const key=prefix+('photoId' in row?row.photoId:row.mediaId)
-      const name=assignmentFileName(row.assignmentId,row.assignmentFileNumber,names[key]?.name)
+      const name=assignmentFileName(row.assignmentId,row.assignmentFileNumber,names[key]?.name,names[key]?.mime)
       if(name)names[key]={...names[key],name}
     }
   }
@@ -943,6 +951,8 @@ const catalogAssignmentIds=computed(()=>{
     if(id)scoped.set('photo:'+photo.photoId,id)
   }
   for(const photo of localPhotos.value){
+    const cached=photo.assignmentCatalogBinding
+    if(cached&&!cloudPhotos.value.some(x=>x.photoId===photo.photoId)&&assignmentFolders.value.some(x=>x.id===cached.assignmentId&&x.filesOpen))scoped.set('photo:'+photo.photoId,cached.assignmentId)
     if(photo.capture)scoped.set('photo:'+photo.photoId,photo.capture.assignmentId)
   }
   for(const media of cloudMedia.value){
@@ -950,6 +960,8 @@ const catalogAssignmentIds=computed(()=>{
     if(id)scoped.set('media:'+media.mediaId,id)
   }
   for(const media of localMedia.value){
+    const cached=media.assignmentCatalogBinding
+    if(cached&&!cloudMedia.value.some(x=>x.mediaId===media.mediaId)&&assignmentFolders.value.some(x=>x.id===cached.assignmentId&&x.filesOpen))scoped.set('media:'+media.mediaId,cached.assignmentId)
     const proof=media.assignmentImport??media.capture
     if(!proof||media.ownerAssignmentState==='conflict'||scoped.has('media:'+media.mediaId))continue
     try{

@@ -20,9 +20,9 @@ import type {PublicationSource,PublicPolicyDraft,PublicPolicyField}
   from '../features/media/application/public-card-policy'
 import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type ContentHead}
   from '../features/local-storage/application/private-content-revision'
-import {getCachedAssignmentForEdit,getServerAssignmentForEdit,signedPolicyRequirements,signedAdvancedRequirements,
+import {getCachedAssignmentForEdit,getServerAssignmentForEdit,listCachedAssignmentSnapshots,assignmentFilesOpenAt,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
-import {assignmentFileName} from '../features/assignments/domain/assignment-file-number'
+import {assignmentFileName,signedNumberFiles} from '../features/assignments/domain/assignment-file-number'
 import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
 import {validateAdvancedFields} from '../features/assignments/domain/advanced-rules'
@@ -347,11 +347,16 @@ const notice=ref('')
 const fileUrl=ref('')
 const fileBlob=ref<Blob|null>(null)
 const preview=ref<Preview|null>(null)
+const offlineNumberedAssignments=ref<Set<string>>(new Set())
 const numberedPreviewName=computed(()=>{
   const target=current.value,p=preview.value
   if(!target||!p)return ''
   const row=target.protocol==='photo'?photoCloud.value.find(x=>x.photoId===target.id):mediaCloud.value.find(x=>x.mediaId===target.id)
-  return assignmentFileName(row?.assignmentId,row?.assignmentFileNumber,p.name)??p.name
+  if(row)return assignmentFileName(row.assignmentId,row.assignmentFileNumber,p.name,p.mime)??p.name
+  const local=target.protocol==='photo'?photoLocal.value.find(x=>x.photoId===target.id):mediaLocal.value.find(x=>x.mediaId===target.id)
+  const cached=local?.assignmentCatalogBinding
+  return cached&&offlineNumberedAssignments.value.has(cached.assignmentId)
+    ?assignmentFileName(cached.assignmentId,cached.fileNumber,p.name,p.mime)??p.name:p.name
 })
 const privateCopyDraft=ref<PersonalMediaCopyDraft>({
   name:'',description:'',category:'',tags:[],coordinates:'',
@@ -1564,6 +1569,7 @@ function clearBlob():void{
 }
 function clearIndex():void{
   ++catalogEpoch
+  offlineNumberedAssignments.value=new Set()
   photoLocal.value=[];photoCloud.value=[]
   mediaLocal.value=[];mediaCloud.value=[]
   photoCursor.value=null;mediaCursor.value=null
@@ -1597,6 +1603,9 @@ async function refreshIndex():Promise<void>{
     const [photos,media]=await Promise.all([listLocalPhotos(),listLocalMedia()])
     if(session!==activeSession.value||epoch!==catalogEpoch)return
     photoLocal.value=photos;mediaLocal.value=media
+    const cached=await listCachedAssignmentSnapshots().catch(()=>[])
+    if(session!==activeSession.value||epoch!==catalogEpoch)return
+    offlineNumberedAssignments.value=new Set(cached.filter(row=>assignmentFilesOpenAt(row,Date.now())&&signedNumberFiles(row)).map(row=>row.assignmentId))
     if(!session.online||offline())return
     const [p,m]=await Promise.allSettled([listCloudPhotos(),listCloudMedia()])
     if(session!==activeSession.value||epoch!==catalogEpoch)return
