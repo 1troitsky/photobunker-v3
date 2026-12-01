@@ -65,19 +65,19 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onEscape))
     <div class="profile-narrow">
       <div class="page-heading"><h1>{{ t('Поиск по настройкам') }}</h1></div>
       <p class="result-count" data-testid="settings-search-count">
-        {{query.trim()?'Найдено: '+results.length:'Все разделы настроек'}}
+        {{query.trim()?t('Найдено:')+' '+results.length:t('Все разделы настроек')}}
       </p>
       <div v-if="results.length" class="search-list">
         <template v-for="entry in results" :key="entry.id">
           <RouterLink v-if="entry.to" :to="entry.to" class="search-result"
             :data-testid="'settings-search-result-'+entry.id">
             <span class="row-icon"><SettingsIcon :name="routeIcon(entry.to)"/></span>
-            <span class="result-copy"><strong>{{entry.label}}</strong><small>{{entry.group}} · {{entry.description}}</small></span>
+            <span class="result-copy"><strong>{{t(entry.label)}}</strong><small>{{t(entry.group)}} · {{t(entry.description)}}</small></span>
             <SettingsIcon name="chevron"/>
           </RouterLink>
           <div v-else class="search-result" aria-disabled="true" :data-testid="'settings-search-pending-'+entry.id">
             <span class="row-icon"><SettingsIcon name="user"/></span>
-            <span class="result-copy"><strong>{{entry.label}}</strong><small>{{entry.group}} · {{entry.description}}</small></span>
+            <span class="result-copy"><strong>{{t(entry.label)}}</strong><small>{{t(entry.group)}} · {{t(entry.description)}}</small></span>
           </div>
         </template>
       </div>
