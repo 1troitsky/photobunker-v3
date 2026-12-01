@@ -19,7 +19,7 @@ import {viewerShellActions} from './features/browser/application/viewer-shell-ac
 import {browserShellActions} from './features/browser/application/browser-shell-actions'
 import {cameraShellActions} from './features/media/application/camera-shell-actions'
 import {cameraLocationScope,locationEnabled,startGrantedLocation,stopLocation} from './features/media/application/camera-location'
-import {assignmentShellActions} from './features/assignments/application/assignment-shell-actions'
+import {assignmentShellActions,assignmentEditorShellActions} from './features/assignments/application/assignment-shell-actions'
 import {isDockSectionActive,resolveDockRetap} from './ui/fieldwork/dock-retap'
 import {dockTabMemory} from './ui/fieldwork/dock-tab-memory'
 import {sameSessionDevice} from './features/identity/application/session-device'
@@ -54,6 +54,9 @@ onUnmounted(()=>document.removeEventListener('pointerdown',dismissBrowserMenu,tr
 const nativeViewer=computed(()=>route.name==='browser-viewer'&&!!viewerShellActions.value?.photo)
 const nativePhotoEditor=computed(()=>route.name==='browser-editor'&&!!viewerShellActions.value?.editor?.photoWorkspace)
 const nativeMediaHeader=computed(()=>nativeViewer.value||nativePhotoEditor.value)
+const nativeAssignmentEditor=computed(()=>route.path==='/assignments/new'||route.name==='assignment-edit')
+const assignmentEditorActions=computed(()=>assignmentEditorShellActions.value?.path===route.path?assignmentEditorShellActions.value:null)
+const nativeDetailHeader=computed(()=>nativeMediaHeader.value||nativeAssignmentEditor.value)
 const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser'||route.path==='/camera')
 const assignmentMore=ref(false)
 const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
@@ -254,8 +257,8 @@ const dock = computed(() => displayedDock.value
   <!-- Welcome remains a standalone route once PIN and local bootstrap settle. -->
   <RouterView v-else-if="route.meta?.standalone"/>
   <div v-else class="shell approved-shell">
-    <header class="shell-header app-header" :class="{'native-header':nativeRootHeader||nativeMediaHeader}">
-      <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')">‹</button>
+    <header class="shell-header app-header" :class="{'native-header':nativeRootHeader||nativeDetailHeader}">
+      <button v-if="nativeAssignmentEditor" type="button" class="native-brand" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
       <RouterLink v-if="nativeRootHeader" to="/notifications" class="native-brand shell-status-link" data-testid="shell-status-link"
         :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="brand.name+' · '+(activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта'))">
@@ -267,15 +270,15 @@ const dock = computed(() => displayedDock.value
         @click="nativePhotoEditor?viewerShellActions?.editor?.cancel():router.push('/browser')">
         <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
       </button>
-      <div v-if="nativeMediaHeader" class="native-media-title">
-        <h1 class="native-title">{{ nativePhotoEditor?t('Редактировать фото'):'#'+String(route.params.id).slice(0,8) }}</h1>
+      <div v-if="nativeDetailHeader" class="native-media-title">
+        <h1 class="native-title">{{ nativeAssignmentEditor?(route.path==='/assignments/new'?t('Новое задание'):t('Редактирование задания')):nativePhotoEditor?t('Редактировать фото'):'#'+String(route.params.id).slice(0,8) }}</h1>
         <RouterLink to="/notifications" class="native-media-status shell-status-link" data-testid="shell-status-link"
           :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'" :aria-label="t('Открыть локальные уведомления')">
           <span class="status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>{{ activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта') }}
         </RouterLink>
       </div>
-      <span v-if="!nativeRootHeader&&!nativeMediaHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <RouterLink v-if="!nativeRootHeader&&!nativeMediaHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
+      <span v-if="!nativeRootHeader&&!nativeDetailHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
+      <RouterLink v-if="!nativeRootHeader&&!nativeDetailHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="t('Уведомления аккаунта')">
         <strong>{{ brand.name }}</strong>
@@ -297,8 +300,27 @@ const dock = computed(() => displayedDock.value
           </div>
         </div>
       </div>
-      <div v-else-if="route.path.startsWith('/assignments/')" class="shell-header-actions">
-        <button type="button" :aria-label="t('О редакторе')" :title="t('О редакторе')" @click="assignmentHelp?.showModal()">ⓘ</button>
+      <div v-else-if="nativeAssignmentEditor" class="shell-header-actions" data-testid="assignment-editor-header">
+        <button type="button" class="native-primary primary-save" data-testid="assignment-editor-save"
+          :aria-label="route.path==='/assignments/new'?t('Создать задание'):t('Сохранить изменения')"
+          :title="route.path==='/assignments/new'?t('Создать задание'):t('Сохранить изменения')"
+          :disabled="!assignmentEditorActions?.canSave" :aria-busy="!!assignmentEditorActions?.busy" @click="assignmentEditorActions?.save()">
+          <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+        <div class="assignment-overflow" @keydown.esc.stop="closeAssignmentMore(true)">
+          <button ref="assignmentMoreButton" type="button" data-testid="assignment-editor-more"
+            :aria-label="t('Дополнительные действия')" :aria-expanded="assignmentMore" aria-controls="assignment-editor-menu" @click="assignmentMore=!assignmentMore">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div v-if="assignmentMore" id="assignment-editor-menu" class="native-overflow-panel">
+            <button type="button" :disabled="!assignmentEditorActions?.canSave" @click="closeAssignmentMore(true);assignmentEditorActions?.reset()">
+              <svg viewBox="0 0 24 24"><path d="M4 10h10a6 6 0 0 1 6 6v3M9 5l-5 5 5 5"/></svg>{{ t('Отмена') }}
+            </button>
+            <button type="button" @click="closeAssignmentMore(true);assignmentHelp?.showModal()">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>{{ t('О редакторе') }}
+            </button>
+          </div>
+        </div>
       </div>
       <div class="shell-header-actions notification-header-actions"
         v-else-if="route.path==='/notifications'" data-testid="notifications-header-actions">
