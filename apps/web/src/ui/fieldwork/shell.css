@@ -141,3 +141,64 @@
   }
   @keyframes polish-screen-enter { from { opacity:.9; } to { opacity:1; } }
 }
+
+/* Native UI 2026-12-01 — first production slice. Reuse bounded flex shell
+   so keyboard/safe areas and media geometry remain authoritative. */
+.shell-header.native-header{
+  height:calc(72px + env(safe-area-inset-top,0px));
+  padding:calc(12px + env(safe-area-inset-top,0px)) 14px 10px;
+  gap:10px;position:relative;z-index:5;border-bottom:0;
+  background:var(--ui-bg);
+}
+.native-header .native-brand,.native-header .shell-header-actions button{
+  width:50px;height:50px;flex:0 0 50px;display:grid;place-items:center;
+  border-radius:50%;background:var(--ui-control);color:var(--ui-text);
+  border:1px solid color-mix(in srgb,var(--ui-text) 10%,transparent);
+  box-shadow:inset 0 1px 0 #ffffff0a;position:relative;
+}
+.native-header .native-brand svg,.native-header .shell-header-actions svg{
+  width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.85;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.native-header .native-status-dot{position:absolute;bottom:4px;right:4px;width:8px;height:8px}
+.native-header .native-title{font-size:22px;font-weight:730;letter-spacing:-.65px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.native-header .shell-header-actions{gap:8px;margin-left:0}
+.native-header .shell-header-actions .native-primary{background:var(--ui-accent-fill);color:var(--ui-accent-on);border-color:transparent}
+.native-header .native-primary svg{width:31px;height:31px;stroke-width:2.2}
+.native-header .assignment-overflow{position:relative}
+.native-header .native-overflow-panel{
+  position:absolute;right:0;top:calc(100% + 8px);width:min(290px,calc(100vw - 28px));z-index:51;
+  background:var(--ui-control);border:1px solid color-mix(in srgb,var(--ui-text) 13%,transparent);
+  border-radius:25px;padding:7px;box-shadow:0 12px 38px #0006;
+  background:color-mix(in srgb,var(--ui-control) 90%,transparent);
+  backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px)
+}
+.native-header .native-overflow-panel button{
+  width:100%;height:auto;min-height:54px;border:0;box-shadow:none;background:transparent;border-radius:17px;
+  display:flex;align-items:center;text-align:left;justify-content:flex-start;gap:15px;padding:13px 14px;font-size:17px;font-weight:500;
+}
+.native-header .native-overflow-panel svg{width:24px;height:24px}
+.native-header .native-overflow-panel button:hover:not(:disabled){background:var(--ui-hover)}
+/* The capsule occupies reserved layout space, never covers the scroll area. */
+.shell-dock{
+  flex:0 0 auto;width:min(calc(100% - 28px),550px);margin:0 auto calc(10px + env(safe-area-inset-bottom,0px));
+  height:auto;min-height:78px;padding:5px;gap:2px;border-radius:40px;
+  background:var(--ui-control);background:color-mix(in srgb,var(--ui-control) 90%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-text) 16%,transparent);
+  box-shadow:0 12px 38px #0003,inset 0 1px 0 #ffffff10;
+  backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px);
+}
+.shell-dock a{height:auto;min-height:66px;padding:10px 2px 9px;border-radius:33px;color:var(--ui-text);gap:4px}
+.shell-dock a.active{background:var(--ui-bg);color:var(--ui-accent-text)}
+.shell-dock svg{width:28px;height:28px}
+.shell-dock small{font-size:11.5px;font-weight:600;letter-spacing:-.15px}
+@media(min-width:460px){.shell-dock small{font-size:13px}}
+@media(max-width:375px){
+  .native-header .native-title{font-size:20px}
+  .shell-header.native-header{padding-inline:10px;gap:6px}
+  .native-header .shell-header-actions{gap:5px}
+  .shell-dock small{font-size:11px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .native-header .shell-header-actions button:enabled:active{transform:scale(.96)}
+}
