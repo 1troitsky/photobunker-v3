@@ -1020,7 +1020,7 @@ final class AssignmentV1Controller extends Controller
             DB::table('assignment_invites_v1')->insert([
                 'id'=>$c['inviteId'],'assignment_id'=>$assignmentId,
                 'owner_account_id'=>$actor->id,
-                'recipient_account_id'=>$recipient->id,'role'=>'contributor',
+                'recipient_account_id'=>$recipient->id,'role'=>$c['role'],
                 'recipient_key_digest'=>$c['recipientKeyDigest'],
                 'state'=>'pending','contract_hash'=>$hash,
                 'contract_json'=>$r->json('contract'),

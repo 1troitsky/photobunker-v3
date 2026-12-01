@@ -100,7 +100,7 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('assignment_records_v1',$expectedTotal);
     }
 
-    private function invite():string
+    private function invite(string $role='contributor'):string
     {
         $this->as('owner');
         $recipient=$this->people['recipient'];
@@ -116,7 +116,7 @@ final class AssignmentV1Test extends TestCase
             'version'=>1,'inviteId'=>$id,'assignmentId'=>$this->assignmentId,
             'ownerAccountId'=>$this->people['owner']['account'],
             'recipientAccountId'=>$recipient['account'],
-            'recipientKeyDigest'=>$directoryHash,'role'=>'contributor',
+            'recipientKeyDigest'=>$directoryHash,'role'=>$role,
             'expiresAt'=>now()->addDay()->getTimestampMs(),
             'envelope'=>[
                 'ephemeralSpki'=>$this->people['owner']['spki'],
@@ -2248,9 +2248,22 @@ final class AssignmentV1Test extends TestCase
         $this->assertAssignmentStillPreview('audio');
     }
 
-    private function assertAssignmentStillPreview(string $sourceKind):void
+    public function test_viewer_can_receive_explicit_preview_but_cannot_submit():void
     {
-        $this->createAssignment();$invite=$this->invite();$this->accept($invite);
+        $this->assertAssignmentStillPreview('photo','viewer');
+    }
+
+    private function assertAssignmentStillPreview(string $sourceKind,string $role='contributor'):void
+    {
+        $this->createAssignment();$invite=$this->invite($role);$this->accept($invite);
+        if($role==='viewer'){
+            $this->as('recipient');
+            $this->getJson('/assignments/v1')->assertOk()->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+            $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role','viewer');
+            $asset=$this->mediaAndGrant('photo');
+            $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',
+                $this->signedMediaSubmit($asset,'photo'))->assertForbidden();
+        }
         $this->as('owner');
         $owner=$this->people['owner']['account'];
         $recipient=$this->people['recipient']['account'];

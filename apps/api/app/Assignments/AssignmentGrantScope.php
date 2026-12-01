@@ -130,6 +130,32 @@ final class AssignmentGrantScope
         return $inviteId;
     }
 
+    /** Viewing is not submission authority. Verify the signed invite role
+     * before admitting a read-only member to an explicit owner grant. */
+    public static function requireViewingMember(string $assignmentId,string $ownerId,string $recipientId):void
+    {
+        $invite=DB::table('assignment_invites_v1 as i')
+            ->where('i.assignment_id',$assignmentId)->where('i.owner_account_id',$ownerId)
+            ->where('i.recipient_account_id',$recipientId)->where('i.state','accepted')
+            ->whereIn('i.role',['contributor','viewer'])
+            ->whereNotExists(static function($rev){
+                $rev->selectRaw('1')->from('assignment_member_removals_v1 as rm')
+                    ->whereColumn('rm.invite_id','i.id');
+            })->first();
+        abort_unless($invite,410);
+        $spki=DB::table('identity_accounts')->where('id',$ownerId)->where('status','ready')->value('account_spki');
+        try{$signed=json_decode($invite->contract_json,true,32,JSON_THROW_ON_ERROR);}
+        catch(\Throwable){abort(410);}
+        abort_unless(is_string($spki)&&($signed['version']??null)===1
+            &&($signed['role']??null)===$invite->role
+            &&($signed['inviteId']??null)===$invite->id
+            &&($signed['assignmentId']??null)===$assignmentId
+            &&($signed['ownerAccountId']??null)===$ownerId
+            &&($signed['recipientAccountId']??null)===$recipientId
+            &&hash_equals($invite->contract_hash,hash('sha256',$invite->contract_json))
+            &&P::verify($spki,"pb3.assignment-invite.v1\n".$invite->contract_json,$invite->owner_signature),410);
+    }
+
     public static function requireReadable(?string $assignmentId):void
     {
         if($assignmentId===null)return; // independent signed v1 grant

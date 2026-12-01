@@ -275,7 +275,7 @@ final class AssignmentContract
     public static function invite(array $d,string $owner,string $assignment):void
     {
         abort_unless($d['version']===1&&$d['ownerAccountId']===$owner
-          &&$d['assignmentId']===$assignment&&$d['role']==='contributor',422);
+          &&$d['assignmentId']===$assignment&&in_array($d['role'],['contributor','viewer'],true),422);
         foreach(['inviteId','assignmentId','ownerAccountId','recipientAccountId'] as $key)
             self::uuid($d,$key);
         abort_unless($owner!==$d['recipientAccountId'],422);

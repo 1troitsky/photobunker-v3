@@ -28,7 +28,7 @@ final class AssignmentPreviewGrant
             &&AssignmentRetention::filesOpen($a,$now)
             &&(!$creating||($a->state==='active'&&AssignmentSchedule::permitsNow($a))),$status);
         if($creating)abort_unless(AssignmentFileAccess::permitsShare($a),409,'assignment.share_disabled');
-        AssignmentGrantScope::requireAccepted($a->id,$a->owner_account_id,$grant['recipientAccountId']);
+        AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$grant['recipientAccountId']);
         foreach([$a->files_access_until,$a->assignment_access_until] as $cutoff)
             abort_unless($cutoff===null||$grant['expiresAt']<=(int)$cutoff,$status);
         abort_unless($source->account_id===$a->owner_account_id
