@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatGPS } from '../ui/fieldwork/format-gps'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {useDialogFocus} from '../ui/fieldwork/dialog-focus'
 import { assignmentMonthlyPlanLabel } from '../features/assignments/application/monthly-usage'
 import type {MixedCreationIntent,MixedCreationStage} from '../features/assignments/domain/mixed-creation'
@@ -78,7 +78,10 @@ type SafetyCheck={accountId:string;fingerprint:string;confirmed:boolean}
 type Submission=AssignmentPhotoSubmission
 
 const route=useRoute(),router=useRouter()
+defineOptions({name:'AssignmentsView'})
 const tabMemoryLease=dockTabMemory.lease()
+let assignmentTabActive=true
+let activationEpoch=0
 const assignments=ref<VisibleAssignment[]>([])
 const invites=ref<ReceivedAssignmentInvite[]>([])
 const removalNotices=ref<CheckedAssignmentRemovalNotice[]>([])
@@ -102,6 +105,7 @@ function assignmentTeamName(row:VisibleAssignment):string{
   return row.data?.version===3&&row.data.teamId?teamNames.value[row.data.teamId]??'':''
 }
 watch(()=>[route.query.assignmentId??route.query.created,assignments.value] as const,([id])=>{
+  if(!assignmentTabActive||route.path!=='/assignments')return
   const row=typeof id==='string'?assignments.value.find(item=>item.id===id):undefined
   if(row){
     if(row.state==='finished')filters.value='all'
@@ -147,8 +151,10 @@ const notice=ref('')
 const search=ref('')
 const showSearch=ref(false),settingsOpen=ref(false),workOpen=ref(false),menuOpen=ref(false)
 const headerOwner={}
-onMounted(()=>{assignmentShellActions.value={owner:headerOwner,search:()=>{showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:openSettings}})
-onUnmounted(()=>{if(assignmentShellActions.value?.owner===headerOwner)assignmentShellActions.value=null})
+function attachAssignmentHeader():void{
+  assignmentShellActions.value={owner:headerOwner,search:()=>{if(!assignmentTabActive)return;showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:openSettings}
+}
+function detachAssignmentHeader():void{if(assignmentShellActions.value?.owner===headerOwner)assignmentShellActions.value=null}
 const previewUrl=ref('')
 const previewMime=ref('image/jpeg')
 const previewPrivate=ref<{category?:string;description?:string;tags?:string[];gps?:GPSFix}|null>(null)
@@ -157,7 +163,7 @@ type SortOrder='created'|'files'|'deadline'
 const sorting=ref<SortOrder>('created')
 const sortDraft=ref<SortOrder>('created')
 function openSettings():void{
-  if(activeSheet.value)return
+  if(!assignmentTabActive||activeSheet.value)return
   rememberOpener(document.querySelector('.shell-header button[aria-label="Настройки заданий"]'))
   sortDraft.value=sorting.value
   settingsOpen.value=true
@@ -168,7 +174,7 @@ function applySorting():void{
 }
 const selected=computed(()=>assignments.value.find(a=>a.id===selectedId.value)??null)
 const assignmentPage=ref<HTMLElement|null>(null)
-const activeSheet=computed(()=>!activeSession.value?null:settingsOpen.value?'settings':selected.value?menuOpen.value?'menu':workOpen.value?'work':'detail':null)
+const activeSheet=computed(()=>!activeSession.value||!assignmentTabActive?null:settingsOpen.value?'settings':selected.value?menuOpen.value?'menu':workOpen.value?'work':'detail':null)
 const {rememberOpener,onDialogKeydown}=useDialogFocus(activeSheet,assignmentPage)
 const localAssignmentPhotos=computed(()=>{
   const byAssignment=new Map<string,number>()
@@ -381,16 +387,18 @@ async function operate(fn:()=>Promise<void>):Promise<void>{
   finally{busy.value=false}
 }
 async function hydrate():Promise<void>{
-  const identity=activeSession.value
+  if(!assignmentTabActive)return
+  const identity=activeSession.value,epoch=activationEpoch
+  const current=()=>assignmentTabActive&&epoch===activationEpoch&&activeSession.value===identity
   if(!identity){resetSensitive();return}
   // Render durable local drafts and signed queued operations BEFORE any HTTP.
   const [local,ops,localPhotos,localMedia,mixed]=await Promise.all([
     listLocalAssignmentDrafts(),listAssignmentOperations(),listLocalPhotos(),
     listLocalMedia(),listPendingMixedCreations(),
   ])
-  if(activeSession.value!==identity)return
+  if(!current())return
   void listLocalTeams().then(teams=>{
-    if(activeSession.value===identity)
+    if(current())
       teamNames.value=Object.fromEntries(teams.map(team=>[team.teamId,team.name]))
   }).catch(()=>{})
   operations.value=ops;photos.value=localPhotos;mediaFiles.value=localMedia
@@ -420,7 +428,7 @@ async function hydrate():Promise<void>{
       blockBeforeStart:true,blockAfterEnd:item.endsAt!==null,
     }
   }))
-  if(activeSession.value!==identity)return
+  if(!current())return
   assignments.value=localRows
   let offline=!identity.online||!navigator.onLine
   showingOfflineSnapshot.value=offline
@@ -445,7 +453,7 @@ async function hydrate():Promise<void>{
       // navigator.onLine may remain true during API/S3 outages or captive
       // portals. Fall back to the previously verified encrypted cache, NEVER
       // claim fresh grants/receipts, and surface the failed verification.
-      if(activeSession.value!==identity)return
+      if(!current())return
       offline=true
       showingOfflineSnapshot.value=true
       error.value=explain(e)
@@ -454,7 +462,7 @@ async function hydrate():Promise<void>{
       ])
     }
   }
-  if(activeSession.value!==identity)return
+  if(!current())return
   // Receipt history is always read separately from live membership; it
   // cannot make a removed assignment visible again.
   removalNotices.value=[]
@@ -463,7 +471,7 @@ async function hydrate():Promise<void>{
   if(!offline){
     try{
       const notices=await listAssignmentRemovalNotices()
-      if(activeSession.value!==identity)return
+      if(!current())return
       removalNotices.value=notices
       const verified=notices.filter(x=>x.verified).map(x=>x.notice)
       const verifiedIds=new Set(verified.map(x=>x.inviteId))
@@ -476,7 +484,7 @@ async function hydrate():Promise<void>{
       snapshots=snapshots.filter(item=>item.ownerAccountId===identity.accountId
         ||!verifiedAssignments.has(item.assignmentId))
     }catch(e){
-      if(activeSession.value!==identity)return
+      if(!current())return
       removalNoticesError.value=explain(e)
     }
   }
@@ -485,16 +493,17 @@ async function hydrate():Promise<void>{
   // key without network access; do not resurrect deleted invitations.
   try{
     const cached=await listCachedVerifiedAssignmentRemovals()
-    if(activeSession.value!==identity)return
+    if(!current())return
     const current=new Set(removalNotices.value.map(row=>row.notice.inviteId))
     cachedRemovalNotices.value=cached.filter(row=>!current.has(row.proof.inviteId))
   }catch(e){
-    if(activeSession.value!==identity)return
+    if(!current())return
     if(!removalNoticesError.value)removalNoticesError.value=explain(e)
   }
   invites.value=received
   const rows=[...localRows]
   for(const item of snapshots){
+    if(!current())return
     if(!assignmentOpenAt(item,Date.now()))continue
     const previous=rows.find(a=>a.id===item.assignmentId)
     // A fresh signed private revision must invalidate prior root/plaintext
@@ -567,7 +576,7 @@ async function hydrate():Promise<void>{
   // decrypted a previously received private envelope. Check just before
   // publishing reactive rows; never show revoked recipient titles again.
   const denied=await listLocallyRevokedAssignmentIds()
-  if(activeSession.value!==identity)return
+  if(!current())return
   assignments.value=rows.filter(row=>row.isOwner||!denied.has(row.id))
 }
 // Coalesce overlapping initial offline hydration, subsequent online proof and
@@ -576,19 +585,22 @@ async function hydrate():Promise<void>{
 let currentRefresh:Promise<void>|null=null
 let refreshRequested=false
 function refresh():Promise<void>{
+  if(!assignmentTabActive)return Promise.resolve()
   if(currentRefresh){
     refreshRequested=true
     return currentRefresh
   }
+  const epoch=activationEpoch
+  const current=()=>assignmentTabActive&&activationEpoch===epoch
   currentRefresh=(async()=>{
     syncing.value=true
     try{
       do{
         refreshRequested=false
-        try{await hydrate()}catch(e){error.value=explain(e)}
-      }while(refreshRequested)
-    }finally{syncing.value=false}
-  })().finally(()=>{currentRefresh=null})
+        try{await hydrate()}catch(e){if(current())error.value=explain(e)}
+      }while(current()&&refreshRequested)
+    }finally{if(current())syncing.value=false}
+  })().finally(()=>{if(current())currentRefresh=null})
   return currentRefresh
 }
 async function synchronize():Promise<void>{
@@ -639,13 +651,14 @@ function choose(assignmentId:string):void{
   cleanPreview()
 }
 async function refreshUsage():Promise<void>{
-  const identity=activeSession.value
+  if(!assignmentTabActive)return
+  const identity=activeSession.value,epoch=activationEpoch
   if(!identity?.online||!navigator.onLine)return
   try{
     const data=await listServerAssignmentUsage()
-    if(activeSession.value===identity&&!showingOfflineSnapshot.value)monthlyUsage.value=data
+    if(assignmentTabActive&&activationEpoch===epoch&&activeSession.value===identity&&!showingOfflineSnapshot.value)monthlyUsage.value=data
   }catch{
-    if(activeSession.value===identity)monthlyUsage.value=null
+    if(assignmentTabActive&&activationEpoch===epoch&&activeSession.value===identity)monthlyUsage.value=null
   }
 }
 async function loadSubmissions():Promise<void>{
@@ -978,7 +991,9 @@ async function submitMedia(media:StoredMedia):Promise<void>{
 async function openMediaSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
     // The owner must have independently pinned the contributor fingerprint.
+    const epoch=activationEpoch,identity=activeSession.value,id=selectedId.value
     const result=await readReceivedMediaGrant(grantId)
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==identity||selectedId.value!==id)return
     cleanPreview()
     previewUrl.value=URL.createObjectURL(result.blob)
     previewMime.value=result.metadata.mime
@@ -988,9 +1003,11 @@ async function openMediaSubmission(grantId:string):Promise<void>{
 }
 async function openSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
+    const epoch=activationEpoch,identity=activeSession.value,id=selectedId.value
     const [blob,metadata]=await Promise.all([
       readReceivedPhoto(grantId),readReceivedPhotoMetadata(grantId),
     ]) // both assets independently verify pinned owner + DEK + active ACL
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==identity||selectedId.value!==id)return
     cleanPreview()
     previewUrl.value=URL.createObjectURL(blob)
     previewMime.value='image/jpeg'
@@ -1015,31 +1032,52 @@ watch(activeSession,(next,previous)=>{
     ||next.pkg.accountSpki!==previous.pkg.accountSpki
     ||next.pkg.revision!==previous.pkg.revision
   if(identityChanged)resetSensitive()
-  void refresh()
+  if(assignmentTabActive)void refresh()
 })
-watch(assignmentCreationStatusVersion,()=>{void refresh()})
+watch(assignmentCreationStatusVersion,()=>{if(assignmentTabActive)void refresh()})
 watch(settingsOpen,open=>{if(open)void refreshUsage()})
 watch(workOpen,open=>{if(open&&selected.value?.isOwner)void loadSubmissions()})
 let assignmentTabMounted=false
 let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave(()=>{
+  // Do not suspend a live signing/confirmation operation. The user can
+  // switch immediately once it settles; a PIN lock still tears down the host.
+  if(busy.value&&dockTabMemory.valid(tabMemoryLease)){notice.value='Дождитесь завершения операции.';return false}
   dockTabMemory.save(tabMemoryLease,'assignments',{filter:filters.value,sorting:sorting.value,search:search.value,
     showSearch:showSearch.value,detailId:activeSheet.value==='detail'?selectedId.value:null,scrollTop:dockScrollTop()})
 })
-onMounted(()=>{
+function resumeAssignments():void{
+  assignmentTabActive=true
   assignmentTabMounted=true
+  attachAssignmentHeader()
+  const epoch=activationEpoch
   const saved=dockTabMemory.read(tabMemoryLease,'assignments'),identity=activeSession.value
   if(saved){filters.value=saved.filter;sorting.value=saved.sorting;search.value=saved.search;showSearch.value=saved.showSearch}
   if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>assignmentTabMounted&&dockTabMemory.valid(tabMemoryLease)&&sameSessionDevice(identity,activeSession.value))
   void refresh().then(async()=>{
-    if(!saved||!dockTabMemory.valid(tabMemoryLease)||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
+    if(!saved||epoch!==activationEpoch||!dockTabMemory.valid(tabMemoryLease)||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
     // A fresh explicit assignment link wins over a suspended detail.
     if(!selectedId.value&&!route.query.assignmentId&&!route.query.created&&saved.detailId&&assignments.value.some(row=>row.id===saved.detailId))choose(saved.detailId)
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))tabScrollRestore?.finish()
+    if(epoch===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))tabScrollRestore?.finish()
   })
-})
-onUnmounted(()=>{assignmentTabMounted=false;tabScrollRestore?.cancel();cleanPreview()})
+}
+function suspendAssignments():void{
+  if(!assignmentTabActive)return
+  assignmentTabActive=false;assignmentTabMounted=false;activationEpoch++
+  tabScrollRestore?.cancel();tabScrollRestore=undefined
+  detachAssignmentHeader()
+  currentRefresh=null;refreshRequested=false;syncing.value=false
+  // Retain the list component and its controls, not decrypted assignment
+  // records, participant receipts, grants, confirmation forms or media URLs.
+  resetSensitive();populateOwnerPolicyForm(undefined)
+  recipientId.value='';checkAgreed.value=false;incomingAgreed.value=false
+  error.value='';notice.value='';loadingMorePhotos.value=false;loadingMoreMedia.value=false
+}
+onMounted(resumeAssignments)
+onActivated(()=>{if(!assignmentTabActive)resumeAssignments()})
+onDeactivated(suspendAssignments)
+onBeforeUnmount(suspendAssignments)
 </script>
 
 <template>
