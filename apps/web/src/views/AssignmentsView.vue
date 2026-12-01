@@ -1075,16 +1075,16 @@ function confirmedReport(mediaId:string):boolean{
     try{const p=JSON.parse(op.contract);return p.assignmentId===selectedId.value&&p.mediaId===mediaId}catch{return false}
   })
 }
-async function shareReportWithCurator(media:StoredMedia):Promise<void>{
+async function shareReportWithCurator(media:StoredMedia,previewOnly=false):Promise<void>{
   await operate(async()=>{
     const target=selected.value,id=curatorAccount.value.trim().toLowerCase()
     if(!target||target.memberRole!=='contributor'||!confirmedReport(media.mediaId))throw Error('assignment.confirmed_report_required')
     const session=activeSession.value
     const peer=await inspectPeer(id)
     if(!peer.confirmed)throw Error('assignment.curator_pin_required')
-    if(!window.confirm(t('Передать куратору оригинал отчёта, включая приватные метаданные?')))return
+    if(!window.confirm(t(previewOnly?'Передать куратору только превью 80×80 без оригинала?':'Передать куратору оригинал отчёта, включая приватные метаданные?')))return
     if(session!==activeSession.value||target.id!==selectedId.value)return
-    const grant=await queueContributorCuratorGrant(target.id,media.mediaId,id)
+    const grant=await queueContributorCuratorGrant(target.id,media.mediaId,id,previewOnly)
     await flushMediaGrants()
     const row=(await listOutgoingMediaGrants()).find(x=>x.id===grant)
     if(session!==activeSession.value||target.id!==selectedId.value)return
@@ -1457,7 +1457,7 @@ onBeforeUnmount(suspendAssignments)
               <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
               <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
               <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
-              <small v-for="review in ownerReportReviews[entry.submissionId]||[]" :key="review.grantId" data-testid="owner-report-review">{{review.reviewerAccountId.slice(0,8)}} · {{t(review.decision==='approved'?'Принято куратором':'На доработку')}}</small>
+              <small v-for="review in ownerReportReviews[entry.submissionId]||[]" :key="review.grantId" data-testid="owner-report-review">{{review.reviewerAccountId.slice(0,8)}} · {{t(review.previewOnly?'Превью 80×80':'Оригинал')}} · {{t(review.decision==='approved'?'Принято куратором':'На доработку')}}</small>
               <small v-if="ownerReportReviews[entry.submissionId]?.length===0">{{t('Нет действующих решений куратора')}}</small>
             </div>
             <button v-if="verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="loadReportReviews(entry)" data-testid="owner-report-reviews">{{t('Решения кураторов')}}</button>
@@ -1498,6 +1498,7 @@ onBeforeUnmount(suspendAssignments)
               <button type="button" :disabled="busy||!contributorCheck?.confirmed"
                 @click="submitMedia(file)">{{ t('Отправить медиа в задание') }}</button>
               <button v-if="confirmedReport(file.mediaId)" type="button" :disabled="busy||!curatorAccount.trim()||selected.viewMode!=='full'||!selected.allowShare" @click="shareReportWithCurator(file)" :data-testid="'share-report-curator-'+file.mediaId">{{t('Передать отчёт куратору')}}</button>
+              <button v-if="confirmedReport(file.mediaId)" type="button" :disabled="busy||!curatorAccount.trim()||selected.viewMode==='none'||!selected.allowShare" @click="shareReportWithCurator(file,true)" :data-testid="'share-report-preview-curator-'+file.mediaId">{{t('Передать превью куратору')}}</button>
             </div>
             <p v-if="!eligibleMedia.length" class="muted">{{ t('Нет синхронизированных файлов разрешённого типа.') }}</p>
             <RouterLink v-if="selected.allowImport" to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>
