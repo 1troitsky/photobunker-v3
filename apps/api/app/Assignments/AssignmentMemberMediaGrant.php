@@ -20,6 +20,7 @@ final class AssignmentMemberMediaGrant
             &&AssignmentFileAccess::viewMode($a)==='full'
             &&AssignmentRetention::filesOpen($a)
             &&(!$creating||($a->state==='active'&&AssignmentSchedule::permitsNow($a))),$status);
+        if($creating)abort_unless(AssignmentFileAccess::permitsShare($a),409,'assignment.share_disabled');
         AssignmentGrantScope::requireAccepted($a->id,$a->owner_account_id,$grant['recipientAccountId']);
         foreach([$a->files_access_until,$a->assignment_access_until] as $cutoff)
             abort_unless($cutoff===null||$grant['expiresAt']<=(int)$cutoff,$status);
@@ -40,7 +41,8 @@ final class AssignmentMemberMediaGrant
         $rows=DB::table('assignment_records_v1')->whereIn('id',$ids)
             ->orderBy('id')->lockForUpdate()->get();
         abort_unless($rows->count()===count($ids),409);
-        foreach($rows as $a)abort_unless(AssignmentFileAccess::viewMode($a)==='full',
+        foreach($rows as $a)abort_unless(AssignmentFileAccess::viewMode($a)==='full'
+            &&AssignmentFileAccess::permitsShare($a),
             409,'assignment.view_restricted');
     }
 }

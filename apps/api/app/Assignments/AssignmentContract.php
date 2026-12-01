@@ -83,7 +83,7 @@ final class AssignmentContract
      */
     public static function policyAmendment(array $d,string $owner,string $assignment):void
     {
-        abort_unless(in_array($d['version'],[1,2,3,4,5,6,7,8,9,10,11],true)
+        abort_unless(in_array($d['version'],[1,2,3,4,5,6,7,8,9,10,11,12],true)
             &&$d['assignmentId']===$assignment
             &&$d['ownerAccountId']===$owner
             &&is_int($d['fromPolicyRevision'])
@@ -145,7 +145,8 @@ final class AssignmentContract
         if($d['version']>=7)abort_unless(is_bool($d['allowImport']??null),422);
         if($d['version']>=8)abort_unless(is_bool($d['numberFiles']??null),422);
         if($d['version']>=9)abort_unless(is_bool($d['allowEdit']??null),422);
-        if($d['version']===11)abort_unless(in_array($d['viewMode']??null,['none','preview','full'],true),422);
+        if($d['version']===12)abort_unless(is_bool($d['allowShare']??null),422);
+        if($d['version']>=11)abort_unless(in_array($d['viewMode']??null,['none','preview','full'],true),422);
         if($d['version']>=10)abort_unless(is_bool($d['replaceOriginal']??null)
             &&(!$d['replaceOriginal']||($d['allowEdit']&&in_array('photo',$d['allowedMedia'],true))),422);
         if($d['version']>=6){
