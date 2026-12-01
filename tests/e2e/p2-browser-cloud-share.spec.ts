@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test'
 test('Cloud-only P2 grant after device recovery shares manifest keys without fetching original data',async({browser})=>{
-  test.setTimeout(300000)
+  test.setTimeout(360000)
   const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
   const [origin,recipient,recovered]=await Promise.all(contexts.map(c=>c.newPage()))
   async function enroll(page:Page){
@@ -326,5 +326,46 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       finally{image.close()}
     },audioTile.id)
     expect(audioResult).toEqual({mime:'image/jpeg',width:80,height:80,name:'preview.jpg',description:null})
+    await recovered.getByTestId('browser-media-share-close').click()
+    const setSharing=async(allowed:boolean)=>{
+      await origin.goto('/assignments/'+assignmentId+'/edit')
+      await expect(origin.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+      await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+      const toggle=edit.locator('[name="allowShare"]')
+      await expect(toggle).toBeEnabled()
+      await expect(toggle).toBeChecked({checked:!allowed})
+      await toggle.setChecked(allowed)
+      await origin.getByTestId('assignment-editor-save').click()
+      await expect.poll(()=>origin.evaluate(async id=>{
+        const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+        const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
+        const s=await import('/src/features/identity/application/session.ts')
+        if(!s.activeSession.value?.online)return 'proof_pending'
+        try{const item=await a.getServerAssignmentForEdit(id)
+          return {allowed:p.signedShareAllowed(item),version:JSON.parse(item.policyAmendmentContract!).version,
+            view:p.signedViewMode(item)}
+        }catch(error){
+          if(error instanceof Error&&error.message==='assignment.offline')return 'proof_pending'
+          throw error
+        }
+      },assignmentId),{timeout:30000}).toEqual({allowed,version:12,view:'preview'})
+    }
+    await setSharing(false)
+    await openAssignmentShare(photo)
+    await expect(action).toBeDisabled()
+    await expect(preview).toBeDisabled()
+    const denied=await recovered.evaluate(async({id,photo,peerId})=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      try{await g.queueAssignmentPhotoPreview(id,photo,peerId);return 'unexpected_success'}
+      catch(e){return e instanceof Error?e.message:String(e)}
+    },{id:assignmentId,photo,peerId:peer.id})
+    expect(denied).toBe('assignment.share_disabled')
+    await recovered.getByTestId('browser-media-share-close').click()
+    // Existing scoped read remains authorized by the separate viewing rule.
+    await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,tiny.id)).toBe(200)
+    await setSharing(true)
+    await openAssignmentShare(photo)
+    await expect(action).toBeDisabled()
+    await expect(preview).toBeEnabled({timeout:30000})
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
