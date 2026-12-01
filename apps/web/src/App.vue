@@ -27,6 +27,18 @@ import {discardBrowserReturnContext} from './features/browser/application/browse
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
+const assignmentMore=ref(false)
+const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
+function closeAssignmentMore(restoreFocus=false):void{
+  assignmentMore.value=false
+  if(restoreFocus)assignmentMoreButton.value?.focus()
+}
+function dismissAssignmentMore(event:PointerEvent):void{
+  if(assignmentMore.value&&!(event.target instanceof Element&&event.target.closest('.assignment-overflow')))closeAssignmentMore()
+}
+watch([()=>route.fullPath,pendingPinUnlock,activeSession],()=>closeAssignmentMore(),{flush:'sync'})
+onMounted(()=>document.addEventListener('pointerdown',dismissAssignmentMore,true))
+onUnmounted(()=>document.removeEventListener('pointerdown',dismissAssignmentMore,true))
 // Keep navigation memory only during an unlocked authenticated device scope.
 // Retain only views with explicit suspend/resume contracts. Never cache a
 // generic RouterView (camera, media, identity, PIN and recovery stay ephemeral).
@@ -210,10 +222,17 @@ const dock = computed(() => displayedDock.value
   <!-- Welcome remains a standalone route once PIN and local bootstrap settle. -->
   <RouterView v-else-if="route.meta?.standalone"/>
   <div v-else class="shell approved-shell">
-    <header class="shell-header app-header">
+    <header class="shell-header app-header" :class="{'native-header':route.path==='/assignments'}">
       <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')">‹</button>
-      <span class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <RouterLink to="/notifications" class="brand-copy brand-state shell-status-link"
+      <RouterLink v-if="route.path==='/assignments'" to="/notifications" class="native-brand shell-status-link" data-testid="shell-status-link"
+        :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
+        :aria-label="t('Открыть локальные уведомления')" :title="brand.name+' · '+(activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта'))">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 21 6v6c0 5-4.1 8.1-9 9.4C7.1 20.1 3 17 3 12V6z"/><rect x="7.5" y="8" width="9" height="7" rx="1.4"/><circle cx="12" cy="11.5" r="1.7"/></svg>
+        <span class="native-status-dot status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>
+      </RouterLink>
+      <h1 v-if="route.path==='/assignments'" class="native-title">{{ t('Задания') }}</h1>
+      <span v-if="route.path!=='/assignments'" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
+      <RouterLink v-if="route.path!=='/assignments'" to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="t('Уведомления аккаунта')">
         <strong>{{ brand.name }}</strong>
@@ -222,8 +241,18 @@ const dock = computed(() => displayedDock.value
       </RouterLink>
       <div v-if="route.path==='/assignments'" class="shell-header-actions">
         <button type="button" :aria-label="t('Поиск')" @click="assignmentShellActions?.search()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg></button>
-        <button type="button" :aria-label="t('Настройки заданий')" @click="assignmentShellActions?.settings()"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button>
-        <button type="button" :aria-label="t('Новое задание')" @click="router.push('/assignments/new')"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+        <button type="button" class="native-primary" :aria-label="t('Новое задание')" @click="router.push('/assignments/new')"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+        <div class="assignment-overflow" @keydown.esc.stop="closeAssignmentMore(true)">
+          <button ref="assignmentMoreButton" type="button" data-testid="assignment-header-more" :aria-label="t('Дополнительные действия')" :aria-expanded="assignmentMore" aria-controls="assignment-header-menu" @click="assignmentMore=!assignmentMore">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div v-if="assignmentMore" id="assignment-header-menu" class="native-overflow-panel" :aria-label="t('Дополнительные действия')">
+            <button type="button" :aria-label="t('Настройки заданий')" @click="closeAssignmentMore(true);assignmentShellActions?.settings()">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
+              {{ t('Настройки заданий') }}
+            </button>
+          </div>
+        </div>
       </div>
       <div v-else-if="route.path.startsWith('/assignments/')" class="shell-header-actions">
         <button type="button" :aria-label="t('О редакторе')" :title="t('О редакторе')" @click="assignmentHelp?.showModal()">ⓘ</button>
