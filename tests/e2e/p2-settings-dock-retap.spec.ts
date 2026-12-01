@@ -322,7 +322,8 @@ test('Assignment create and edit drafts survive explicit Dock switches without i
   await expect(create.locator('#assignment-goal')).toHaveValue('3')
   await create.getByRole('tab',{name:'Основное',exact:true}).click()
   await expect(create.locator('[name="name"]')).toHaveValue('Suspended assignment')
-  await create.locator('.primary-save').click()
+  await expect(page.getByTestId('assignment-editor-save')).toBeEnabled()
+  await page.getByTestId('assignment-editor-save').click()
   await expect(page).toHaveURL(/\/assignments$/)
   let id=''
   await expect.poll(async()=>{
