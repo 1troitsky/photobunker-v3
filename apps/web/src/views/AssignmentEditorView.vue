@@ -836,11 +836,13 @@ watch([busy,submitting,pending,()=>activeSession.value?.online,assignmentOperati
     &&(pending.value||refreshAfterSave))void syncEditor()
 })
 const editorShellOwner={}
-watch([()=>route.path,busy,activeSession,editable,submitting,previewLoading],()=>{
+watch([()=>route.path,busy,activeSession,editable,submitting,previewLoading,dirty],()=>{
   if(route.name!=='assignment-edit'){clearAssignmentEditorShellActions(editorShellOwner);return}
   assignmentEditorShellActions.value={
     owner:editorShellOwner,path:route.path,busy:busy.value,
-    canSave:editable.value&&!submitting.value&&!previewLoading.value,
+    // Public Card hydration is independent of core assignment changes.
+    // Do not toggle the header button off during a real core save click.
+    canSave:editable.value&&!submitting.value&&(!previewLoading.value||dirty.value),
     save:()=>{void submitForm()},reset:()=>{void resetForm()},
   }
 },{immediate:true})
@@ -904,8 +906,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="draft.allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="draft.replaceOriginal" :disabled="!editable||busy||!draft.allowEdit||!draft.photo||(!replacementAvailable&&!draft.replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!draft.replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>
-  <p class="hint">{{ t('Просмотр и передача материалов регулируются подписанными разрешениями. Дополнительные ограничения задания пока не поддерживаются.') }}</p>
-  <p class="hint">{{ t('Автоматическое удаление оригиналов пока недоступно.') }}</p>
+  <p class="hint">{{ t('Просмотр регулируется подписанной политикой задания. Дополнительные правила передачи и роли кураторов пока не поддерживаются.') }}</p>
 </div>
 </section>
 </template>

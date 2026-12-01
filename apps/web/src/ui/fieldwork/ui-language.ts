@@ -22,6 +22,7 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Автоматическое удаление оригиналов пока недоступно.": "Automatic original deletion is not available yet.",
   "Редактирование файлов": "File editing",
   "Просмотр файлов участниками": "Member file viewing",
+  "Просмотр регулируется подписанной политикой задания. Дополнительные правила передачи и роли кураторов пока не поддерживаются.": "Viewing follows the signed assignment policy. Additional sharing rules and curator roles are not supported yet.",
   "Доступ участников к переданным файлам владельца. Приём отчётов и собственные файлы не ограничиваются.": "Member access to files shared by the owner. Own files and incoming submissions are not restricted.",
   "Фото — отдельное зашифрованное превью. Полные видео и аудио недоступны; их превью пока не реализованы.": "Photos use a separate encrypted preview. Full video and audio are unavailable; their previews are not implemented yet.",
   "Изменения действуют на серверный доступ после подтверждения. Уже полученные копии и независимые личные разрешения не отзываются.": "Changes affect server access after confirmation. Previously received copies and independent personal grants are not revoked.",
