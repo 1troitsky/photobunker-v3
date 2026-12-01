@@ -504,8 +504,15 @@ test('Assignment preview v4 shares only independently encrypted 80px pixels with
     const waitMode=async(mode:string)=>expect.poll(async()=>owner.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
-      const row=await a.getServerAssignmentForEdit(id)
-      return p.signedViewMode(row)
+      const s=await import('/src/features/identity/application/session.ts')
+      // A full route navigation initially exposes only the sealed local
+      // package. Poll the signed server policy only after online proof.
+      if(!s.activeSession.value?.online)return 'proof_pending'
+      try{return p.signedViewMode(await a.getServerAssignmentForEdit(id))}
+      catch(error){
+        if(error instanceof Error&&error.message==='assignment.offline')return 'proof_pending'
+        throw error
+      }
     },id),{timeout:30000}).toBe(mode)
     await waitMode('preview')
     await expect.poll(()=>member.evaluate(async grantId=>

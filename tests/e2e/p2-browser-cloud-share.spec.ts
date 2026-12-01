@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test'
 test('Cloud-only P2 grant after device recovery shares manifest keys without fetching original data',async({browser})=>{
-  test.setTimeout(150000)
+  test.setTimeout(210000)
   const contexts=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()])
   const [origin,recipient,recovered]=await Promise.all(contexts.map(c=>c.newPage()))
   async function enroll(page:Page){
@@ -83,5 +83,122 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       return {name:file.metadata.fileName,length:bytes.length,valid:bytes.every(b=>b===49)}
     },sent.id)
     expect(received).toEqual({name:'CLOUD-ONLY.wav',length:8192,valid:true})
+    await recovered.getByTestId('browser-media-share-close').click()
+
+    // Existing owner-to-member policy must apply to a recovered device
+    // exactly as on the capturing device. Never downgrade to a personal v1.
+    const assignmentId=await origin.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const id=await a.queueAssignmentCreation({title:'Cloud assignment',instructions:'',photoGoal:1,
+        initialPolicy:{allowedMedia:['photo'],videoGoal:null,audioGoal:null,numberFiles:true,requiredCategory:false,
+          descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]}}})
+      await a.flushAssignmentOutbox()
+      return id
+    })
+    await expect.poll(()=>origin.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+      return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id&&x.policyRevision>=2)
+    },assignmentId),{timeout:30000}).toBe(true)
+    await origin.evaluate(async({peerId,fingerprint})=>{
+      const k=await import('/src/features/sharing/key-directory.ts')
+      await k.confirmPeer(peerId,fingerprint)
+    },{peerId:peer.id,fingerprint:peer.fingerprint})
+    await origin.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.queueAssignmentInvitation(id,peerId);await a.flushAssignmentOutbox()
+    },{id:assignmentId,peerId:peer.id})
+    await expect.poll(()=>recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentInvites()).some(x=>x.assignmentId===id)
+    },assignmentId),{timeout:30000}).toBe(true)
+    await recipient.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.queueAssignmentAcceptance((await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!)
+      await a.flushAssignmentOutbox()
+    },assignmentId)
+    await expect.poll(()=>origin.evaluate(async({id,peerId})=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await a.listAssignmentParticipants(id)).some(x=>x.recipientAccountId===peerId&&x.state==='accepted')
+    },{id:assignmentId,peerId:peer.id}),{timeout:30000}).toBe(true)
+    const photo=await origin.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const c=document.createElement('canvas');c.width=320;c.height=240
+      const ctx=c.getContext('2d')!;ctx.fillStyle='#aa0000';ctx.fillRect(0,0,320,240)
+      const blob=await new Promise<Blob>((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error('jpeg_failed')),'image/jpeg'))
+      const at=Date.now(),capture=await a.signedMediaCaptureIntent(id,'photo',at)
+      return m.enqueueEncryptedMedia(new File([blob],'CLOUD-ASSIGNMENT.jpg',{type:'image/jpeg'}),
+        {...capture,finishedAt:Math.max(Date.now(),at+1)},{description:'secret'})
+    },assignmentId)
+    await expect.poll(()=>origin.evaluate(async id=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      await m.flushMediaOutbox()
+      return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.ownerAssignmentState
+    },photo),{timeout:45000}).toBe('synced')
+    const openAssignmentShare=async()=>{
+      await recovered.goto('/browser?assignmentId='+assignmentId)
+      const row=recovered.getByTestId('browser-row-media:'+photo)
+      await expect(row).toBeVisible({timeout:30000})
+      await expect(row).toHaveAttribute('data-location','cloud')
+      await row.getByTestId('browser-file-menu-toggle').click()
+      await recovered.getByTestId('browser-media-share-action').click()
+      await sheet.locator('#media-share-peer-id').fill(peer.id)
+      await sheet.getByRole('button',{name:'Проверить получателя медиа'}).click()
+      await expect(sheet.getByTestId('media-cloud-share-source')).toBeVisible({timeout:30000})
+    }
+    await openAssignmentShare()
+    await expect(action).toBeEnabled({timeout:30000})
+    await action.click()
+    await expect(sheet.getByText(/Разрешение сохранено:/)).toBeVisible({timeout:30000})
+    const full=await recovered.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const row=(await g.listOutgoingMediaGrants()).find(x=>x.mediaId===id)!
+      return {id:row.id,state:row.state,contract:JSON.parse(row.contract)}
+    },photo)
+    expect(full).toMatchObject({state:'sent',contract:{version:5,assignmentId,mediaId:photo}})
+    const fullSize=await recipient.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const image=await createImageBitmap((await g.readReceivedMediaGrant(id)).blob)
+      const size=[image.width,image.height];image.close();return size
+    },full.id)
+    expect(fullSize).toEqual([320,240])
+    await origin.goto('/assignments/'+assignmentId+'/edit')
+    await expect(origin.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    const edit=origin.getByTestId('fieldwork-assignment-editor')
+    await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+    await edit.locator('[name="thumbnailsOnly"]').check()
+    await origin.getByTestId('assignment-editor-save').click()
+    await expect.poll(()=>origin.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const p=await import('/src/features/assignments/domain/assignment-file-access.ts')
+      const s=await import('/src/features/identity/application/session.ts')
+      if(!s.activeSession.value?.online)return 'proof_pending'
+      return p.signedViewMode(await a.getServerAssignmentForEdit(id))
+    },assignmentId),{timeout:30000}).toBe('preview')
+    await expect.poll(()=>recipient.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,full.id)).toBe(410)
+    await openAssignmentShare()
+    await expect(action).toBeDisabled()
+    const preview=sheet.getByTestId('media-send-assignment-preview')
+    await expect(preview).toBeEnabled({timeout:30000})
+    recovered.once('dialog',d=>d.accept())
+    await preview.click()
+    await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
+    const tiny=await recovered.evaluate(async source=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const grant=(await g.listOutgoingMediaGrants()).find(x=>JSON.parse(x.contract).sourceMediaId===source)!
+      return {id:grant.id,state:grant.state,contract:JSON.parse(grant.contract),
+        originalCached:(await m.listLocalMedia()).some(x=>x.mediaId===source)}
+    },photo)
+    expect(tiny).toMatchObject({state:'sent',contract:{version:4,sourceMediaId:photo,assignmentId},originalCached:false})
+    const tinySize=await recipient.evaluate(async id=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const r=await g.readReceivedMediaGrant(id)
+      const image=await createImageBitmap(r.blob)
+      const value={width:image.width,height:image.height,name:r.metadata.fileName,description:r.metadata.description??null}
+      image.close();return value
+    },tiny.id)
+    expect(tinySize).toEqual({width:80,height:80,name:'preview.jpg',description:null})
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
