@@ -3,6 +3,7 @@ import { shallowRef } from 'vue'
 import {mixedCreationStage,validMixedCreationIntent} from '../domain/mixed-creation'
 import type {MixedCreationIntent,MixedCreationStage} from '../domain/mixed-creation'
 import { activeSession, requireSession } from '../../identity/application/session'
+import {sameSessionDevice} from '../../identity/application/session-device'
 import { jsonApi } from '../../identity/infrastructure/api'
 import { importSigner, sign, verify, importSpki, digest, hex, b64, unb64 } from '../../identity/infrastructure/crypto'
 import { pinnedPeer } from '../../sharing/key-directory'
@@ -779,7 +780,7 @@ class AssignmentDB extends Dexie {
 const db=new AssignmentDB()
 
 function assertSame(s:ReturnType<typeof requireSession>):void {
-  if(activeSession.value!==s)throw new Error('identity.changed')
+  if(!sameSessionDevice(s,activeSession.value))throw new Error('identity.changed')
 }
 function domain(kind:AssignmentOperationKind):string{
   const signedDomains:Record<AssignmentOperationKind,string>={
@@ -2513,7 +2514,7 @@ async function advanceMixedCreations():Promise<void>{
   assertSame(s)
   const ops=await db.operations.where('accountId').equals(s.accountId).toArray()
   for(const item of pending){
-    if(activeSession.value!==s)return
+    if(!sameSessionDevice(s,activeSession.value)||!activeSession.value?.online)return
     const intent=item.mixedCreation
     if(!validMixedCreationIntent(intent)){
       await db.assignments.update(item.id,{mixedCreationError:'assignment.invalid_mixed_intent'})
@@ -2600,6 +2601,8 @@ async function advanceMixedCreations():Promise<void>{
 let running:Promise<void>|null=null
 let rerun=false
 export const assignmentCreationStatusVersion=shallowRef(0)
+// Every confirmed/rejected operation, including ordinary edits (not just creation).
+export const assignmentOperationStatusVersion=shallowRef(0)
 export function flushAssignmentOutbox():Promise<void>{
   if(running){rerun=true;return running}
   running=(async()=>{
@@ -2619,7 +2622,7 @@ async function flushPass():Promise<void>{
   const ops=await db.operations.where('accountId').equals(s.accountId).sortBy('createdAt')
   const prerequisites=new Set(ops.map(op=>op.prerequisiteOperationId))
   for(const op of ops.filter(p=>p.state==='queued'||p.state==='retry')){
-    if(activeSession.value!==s)return
+    if(!sameSessionDevice(s,activeSession.value)||!activeSession.value?.online)return
     const creation=op.kind==='create'||op.prerequisiteOperationId!==undefined
     const assignmentId=creation?(op.kind==='public-card-policy'
       ?(JSON.parse(op.contract) as PublicPolicyContract).subjectId
@@ -2628,6 +2631,7 @@ async function flushPass():Promise<void>{
       const preceding=await db.operations.get(op.prerequisiteOperationId)
       if(preceding?.state==='conflict'){
         await db.operations.update(op.id,{state:'conflict',lastError:'assignment.creation_prerequisite_rejected'})
+        assignmentOperationStatusVersion.value++
       }
       if(preceding?.state!=='sent')continue
     }
@@ -2650,6 +2654,7 @@ async function flushPass():Promise<void>{
         })
         assignmentCreationStatusVersion.value++
       }else await db.operations.update(op.id,{state:'sent',lastError:undefined})
+      assignmentOperationStatusVersion.value++
     }catch(e){
       const reason=e instanceof Error?e.message:'assignment.network_error'
       await db.operations.update(op.id,{
@@ -2659,6 +2664,8 @@ async function flushPass():Promise<void>{
         state:/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry',
         lastError:/^api\.http_\d+$/.test(reason)?reason:'assignment.retry_required',
       })
+      const nextState=/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry'
+      if(op.state!==nextState)assignmentOperationStatusVersion.value++
       if(assignmentId){
         const state=/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry'
         const draft=await db.assignments.get(assignmentId)

@@ -7,8 +7,9 @@ import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/doc
 import type {AssignmentEditDraft} from '../ui/fieldwork/dock-tab-memory'
 import { onBeforeRouteLeave, useRoute,useRouter } from 'vue-router'
 import { activeSession } from '../features/identity/application/session'
+import {sameSessionDevice} from '../features/identity/application/session-device'
 import {
-  flushAssignmentOutbox, listAssignmentOperations,
+  flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
   getCachedAssignmentForEdit, getServerAssignmentForEdit,
   queueAssignmentInvitation, queueAssignmentMemberRemoval, queueAssignmentPolicyChange,
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
@@ -88,6 +89,9 @@ const loadState=ref<'loading'|'offline'|'fresh'|'missing'>('loading')
 const busy=ref(false)
 const pending=ref(false)
 const pendingSaveIds=ref<string[]>([])
+const partialSave=ref(false)
+let syncing=false
+let refreshAfterSave=false
 const error=ref('')
 const notice=ref('')
 const baseline=ref('')
@@ -169,8 +173,7 @@ const editorStatus=computed(()=>{
   return ''
 })
 function sameIdentity(a:typeof activeSession.value,b:typeof activeSession.value):boolean{
-  return !!a&&!!b&&a.accountId===b.accountId&&a.deviceId===b.deviceId
-    &&a.pkg.accountSpki===b.pkg.accountSpki&&a.pkg.revision===b.pkg.revision
+  return sameSessionDevice(a,b)
 }
 function fail(e:unknown):string{return e instanceof Error?e.message:'assignment.editor_error'}
 function resetPreview():void{
@@ -261,9 +264,15 @@ async function fromRow(row:AssignmentListing,session:NonNullable<typeof activeSe
     const saved=pendingSaveIds.value.map(id=>operations.find(op=>op.id===id))
     if(saved.every(op=>op?.state==='sent')){
       pendingSaveIds.value=[]
-      baseline.value='';baselineText.value='';baselineSchedule.value='';baselineRetention.value=''
+      if(partialSave.value){
+        notice.value='Часть независимых изменений принята, остальные требуют сверки.'
+        partialSave.value=false
+      }else{
+        baseline.value='';baselineText.value='';baselineSchedule.value='';baselineRetention.value=''
+        notice.value='Изменение подписано и принято сервером.'
+      }
     }else if(saved.some(op=>op?.state==='conflict')){
-      pendingSaveIds.value=[]
+      pendingSaveIds.value=[];partialSave.value=false
       notice.value='Сервер отклонил часть правок. Перечитайте задание перед повторным сохранением.'
     }
   }
@@ -445,7 +454,7 @@ async function save():Promise<void>{
   if(!editable.value||!dirty.value||!listing.value)return
   const session=activeSession.value
   if(!session)return
-  busy.value=true;error.value='';notice.value=''
+  busy.value=true;error.value='';notice.value='';partialSave.value=false
   try{
     if(hasFinish.value&&!scheduleDraft.endsAt)throw Error('Укажите дату окончания')
     if(categoriesEnabled.value&&!draft.photoCategories.trim())throw Error('Укажите разрешённые категории')
@@ -455,7 +464,7 @@ async function save():Promise<void>{
       throw Error('Проверьте минимальную длину описания')
     // Online freshness: prevent a stale editor from silently overwriting
     // a newer, independently owner-signed policy revision.
-    if(session.online&&navigator.onLine){
+    if(activeSession.value?.online&&navigator.onLine){
       const fresh=await getServerAssignmentForEdit(assignmentId.value)
       if(fresh.policyRevision!==baselineRevision.value
         ||(fresh.privateRevision??1)!==baselinePrivateRevision.value
@@ -512,13 +521,13 @@ async function save():Promise<void>{
         ids.push(await queueAssignmentRetentionChange(assignmentId.value,retention))
     }catch(e){
       // Partial dual-event signing never becomes an invisible failure.
-      if(ids.length)pending.value=true
+      if(ids.length){pendingSaveIds.value=ids;pending.value=true;partialSave.value=true}
       throw e
     }
     pendingSaveIds.value=ids
     pending.value=ids.length>0
     notice.value='Подписанное изменение сохранено локально в зашифрованной очереди.'
-    if(session.online&&navigator.onLine){
+    if(activeSession.value?.online&&navigator.onLine){
       await flushAssignmentOutbox()
       if(!sameIdentity(session,activeSession.value))throw Error('identity.changed')
       const ops=await listAssignmentOperations()
@@ -666,7 +675,7 @@ watch(activeSession,(next,previous)=>{
     ++run
     suspendedEdit=undefined;restoringDraft.value=false
     listing.value=null;clearPrivate()
-    pending.value=false;pendingSaveIds.value=[]
+    pending.value=false;pendingSaveIds.value=[];partialSave.value=false;refreshAfterSave=false
     baseline.value='';baselineRevision.value=null
     baselineText.value='';baselinePrivateRevision.value=null
   baselineSchedule.value='';baselineScheduleRevision.value=null
@@ -687,13 +696,14 @@ watch(activeSession,(next,previous)=>{
     // Session proof may complete AFTER editor's first offline render.
     // A same-identity offline→online transition must refresh live roster.
     // Never discard local edits merely because network auth recovered.
-    void syncEditor()
+    if(busy.value)refreshAfterSave=true
+    else void syncEditor()
   }
 })
 watch(assignmentId,()=>{
   suspendedEdit=undefined;restoringDraft.value=false
   clearPrivate();listing.value=null
-  pending.value=false;pendingSaveIds.value=[]
+  pending.value=false;pendingSaveIds.value=[];partialSave.value=false;refreshAfterSave=false
   baseline.value='';baselineRevision.value=null
   baselineText.value='';baselinePrivateRevision.value=null
   baselineSchedule.value='';baselineScheduleRevision.value=null
@@ -712,11 +722,15 @@ watch(assignmentId,()=>{
   void refresh()
 })
 async function syncEditor():Promise<void>{
-  if(busy.value)return
+  if(busy.value||syncing)return
+  const session=activeSession.value,id=assignmentId.value
+  if(!session)return
+  syncing=true;refreshAfterSave=false
   try{
     await flushAssignmentOutbox()
-    await refresh()
-  }catch(e){error.value=fail(e)}
+    if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)await refresh()
+  }catch(e){if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)error.value=fail(e)}
+  finally{syncing=false}
 }
 const retryPendingOnReconnect=()=>{
   if(!navigator.onLine||document.visibilityState==='hidden')return
@@ -804,6 +818,12 @@ async function submitForm():Promise<void>{
     if(!error.value&&!pending.value&&dirtyPreview.value)await savePreview()
   }finally{submitting.value=false}
 }
+// A proof may finish while Save is busy; that transition cannot be lost.
+// Reconcile only pending work, never refresh over an unrelated dirty draft.
+watch([busy,submitting,pending,()=>activeSession.value?.online,assignmentOperationStatusVersion],()=>{
+  if(!busy.value&&!submitting.value&&!syncing&&activeSession.value?.online&&navigator.onLine
+    &&(pending.value||refreshAfterSave))void syncEditor()
+})
 const editorShellOwner={}
 watch([()=>route.path,busy,activeSession,editable,submitting,previewLoading],()=>{
   if(route.name!=='assignment-edit'){clearAssignmentEditorShellActions(editorShellOwner);return}
