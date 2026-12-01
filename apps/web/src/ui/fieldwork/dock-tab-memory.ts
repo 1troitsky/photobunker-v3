@@ -28,7 +28,7 @@ export type AssignmentCreateDraft={
   route:string;tab:'main'|'files'|'people'|'rules';teamId:string|null;publicPolicy:PublicPolicyDraft;
   title:string;instructions:string;photoInstructions:string;goal:string;
   cameraPreset?:import('../../features/assignments/domain/assignment-camera-preset').AssignmentCameraPreset|null
-  allowImport?:boolean;numberFiles?:boolean
+  allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean
   photo?:boolean;video:boolean;audio:boolean;videoGoal:string;audioGoal:string;videoInstructions:string;audioInstructions:string;
   openedAt:number;hasFinish:boolean;endsAt:string;startsAt:string;blockBefore:boolean;blockAfter:boolean;
   retention:RetentionDraft;categoryRequired:boolean;categoriesEnabled:boolean;categories:string;

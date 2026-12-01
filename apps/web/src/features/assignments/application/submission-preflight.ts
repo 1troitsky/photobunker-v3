@@ -142,7 +142,7 @@ export async function verifySignedPolicyHistory(
     let contract:Record<string,unknown>
     try{contract=JSON.parse(event.contract) as Record<string,unknown>}
     catch{throw Error('assignment.policy_history_invalid')}
-    if(![1,2,3,4,5,6,7,8].includes(contract.version as number)
+    if(![1,2,3,4,5,6,7,8,9].includes(contract.version as number)
       ||typeof contract.version!=='number'
       ||contract.version<previousVersion
       ||contract.assignmentId!==latest.assignmentId
