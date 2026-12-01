@@ -556,4 +556,23 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await expect(edit.getByTestId('assignment-camera-preset')).toHaveValue('device')
   await edit.getByRole('tab',{name:'Правила',exact:true}).click()
   await expect(edit.locator('[name="allowExternalUpload"]')).toBeChecked()
+  await page.goto('/browser?assignmentId='+id)
+  await expect(page.getByTestId('browser-header-add')).toBeEnabled({timeout:30000})
+  await page.getByTestId('browser-header-add').click()
+  await expect(page.getByTestId('browser-header-folder')).toBeDisabled()
+  await page.getByTestId('browser-header-upload').click()
+  await expect(page.getByTestId('assignment-import-destination')).toContainText('Video-only preset')
+  await page.getByTestId('media-import-file').setInputFiles({
+    name:'imported-assignment.webm',mimeType:'video/webm',buffer:Buffer.alloc(2048,9),
+  })
+  await expect.poll(async()=>page.evaluate(async(assignmentId)=>{
+    const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    await m.flushMediaOutbox()
+    const rows=await a.listAllServerAssignments()
+    const own=(await m.listLocalMedia()).find(row=>row.assignmentImport)
+    return {count:rows.find(row=>row.assignmentId===assignmentId)?.confirmedVideoCount,
+      state:own?.ownerAssignmentState,hasCapture:!!own?.capture,
+      source:own?.assignmentImport?JSON.parse(own.assignmentImport.contract).source:null}
+  },id),{timeout:45000}).toEqual({count:2,state:'synced',hasCapture:false,source:'import'})
 })

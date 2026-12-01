@@ -159,9 +159,12 @@ async function importFiles(
       category:privateCategory.value,description:privateDescription.value,
       gps:privateGps.value,tags:parseRulesCsv(privateTags.value,12,48),
     }
-    const output=await enqueueEncryptedImportBatch(files,
-      file=>assignmentId?enqueueOwnerAssignmentImport(assignmentId,file,metadata,assertCurrent)
-        :enqueueEncryptedMedia(file,undefined,metadata,assertCurrent),stillCurrent)
+    let firstFailure=''
+    const output=await enqueueEncryptedImportBatch(files,async file=>{
+      try{return assignmentId?await enqueueOwnerAssignmentImport(assignmentId,file,metadata,assertCurrent)
+        :await enqueueEncryptedMedia(file,undefined,metadata,assertCurrent)}
+      catch(e){if(!firstFailure)firstFailure=explanation(e);throw e}
+    },stillCurrent)
     if(!stillCurrent())return false
     // The per-file AES-GCM operation is durable already. A failed folder
     // placement must not roll back/delete successful encrypted originals.
@@ -179,6 +182,7 @@ async function importFiles(
     if(output.failed)
       error.value='Не удалось импортировать '+output.failed
         +' файлов. Уже зашифрованные оригиналы и очередь сохранены.'
+        +(firstFailure?' '+t(firstFailure):'')
     return saved>0
   }catch(e){
     if(sameSessionDevice(identity,activeSession.value))error.value=explanation(e)
@@ -193,17 +197,17 @@ async function importHttpsLink():Promise<void>{
   if(!identity?.online||typeof navigator!=='undefined'&&navigator.onLine===false
     ||remoteBusy.value||busy.value)return
   const abort=new AbortController()
-  const link=remoteLink.value.trim(),folderId=targetFolder.value||null
+  const link=remoteLink.value.trim(),folderId=targetFolder.value||null,assignmentId=props.assignmentId
   remoteAbort=abort;remoteBusy.value=true;remoteStage.value='downloading'
   remoteDownloaded.value=0;notice.value='';error.value=''
   try{
-    if(props.assignmentId)await requireOwnerImportPolicy(props.assignmentId)
+    if(assignmentId)await requireOwnerImportPolicy(assignmentId)
     const file=await downloadHttpsMedia(
       link,abort.signal,
-      ()=>identity===activeSession.value&&!abort.signal.aborted,
+      ()=>identity===activeSession.value&&!abort.signal.aborted&&props.assignmentId===assignmentId,
       state=>{if(remoteAbort===abort)remoteDownloaded.value=state.downloadedBytes},
     )
-    if(identity!==activeSession.value||abort.signal.aborted)return
+    if(identity!==activeSession.value||abort.signal.aborted||props.assignmentId!==assignmentId)return
     remoteStage.value='encrypting'
     // Folder and private metadata always go through the same existing
     // AES-GCM, signed outbox and virtual-folder pipeline as device imports.

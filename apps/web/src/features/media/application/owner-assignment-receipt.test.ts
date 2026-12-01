@@ -54,6 +54,29 @@ function network(assignmentId:string,id:string,outcome:'ok'|'retry'|'conflict'){
   })
 }
 describe('Owner assignment receipt separate from encrypted media upload',()=>{
+  it('stores and registers imports without manufacturing a capture assertion',async()=>{
+    const f=await fixture()
+    const imported=await enqueueEncryptedMedia(new File([new Uint8Array(2048).fill(31)],'import.wav',{type:'audio/wav'}),
+      undefined,{description:'private import'},()=>{},{
+        assignmentId:f.assignmentId,ownerAccountId:f.session.accountId,
+        policyRevision:2,policyHash:'a'.repeat(64),mediaType:'audio',
+      })
+    await flushMediaOutbox()
+    const row=(await listLocalMedia()).find(x=>x.mediaId===imported)!
+    expect(row.capture).toBeUndefined()
+    expect(row.ownerAssignmentState).toBe('queued')
+    const proof=row.assignmentImport!
+    expect(JSON.parse(proof.contract)).toMatchObject({source:'import',mediaId:imported,assignmentId:f.assignmentId})
+    expect(JSON.parse(proof.contract)).not.toHaveProperty('startedAt')
+    expect(JSON.stringify(row)).not.toContain('private import')
+    network(f.assignmentId,imported,'ok')
+    vi.stubGlobal('navigator',{onLine:true})
+    activeSession.value={...f.session,online:true}
+    await flushMediaOutbox()
+    expect((await listLocalMedia()).find(x=>x.mediaId===imported)).toMatchObject({state:'synced',ownerAssignmentState:'synced'})
+    expect(mocks.jsonApi.mock.calls.some(c=>c[0]==='/assignments/v1/'+f.assignmentId+'/owned-media'
+      &&c[2].contract===proof.contract&&c[2].signature===proof.signature)).toBe(true)
+  })
   it('registers exact signed proof once after ciphertext receipt',async()=>{
     const f=await fixture()
     network(f.assignmentId,f.id,'ok')

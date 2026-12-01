@@ -1967,6 +1967,48 @@ final class AssignmentV1Test extends TestCase
         return $this->signed('owner','pb3.assignment-policy.v7',$body);
     }
 
+    public function test_owned_import_has_separate_signature_and_rejects_disabled_or_stale_policy():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedImportPolicy(false))->assertOk();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $media=$this->mediaAndGrant('video');
+        DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$media['id'])->update([
+            'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+        ]);
+        $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>2,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>'video'];
+        $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-media-capture.v1',$claim))->assertUnauthorized();
+        $this->assertDatabaseCount('assignment_owned_media_v1',0);
+        $this->postJson($url.'/policy',$this->signedImportPolicy(true,2))->assertOk();
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $claim['policyRevision']=3;$claim['policyHash']=hash('sha256',$a->latest_policy_contract);
+        $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            ...$claim,'mediaType'=>'audio',
+        ]))->assertConflict();
+        $this->as('recipient');
+        $this->postJson($url.'/owned-media',$proof)->assertUnauthorized();
+        $this->as('owner');
+        $this->postJson($url.'/owned-media',$proof)->assertCreated();
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_media_v1',1);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedVideoCount',1);
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+        $this->postJson($url.'/policy',$this->signedImportPolicy(false,3))->assertOk();
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_media_v1',1);
+    }
+
     public function test_owner_p2_capture_receipts_are_idempotent_counted_and_cross_device_visible_without_self_grant():void
     {
         $this->createAssignment();
