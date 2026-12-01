@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {t} from '../ui/fieldwork/ui-language'
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
 import { formatGPS } from '../ui/fieldwork/format-gps'
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {useDialogFocus} from '../ui/fieldwork/dialog-focus'
@@ -165,7 +166,7 @@ const sorting=ref<SortOrder>('created')
 const sortDraft=ref<SortOrder>('created')
 function openSettings():void{
   if(!assignmentTabActive||activeSheet.value)return
-  rememberOpener(document.querySelector('.shell-header button[aria-label="Настройки заданий"]'))
+  rememberOpener(document.querySelector('.shell-header button[aria-label="'+t('Настройки заданий')+'"]'))
   sortDraft.value=sorting.value
   settingsOpen.value=true
 }
@@ -225,9 +226,9 @@ function canOpenCamera(assignment:VisibleAssignment):boolean{
     ||(assignment.assignmentAccessUntil??Infinity)<=now)return false
   return true
 }
-const dateFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'})
+const dateFormatter=computed(()=>new Intl.DateTimeFormat(displayedLanguage.value,{day:'numeric',month:'short'}))
 function dateText(value:number|null|undefined):string{
-  return typeof value==='number'?dateFormatter.format(value):'Без срока'
+  return typeof value==='number'?dateFormatter.value.format(value):t('Без срока')
 }
 function calendarDay(value:number):number{
   const date=new Date(value)
@@ -235,10 +236,11 @@ function calendarDay(value:number):number{
 }
 function duration(assignment:VisibleAssignment):string{
   const finish=effectiveEnd(assignment)
-  if(finish===null)return 'Без срока'
+  if(finish===null)return t('Без срока')
   const days=(calendarDay(finish)-calendarDay(assignment.startsAt))/86400000
   if(days<0)return '—'
-  return days>=14&&days%7===0?days/7+' нед.':days+' дн.'
+  return displayedLanguage.value==='ru'?(days>=14&&days%7===0?days/7+' нед.':days+' дн.')
+    :new Intl.NumberFormat('en',{style:'unit',unit:days>=14&&days%7===0?'week':'day',unitDisplay:'short'}).format(days>=14&&days%7===0?days/7:days)
 }
 function canOpenBrowser(assignment:VisibleAssignment):boolean{
   const now=Date.now()
@@ -1084,21 +1086,21 @@ onBeforeUnmount(suspendAssignments)
 <template>
 <section ref="assignmentPage" class="approved-assignments content-inner" data-testid="assignments-page">
 <div class="page-heading"><h1>{{ t('Задания') }}</h1><div class="task-counters" :aria-label="t('Статистика заданий')"><div><strong>{{count}}</strong><small>{{ t('Всего') }}</small></div><div><strong>{{activeCount}}</strong><small>{{ t('Активных') }}</small></div><div><strong>{{finishedCount}}</strong><small>{{ t('Готово') }}</small></div></div></div>
-<nav class="list-tabs" role="tablist" :aria-label="t('Фильтр заданий')"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{item.label}}</button></nav>
+<nav class="list-tabs" role="tablist" :aria-label="t('Фильтр заданий')"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{ t(item.label) }}</button></nav>
 <label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" :aria-label="t('Поиск заданий')" :placeholder="t('Поиск по заданиям')" autocomplete="off"></label>
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
 <article v-for="assignment in visible" :key="assignment.id" class="task-card" :data-testid="'assignment-card-'+assignment.id">
-<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="rememberOpener($event.currentTarget);workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||'Зашифрованное задание'}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?'Не принято':assignment.localState==='retry'?'Повтор отправки':assignment.localState==='queued'?'В очереди':assignment.state==='finished'?'Завершено':assignment.startsAt>Date.now()?'Запланировано':'В работе'}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?'Владелец':'Исполнитель'}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="'Действия: '+(assignment.data?.title||assignment.id)" @click="rememberOpener($event.currentTarget);choose(assignment.id);menuOpen=true">•••</button></div>
+<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="rememberOpener($event.currentTarget);workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):t('Исполнитель')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" @click="rememberOpener($event.currentTarget);choose(assignment.id);menuOpen=true">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
   <div><small>{{ t('Начало') }}</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
-  <div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?'По автоудалению':'Окончание'}}</small><strong>{{dateText(effectiveEnd(assignment))}}</strong></div>
+  <div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?t('По автоудалению'):t('Окончание')}}</small><strong>{{dateText(effectiveEnd(assignment))}}</strong></div>
   <div><small>{{ t('Длительность') }}</small><strong>{{duration(assignment)}}</strong></div>
 </div>
-<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Файлы: {{dateText(assignment.filesAccessUntil)}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>Задание: {{dateText(assignment.assignmentAccessUntil)}}</span></div>
+<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ t('Файлы:') }} {{dateText(assignment.filesAccessUntil)}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>{{ t('Задание:') }} {{dateText(assignment.assignmentAccessUntil)}}</span></div>
 <div class="media-summary"><strong>{{ t('Материалы') }}</strong><b v-if="progressPercentage(assignment)!==null">{{progressPercentage(assignment)}}%</b></div>
-<div class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/><rect x="9" y="2" width="6" height="13" rx="3"/></template></svg><span class="media-name">{{media.label}}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="media.label" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
+<div class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/><rect x="9" y="2" width="6" height="13" rx="3"/></template></svg><span class="media-name">{{ t(media.label) }}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="t(media.label)" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
 <template v-if="progressPercentage(assignment)!==null"><div class="task-total"><span>{{ t('Выполнено по целям') }}</span><strong>{{visibleMedia(assignment).filter(m=>m.goal!==null).reduce((n,m)=>n+Math.min(m.count??0,m.goal!),0)}} <span>/ {{visibleMedia(assignment).reduce((n,m)=>n+(m.goal??0),0)}}</span></strong></div><div class="task-track"><i :style="{width:progressPercentage(assignment)+'%'}"></i></div></template>
 <div v-if="canOpenCamera(assignment)||canOpenBrowser(assignment)" class="task-actions">
   <RouterLink v-if="canOpenCamera(assignment)" class="primary" :to="{path:'/camera',query:{assignmentId:assignment.id}}" :data-testid="'assignment-capture-'+assignment.id">
@@ -1116,32 +1118,32 @@ onBeforeUnmount(suspendAssignments)
 </article>
 <div v-if="!visible.length" class="empty-state">{{ t('Задания не найдены') }}</div>
 </div>
-<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" :aria-label="t('Настройки заданий')" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>{{ t('Настройки заданий') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">{{ t('Сортировка') }}<select v-model="sortDraft" id="sort-select"><option value="created">{{ t('Дата создания') }}</option><option disabled>{{ t('Дата изменения') }}</option><option value="files">{{ t('Количество материалов') }}</option><option value="deadline">{{ t('Дата завершения') }}</option></select></label><button type="button" @click="applySorting">{{ t('Применить') }}</button><button type="button" :disabled="busy||syncing" @click="synchronize">{{ t('Синхронизировать') }}</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
+<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" :aria-label="t('Настройки заданий')" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>{{ t('Настройки заданий') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">{{ t('Сортировка') }}<select v-model="sortDraft" id="sort-select"><option value="created">{{ t('Дата создания') }}</option><option disabled>{{ t('Дата изменения') }}</option><option value="files">{{ t('Количество материалов') }}</option><option value="deadline">{{ t('Дата завершения') }}</option></select></label><button type="button" @click="applySorting">{{ t('Применить') }}</button><button type="button" :disabled="busy||syncing" @click="synchronize">{{ t('Синхронизировать') }}</button><p v-if="monthlyUsage" class="dialog-note">{{ t('Заданий за месяц:') }} {{monthlyUsage.used}} / {{monthlyUsage.limit??t('без ограничений')}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
 <div v-if="selected&&menuOpen" class="dialog-overlay" @click.self="choose('')" @keydown.esc.stop="choose('')">
-  <section class="dialog-sheet" data-assignment-sheet="menu" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Действия с заданием'" @keydown="onDialogKeydown">
-    <div class="dialog-heading"><strong>{{selected.data?.title||'Задание'}}</strong><button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button></div>
+  <section class="dialog-sheet" data-assignment-sheet="menu" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Действия с заданием')" @keydown="onDialogKeydown">
+    <div class="dialog-heading"><strong>{{selected.data?.title||t('Задание')}}</strong><button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button></div>
     <div class="dialog-content">
       <button type="button" @click="menuOpen=false">{{ t('Открыть задание') }}</button>
       <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">{{ t('Редактировать') }}</RouterLink>
       <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">{{ t('Дублировать') }}</button>
-      <button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected.state==='finished'?'resume':'finish')">{{selected.state==='finished'?'Возобновить':'Завершить'}}</button>
+      <button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected.state==='finished'?'resume':'finish')">{{selected.state==='finished'?t('Возобновить'):t('Завершить')}}</button>
     </div>
   </section>
 </div>
 <div v-if="selected&&!workOpen&&!menuOpen" class="dialog-overlay" @keydown.esc.stop="choose('')" @click.self="choose('')">
-  <section class="dialog-sheet" data-assignment-sheet="detail" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'" @keydown="onDialogKeydown">
+  <section class="dialog-sheet" data-assignment-sheet="detail" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Задание')" @keydown="onDialogKeydown">
     <div class="dialog-heading">
-      <strong>{{selected.data?.title||'Задание'}}</strong>
+      <strong>{{selected.data?.title||t('Задание')}}</strong>
       <button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button>
     </div>
     <div class="dialog-content">
       <div class="dialog-note">
         <strong>{{selected.data?.title}}</strong>
         <p>{{selected.data?.instructions}}</p>
-        <div class="dialog-rule">Начало: {{dateText(selected.startsAt)}} · Завершение: {{dateText(effectiveEnd(selected))}}</div>
-        <div v-if="selected.filesAccessUntil" class="dialog-rule">Закрытие доступа к файлам: {{dateText(selected.filesAccessUntil)}}</div>
-        <div v-if="selected.assignmentAccessUntil" class="dialog-rule">Закрытие доступа к заданию: {{dateText(selected.assignmentAccessUntil)}}</div>
-        <div v-for="media in visibleMedia(selected)" :key="media.kind" class="dialog-rule">{{media.label}}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div>
+        <div class="dialog-rule">{{ t('Начало:') }} {{dateText(selected.startsAt)}} · {{ t('Завершение:') }} {{dateText(effectiveEnd(selected))}}</div>
+        <div v-if="selected.filesAccessUntil" class="dialog-rule">{{ t('Закрытие доступа к файлам:') }} {{dateText(selected.filesAccessUntil)}}</div>
+        <div v-if="selected.assignmentAccessUntil" class="dialog-rule">{{ t('Закрытие доступа к заданию:') }} {{dateText(selected.assignmentAccessUntil)}}</div>
+        <div v-for="media in visibleMedia(selected)" :key="media.kind" class="dialog-rule">{{ t(media.label) }}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div>
       </div>
       <RouterLink v-if="canOpenBrowser(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}">{{ t('Открыть Browser') }}</RouterLink>
       <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">{{ t('Редактировать задание') }}</RouterLink>
@@ -1150,9 +1152,9 @@ onBeforeUnmount(suspendAssignments)
   </section>
 </div>
 <template v-if="activeSession">
-      <div v-if="selected&&workOpen" class="dialog-overlay" @keydown.esc.stop="choose('')"><section class="dialog-sheet" data-assignment-sheet="work" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Участники и материалы'" @keydown="onDialogKeydown"><div class="dialog-content assignment-detail">
+      <div v-if="selected&&workOpen" class="dialog-overlay" @keydown.esc.stop="choose('')"><section class="dialog-sheet" data-assignment-sheet="work" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Участники и материалы')" @keydown="onDialogKeydown"><div class="dialog-content assignment-detail">
         <div class="assignment-detail-title">
-          <h2>{{ selected.data?.title||'Зашифрованное задание' }}</h2>
+          <h2>{{ selected.data?.title||t('Зашифрованное задание') }}</h2>
           <button type="button" @click="choose('')">{{ t('Закрыть') }}</button>
         </div>
         <p v-if="selected.state==='active'&&selected.localState!=='queued'">
@@ -1162,38 +1164,38 @@ onBeforeUnmount(suspendAssignments)
         <div v-if="selected.data&&selected.data.version!==1" class="assignment-private-media-instructions"
           data-testid="assignment-private-media-instructions">
           <p v-if="selected.data.photoInstructions" class="muted">
-            <strong>Инструкции для фото:</strong> {{ selected.data.photoInstructions }}
+            <strong>{{ t('Инструкции для фото:') }}</strong> {{ selected.data.photoInstructions }}
           </p>
           <p v-if="selected.allowedMedia.includes('video')&&selected.data.videoInstructions"
-            class="muted"><strong>Инструкции для видео:</strong> {{ selected.data.videoInstructions }}</p>
+            class="muted"><strong>{{ t('Инструкции для видео:') }}</strong> {{ selected.data.videoInstructions }}</p>
           <p v-if="selected.allowedMedia.includes('audio')&&selected.data.audioInstructions"
-            class="muted"><strong>Инструкции для аудио:</strong> {{ selected.data.audioInstructions }}</p>
+            class="muted"><strong>{{ t('Инструкции для аудио:') }}</strong> {{ selected.data.audioInstructions }}</p>
         </div>
         <p><code>{{ selected.id }}</code></p>
-        <p class="muted">Разрешённые типы: {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?'Без цели по фото':'Фото: цель '+selected.goal }} · {{ selected.isOwner?'Владелец':'Исполнитель' }}</p>
-        <p class="muted">Цели для прогресса: Видео — {{ selected.videoGoal??'не задана' }}, Аудио — {{ selected.audioGoal??'не задана' }}. Цели не ограничивают отправку файлов.</p>
+        <p class="muted">Разрешённые типы: {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):t('Исполнитель') }}</p>
+        <p class="muted">Цели для прогресса: Видео — {{ selected.videoGoal??t('не задана') }}, Аудио — {{ selected.audioGoal??t('не задана') }}. Цели не ограничивают отправку файлов.</p>
         <p class="muted">
-          Подписанные требования: категория {{ selected.requirements.requiredCategory?'обязательна':'необязательна' }};
+          Подписанные требования: категория {{ selected.requirements.requiredCategory?t('обязательна'):t('необязательна') }};
           описание минимум {{ selected.requirements.descriptionMinLength }} символов;
-          GPS {{ selected.requirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.requirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-if="selected.allowedMedia.includes('video')" class="muted" data-testid="assignment-video-requirements">
-          Видео: категория {{ selected.videoRequirements.requiredCategory?'обязательна':'необязательна' }},
+          Видео: категория {{ selected.videoRequirements.requiredCategory?t('обязательна'):t('необязательна') }},
           описание минимум {{ selected.videoRequirements.descriptionMinLength }} символов,
-          GPS {{ selected.videoRequirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.videoRequirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-if="selected.allowedMedia.includes('audio')" class="muted" data-testid="assignment-audio-requirements">
-          Аудио: категория {{ selected.audioRequirements.requiredCategory?'обязательна':'необязательна' }},
+          Аудио: категория {{ selected.audioRequirements.requiredCategory?t('обязательна'):t('необязательна') }},
           описание минимум {{ selected.audioRequirements.descriptionMinLength }} символов,
-          GPS {{ selected.audioRequirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.audioRequirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-for="item in [
           {name:'Фото',allowed:selected.allowedMedia.includes('photo'),rules:selected.photoAdvanced},
           {name:'Видео',allowed:selected.allowedMedia.includes('video'),rules:selected.videoAdvanced},
           {name:'Аудио',allowed:selected.allowedMedia.includes('audio'),rules:selected.audioAdvanced},
         ]" :key="item.name" v-show="item.allowed" class="muted">
-          {{ item.name }} — допустимые категории: {{ item.rules.allowedCategories.join(', ')||'любые' }};
-          обязательные теги: {{ item.rules.requiredTags.join(', ')||'нет' }}.
+          {{ item.name }} — допустимые категории: {{ item.rules.allowedCategories.join(', ')||t('любые') }};
+          обязательные теги: {{ item.rules.requiredTags.join(', ')||t('нет') }}.
         </p>
         <p v-if="selected.confirmedPhotos!==null" class="muted">
           Подтверждено сервером: Фото {{ selected.confirmedPhotos }}
@@ -1224,28 +1226,28 @@ onBeforeUnmount(suspendAssignments)
               :disabled="busy||pendingStateChange||(selected.blockAfterEnd&&selected.endsAt!==null&&selected.endsAt<=Date.now())"
               @click="changeState('resume')">{{ t('Возобновить задание') }}</button>
           </div>
-          <p v-if="pendingStateChange" class="muted" role="status">Подписанное изменение состояния или правил ожидает подтверждения сервера.</p>
+          <p v-if="pendingStateChange" class="muted" role="status">{{ t('Подписанное изменение состояния или правил ожидает подтверждения сервера.') }}</p>
           <div v-if="selected.state==='active'" class="dialog-note"
             @input="ownerFormTouched=true" @change="ownerFormTouched=true">
-            <h3>Подписанные правила съёмки</h3>
-            <label for="assignment-edited-goal">Цель по фото (пусто — без цели)</label>
-            <input id="assignment-edited-goal" v-model="editedGoal" type="number" min="1" max="9999" placeholder="Без цели">
+            <h3>{{ t('Подписанные правила съёмки') }}</h3>
+            <label for="assignment-edited-goal">{{ t('Цель по фото (пусто — без цели)') }}</label>
+            <input id="assignment-edited-goal" v-model="editedGoal" type="number" min="1" max="9999" :placeholder="t('Без цели')">
             <label class="checkline">
               <input id="assignment-category-required" v-model="editedRequiredCategory" type="checkbox">
               Категория обязательна
             </label>
-            <label for="assignment-description-min">Описание: минимум символов (0 — необязательно)</label>
+            <label for="assignment-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
             <input id="assignment-description-min" v-model="editedDescriptionMin"
               type="number" min="0" max="4000">
             <label class="checkline">
               <input id="assignment-gps-required" v-model="editedRequiredGps" type="checkbox">
               GPS обязателен
             </label>
-            <label for="assignment-photo-allowed">Фото · допустимые категории (через запятую; пусто — любые)</label>
+            <label for="assignment-photo-allowed">{{ t('Фото · допустимые категории (через запятую; пусто — любые)') }}</label>
             <textarea id="assignment-photo-allowed" v-model="editedPhotoAllowed" rows="2" maxlength="1500"/>
-            <label for="assignment-photo-required-tags">Фото · обязательные теги (через запятую; пусто — нет)</label>
+            <label for="assignment-photo-required-tags">{{ t('Фото · обязательные теги (через запятую; пусто — нет)') }}</label>
             <textarea id="assignment-photo-required-tags" v-model="editedPhotoTags" rows="2" maxlength="600"/>
-            <p class="muted">Дополнительные типы — отдельное добровольное расширение подписанной политики. Ранее созданные задания разрешают только фото.</p>
+            <p class="muted">{{ t('Дополнительные типы — отдельное добровольное расширение подписанной политики. Ранее созданные задания разрешают только фото.') }}</p>
             <label class="checkline">
               <input id="assignment-allow-video" v-model="editedAllowVideo" type="checkbox">
               Разрешить видео (E2EE)
@@ -1254,143 +1256,143 @@ onBeforeUnmount(suspendAssignments)
               <input id="assignment-allow-audio" v-model="editedAllowAudio" type="checkbox">
               Разрешить аудио (E2EE)
             </label>
-            <label v-if="editedAllowVideo" for="assignment-video-goal">Цель по видео (1–999, пусто — без цели)</label>
+            <label v-if="editedAllowVideo" for="assignment-video-goal">{{ t('Цель по видео (1–999, пусто — без цели)') }}</label>
             <input v-if="editedAllowVideo" id="assignment-video-goal" v-model="editedVideoGoal"
-              type="number" min="1" max="999" step="1" placeholder="Без цели">
-            <label v-if="editedAllowAudio" for="assignment-audio-goal">Цель по аудио (1–999, пусто — без цели)</label>
+              type="number" min="1" max="999" step="1" :placeholder="t('Без цели')">
+            <label v-if="editedAllowAudio" for="assignment-audio-goal">{{ t('Цель по аудио (1–999, пусто — без цели)') }}</label>
             <input v-if="editedAllowAudio" id="assignment-audio-goal" v-model="editedAudioGoal"
-              type="number" min="1" max="999" step="1" placeholder="Без цели">
+              type="number" min="1" max="999" step="1" :placeholder="t('Без цели')">
             <div v-if="editedAllowVideo" class="dialog-note">
-              <h4>Обязательные приватные поля видео</h4>
+              <h4>{{ t('Обязательные приватные поля видео') }}</h4>
               <label class="checkline"><input id="assignment-video-required-category"
-                v-model="editedVideoReqCategory" type="checkbox">Категория обязательна</label>
-              <label for="assignment-video-description-min">Описание: минимум символов (0 — необязательно)</label>
+                v-model="editedVideoReqCategory" type="checkbox">{{ t('Категория обязательна') }}</label>
+              <label for="assignment-video-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
               <input id="assignment-video-description-min" v-model="editedVideoReqDescription"
                 type="number" min="0" max="4000" step="1">
               <label class="checkline"><input id="assignment-video-required-gps"
-                v-model="editedVideoReqGps" type="checkbox">GPS обязателен</label>
-              <label for="assignment-video-allowed">Допустимые категории видео (через запятую)</label>
+                v-model="editedVideoReqGps" type="checkbox">{{ t('GPS обязателен') }}</label>
+              <label for="assignment-video-allowed">{{ t('Допустимые категории видео (через запятую)') }}</label>
               <textarea id="assignment-video-allowed" v-model="editedVideoAllowed" rows="2" maxlength="1500"/>
-              <label for="assignment-video-required-tags">Обязательные теги видео (через запятую)</label>
+              <label for="assignment-video-required-tags">{{ t('Обязательные теги видео (через запятую)') }}</label>
               <textarea id="assignment-video-required-tags" v-model="editedVideoTags" rows="2" maxlength="600"/>
             </div>
             <div v-if="editedAllowAudio" class="dialog-note">
-              <h4>Обязательные приватные поля аудио</h4>
+              <h4>{{ t('Обязательные приватные поля аудио') }}</h4>
               <label class="checkline"><input id="assignment-audio-required-category"
-                v-model="editedAudioReqCategory" type="checkbox">Категория обязательна</label>
-              <label for="assignment-audio-description-min">Описание: минимум символов (0 — необязательно)</label>
+                v-model="editedAudioReqCategory" type="checkbox">{{ t('Категория обязательна') }}</label>
+              <label for="assignment-audio-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
               <input id="assignment-audio-description-min" v-model="editedAudioReqDescription"
                 type="number" min="0" max="4000" step="1">
               <label class="checkline"><input id="assignment-audio-required-gps"
-                v-model="editedAudioReqGps" type="checkbox">GPS обязателен</label>
-              <label for="assignment-audio-allowed">Допустимые категории аудио (через запятую)</label>
+                v-model="editedAudioReqGps" type="checkbox">{{ t('GPS обязателен') }}</label>
+              <label for="assignment-audio-allowed">{{ t('Допустимые категории аудио (через запятую)') }}</label>
               <textarea id="assignment-audio-allowed" v-model="editedAudioAllowed" rows="2" maxlength="1500"/>
-              <label for="assignment-audio-required-tags">Обязательные теги аудио (через запятую)</label>
+              <label for="assignment-audio-required-tags">{{ t('Обязательные теги аудио (через запятую)') }}</label>
               <textarea id="assignment-audio-required-tags" v-model="editedAudioTags" rows="2" maxlength="600"/>
             </div>
-            <p class="muted">Цели — только для подсчёта подтверждённого прогресса. При отключении типа его цель и требования сбрасываются в следующей подписанной версии.</p>
+            <p class="muted">{{ t('Цели — только для подсчёта подтверждённого прогресса. При отключении типа его цель и требования сбрасываются в следующей подписанной версии.') }}</p>
             <button type="button"
               :disabled="busy||selected.localState==='queued'||pendingStateChange"
-              @click="changeGoal">Подписать новые правила</button>
-            <p class="muted">Допустимые категории и обязательные названия тегов — открытая часть подписанной политики и видны серверу. Фактически выбранная категория, применённые теги, описание и GPS шифруются на устройстве. Это проверка клиента, а не независимое подтверждение происхождения файла или GPS.</p>
+              @click="changeGoal">{{ t('Подписать новые правила') }}</button>
+            <p class="muted">{{ t('Допустимые категории и обязательные названия тегов — открытая часть подписанной политики и видны серверу. Фактически выбранная категория, применённые теги, описание и GPS шифруются на устройстве. Это проверка клиента, а не независимое подтверждение происхождения файла или GPS.') }}</p>
           </div>
-          <p v-if="pendingPolicyChange" class="muted">Новая версия правил находится в локальной очереди. Старые снимки сохраняют исходную подписанную политику.</p>
-          <p class="muted">Завершение прекращает новые отправки в задание и съёмку после закрытия, но не удаляет личные фотографии участников и выданные ранее разрешения.</p>
+          <p v-if="pendingPolicyChange" class="muted">{{ t('Новая версия правил находится в локальной очереди. Старые снимки сохраняют исходную подписанную политику.') }}</p>
+          <p class="muted">{{ t('Завершение прекращает новые отправки в задание и съёмку после закрытия, но не удаляет личные фотографии участников и выданные ранее разрешения.') }}</p>
           <h3>{{ t('Участники') }}</h3>
-          <label for="assignment-recipient-id">ID аккаунта исполнителя</label>
-          <input id="assignment-recipient-id" v-model="recipientId" autocomplete="off" spellcheck="false" placeholder="UUID аккаунта">
-          <button type="button" :disabled="busy||!recipientId" @click="inspectRecipient">Проверить ключ исполнителя</button>
+          <label for="assignment-recipient-id">{{ t('ID аккаунта исполнителя') }}</label>
+          <input id="assignment-recipient-id" v-model="recipientId" autocomplete="off" spellcheck="false" :placeholder="t('UUID аккаунта')">
+          <button type="button" :disabled="busy||!recipientId" @click="inspectRecipient">{{ t('Проверить ключ исполнителя') }}</button>
           <div v-if="ownerCheck" id="assignment-contributor-key-verification" class="fingerprint-panel">
-            <strong>Отпечаток исполнителя</strong>
+            <strong>{{ t('Отпечаток исполнителя') }}</strong>
             <code>{{ ownerCheck.fingerprint }}</code>
             <template v-if="!ownerCheck.confirmed">
-              <p class="muted">Сверьте отпечаток через независимый канал. Подпись из серверного каталога не заменяет независимую проверку.</p>
-              <label class="checkline"><input v-model="checkAgreed" type="checkbox"> Я сверил отпечаток исполнителя</label>
-              <button type="button" :disabled="busy||!checkAgreed" @click="approveRecipient">Подтвердить исполнителя</button>
+              <p class="muted">{{ t('Сверьте отпечаток через независимый канал. Подпись из серверного каталога не заменяет независимую проверку.') }}</p>
+              <label class="checkline"><input v-model="checkAgreed" type="checkbox"> {{ t('Я сверил отпечаток исполнителя') }}</label>
+              <button type="button" :disabled="busy||!checkAgreed" @click="approveRecipient">{{ t('Подтвердить исполнителя') }}</button>
             </template>
-            <p v-else class="toast">Ключ подтверждён</p>
+            <p v-else class="toast">{{ t('Ключ подтверждён') }}</p>
           </div>
-          <button v-if="ownerCheck?.confirmed" type="button" :disabled="busy||selected.localState==='queued'" @click="invite">Пригласить исполнителя</button>
-          <h3>Подтверждённые материалы</h3>
-          <button type="button" :disabled="busy" @click="loadSubmissions">Обновить материалы</button>
-          <p v-if="!submissions.length&&!mediaSubmissions.length" class="muted">Нет подтверждённых отправок или доступа по E2EE grant.</p>
+          <button v-if="ownerCheck?.confirmed" type="button" :disabled="busy||selected.localState==='queued'" @click="invite">{{ t('Пригласить исполнителя') }}</button>
+          <h3>{{ t('Подтверждённые материалы') }}</h3>
+          <button type="button" :disabled="busy" @click="loadSubmissions">{{ t('Обновить материалы') }}</button>
+          <p v-if="!submissions.length&&!mediaSubmissions.length" class="muted">{{ t('Нет подтверждённых отправок или доступа по E2EE grant.') }}</p>
           <div v-for="entry in submissions" :key="entry.submissionId" class="photo-row">
             <div>
               <strong>{{ entry.photoId.slice(0,8) }}</strong>
-              <small>{{ verifiedPhotoReceipts[entry.submissionId]?'Подпись отправки проверена':'Подпись отправки не проверена' }}</small>
+              <small>{{ verifiedPhotoReceipts[entry.submissionId]?t('Подпись отправки проверена'):t('Подпись отправки не проверена') }}</small>
               <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
-            <button v-if="!verifiedPhotoReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">Сверить ключ автора</button>
-            <button type="button" :disabled="busy" @click="openSubmission(entry.photoGrantId)">Просмотр</button>
+            <button v-if="!verifiedPhotoReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
+            <button type="button" :disabled="busy" @click="openSubmission(entry.photoGrantId)">{{ t('Просмотр') }}</button>
           </div>
           <button v-if="photoNextCursor" type="button"
             :disabled="busy||loadingMorePhotos" @click="loadMorePhotoSubmissions">
-            {{ loadingMorePhotos?'Загрузка фотографий…':'Загрузить ещё фотографии' }}
+            {{ loadingMorePhotos?t('Загрузка фотографий…'):t('Загрузить ещё фотографии') }}
           </button>
           <div v-for="entry in mediaSubmissions" :key="entry.submissionId" class="photo-row" data-testid="assignment-media-submission">
             <div>
-              <strong>{{ entry.mediaType==='video'?'Видео':entry.mediaType==='photo'?'Фото P2':'Аудио' }} · {{ entry.mediaId.slice(0,8) }}</strong>
-              <small>{{ entry.capturedInAssignment?'Заявлена запись по заданию (не доказательство камеры)':'Личный файл · передан вручную' }}</small>
-              <small>{{ verifiedMediaReceipts[entry.submissionId]?'Подпись согласия исполнителя проверена':'Подпись согласия исполнителя не проверена' }}</small>
+              <strong>{{ entry.mediaType==='video'?t('Видео'):entry.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ entry.mediaId.slice(0,8) }}</strong>
+              <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
+              <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
               <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
-            <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">Сверить ключ автора</button>
-            <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">Открыть медиа задания</button>
+            <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
+            <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">{{ t('Открыть медиа задания') }}</button>
           </div>
           <button v-if="mediaNextCursor" type="button"
             :disabled="busy||loadingMoreMedia" @click="loadMoreMediaSubmissions">
-            {{ loadingMoreMedia?'Загрузка материалов…':'Загрузить ещё материалы' }}
+            {{ loadingMoreMedia?t('Загрузка материалов…'):t('Загрузить ещё материалы') }}
           </button>
         </template>
 
         <template v-else>
-          <h3>Исполнитель</h3>
+          <h3>{{ t('Исполнитель') }}</h3>
           <button v-if="invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')"
             type="button" :disabled="busy" @click="inspectOwner(invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')!)">
             Проверить ключ владельца
           </button>
-          <h3>Файлы · мои снимки</h3>
-          <p class="muted">Перед передачей проверяются подпись правил, принадлежность фото заданию и обязательные поля. Подписанный E2EE grant даст владельцу задания возможность расшифровать и фото, и метаданные (включая описание и GPS, если указаны). Сервер их не видит. Для личного снимка потребуется отдельное подтверждение.</p>
+          <h3>{{ t('Файлы · мои снимки') }}</h3>
+          <p class="muted">{{ t('Перед передачей проверяются подпись правил, принадлежность фото заданию и обязательные поля. Подписанный E2EE grant даст владельцу задания возможность расшифровать и фото, и метаданные (включая описание и GPS, если указаны). Сервер их не видит. Для личного снимка потребуется отдельное подтверждение.') }}</p>
           <div v-for="photo in eligiblePhotos" :key="photo.key" class="photo-row">
             <div><strong>{{ photo.photoId.slice(0,8) }}</strong>
-              <small>{{ photo.capture?'Снято для этого задания':'Личный снимок · отдельная передача' }}</small>
+              <small>{{ photo.capture?t('Снято для этого задания'):t('Личный снимок · отдельная передача') }}</small>
               <small>{{ photo.state }}</small>
             </div>
-            <button type="button" :disabled="busy||!contributorCheck?.confirmed" @click="submit(photo)">Отправить в задание</button>
+            <button type="button" :disabled="busy||!contributorCheck?.confirmed" @click="submit(photo)">{{ t('Отправить в задание') }}</button>
           </div>
-          <p v-if="!eligiblePhotos.length" class="muted">Для этого задания нет подходящих синхронизированных фотографий.</p>
+          <p v-if="!eligiblePhotos.length" class="muted">{{ t('Для этого задания нет подходящих синхронизированных фотографий.') }}</p>
           <template v-if="selected.allowedMedia.length">
-            <h3>Файлы P2 · фото, видео и аудио из Browser</h3>
-            <p class="muted">Понадобится зашифрованный файл разрешённого типа. До E2EE-передачи проверяются подписанные требования задания к категории, описанию, GPS и тегам; фактические приватные значения серверу недоступны. Импортированное фото P2 считается личным файлом, отправленным участником; прямой JPEG из камеры получает отдельную подпись съёмки. Ни одна подпись не доказывает аппаратное происхождение или точность GPS.</p>
+            <h3>{{ t('Файлы P2 · фото, видео и аудио из Browser') }}</h3>
+            <p class="muted">{{ t('Понадобится зашифрованный файл разрешённого типа. До E2EE-передачи проверяются подписанные требования задания к категории, описанию, GPS и тегам; фактические приватные значения серверу недоступны. Импортированное фото P2 считается личным файлом, отправленным участником; прямой JPEG из камеры получает отдельную подпись съёмки. Ни одна подпись не доказывает аппаратное происхождение или точность GPS.') }}</p>
             <div v-for="file in eligibleMedia" :key="file.key" class="photo-row">
-              <div><strong>{{ file.mediaType==='video'?'Видео':file.mediaType==='photo'?'Фото P2':'Аудио' }} · {{ file.mediaId.slice(0,8) }}</strong>
-                <small>{{ file.capture?'Снято по заданию · подписано':'Личный медиафайл · требуется согласие' }}</small>
-                <small>{{ file.state }} · {{ file.plainBytes.toLocaleString('ru-RU') }} байт</small>
+              <div><strong>{{ file.mediaType==='video'?t('Видео'):file.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ file.mediaId.slice(0,8) }}</strong>
+                <small>{{ file.capture?t('Снято по заданию · подписано'):t('Личный медиафайл · требуется согласие') }}</small>
+                <small>{{ file.state }} · {{ file.plainBytes.toLocaleString(displayedLanguage) }} {{ t('байт') }}</small>
               </div>
               <button type="button" :disabled="busy||!contributorCheck?.confirmed"
-                @click="submitMedia(file)">Отправить медиа в задание</button>
+                @click="submitMedia(file)">{{ t('Отправить медиа в задание') }}</button>
             </div>
-            <p v-if="!eligibleMedia.length" class="muted">Нет синхронизированных файлов разрешённого типа.</p>
-            <RouterLink to="/browser">Импортировать фото, видео или аудио</RouterLink>
-            <p><RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">Снять фото P2 или записать видео/аудио по заданию</RouterLink></p>
+            <p v-if="!eligibleMedia.length" class="muted">{{ t('Нет синхронизированных файлов разрешённого типа.') }}</p>
+            <RouterLink to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>
+            <p><RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Снять фото P2 или записать видео/аудио по заданию') }}</RouterLink></p>
           </template>
-          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">Камера задания</RouterLink>
+          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Камера задания') }}</RouterLink>
         </template>
       </div></section></div>
 
       <div v-if="invites.some(i=>i.state==='pending')" class="dialog-note">
-        <h2>Приглашения</h2>
+        <h2>{{ t('Приглашения') }}</h2>
         <div v-for="invitation in invites.filter(i=>i.state==='pending')" :key="invitation.inviteId" class="assignment-invite">
-          <div><strong>Задание {{ invitation.assignmentId.slice(0,8) }}</strong>
-            <p class="muted">От {{ invitation.ownerAccountId.slice(0,8) }} · до {{ new Date(invitation.expiresAt).toLocaleString() }}</p>
+          <div><strong>{{ t('Задание') }} {{ invitation.assignmentId.slice(0,8) }}</strong>
+            <p class="muted">{{ t('От') }} {{ invitation.ownerAccountId.slice(0,8) }} · {{ t('до') }} {{ new Date(invitation.expiresAt).toLocaleString(displayedLanguage) }}</p>
           </div>
-          <button type="button" :disabled="busy" @click="inspectOwner(invitation)">Ключ владельца</button>
-          <button type="button" :disabled="busy||contributorCheck?.accountId!==invitation.ownerAccountId||!contributorCheck.confirmed" @click="accept(invitation)">Принять задание</button>
+          <button type="button" :disabled="busy" @click="inspectOwner(invitation)">{{ t('Ключ владельца') }}</button>
+          <button type="button" :disabled="busy||contributorCheck?.accountId!==invitation.ownerAccountId||!contributorCheck.confirmed" @click="accept(invitation)">{{ t('Принять задание') }}</button>
         </div>
       </div>
       <div v-if="removalNotices.length||cachedRemovalNotices.length||removalNoticesError"
         class="dialog-note" data-testid="assignment-removal-notices">
-        <h2>История участия</h2>
+        <h2>{{ t('История участия') }}</h2>
         <p v-if="removalNoticesError" class="error-text" role="alert">
           Не удалось получить подписанные уведомления: {{ removalNoticesError }}
         </p>
@@ -1398,15 +1400,15 @@ onBeforeUnmount(suspendAssignments)
           class="assignment-invite" :data-testid="'assignment-removal-'+row.notice.inviteId">
           <template v-if="row.verified">
             <div>
-              <strong>Исключён владельцем</strong>
-              <p class="muted">Задание {{ row.notice.assignmentId.slice(0,8) }}
+              <strong>{{ t('Исключён владельцем') }}</strong>
+              <p class="muted">{{ t('Задание') }} {{ row.notice.assignmentId.slice(0,8) }}
                 · Подпись владельца проверена на этом устройстве</p>
             </div>
           </template>
           <template v-else>
             <div>
-              <strong>Непроверенное уведомление об участии</strong>
-              <p class="muted">Подпись не подтверждена. Нельзя доверять статусу или считать это новым разрешением.</p>
+              <strong>{{ t('Непроверенное уведомление об участии') }}</strong>
+              <p class="muted">{{ t('Подпись не подтверждена. Нельзя доверять статусу или считать это новым разрешением.') }}</p>
             </div>
             <button type="button" :disabled="busy" @click="inspectOwner(row.notice)">
               Сверить ключ владельца
@@ -1418,44 +1420,44 @@ onBeforeUnmount(suspendAssignments)
           :data-testid="'assignment-offline-removal-'+row.proof.inviteId">
           <template v-if="row.verified">
             <div>
-              <strong>Исключён владельцем</strong>
-              <p class="muted">Задание {{ row.proof.assignmentId.slice(0,8) }}
+              <strong>{{ t('Исключён владельцем') }}</strong>
+              <p class="muted">{{ t('Задание') }} {{ row.proof.assignmentId.slice(0,8) }}
                 · Подпись исключения повторно проверена по ранее подтверждённому ключу владельца.
                 Это сохранённая история, не новое подтверждение от сервера.</p>
             </div>
           </template>
           <template v-else>
             <div>
-              <strong>Сохранённое уведомление пока не проверено</strong>
+              <strong>{{ t('Сохранённое уведомление пока не проверено') }}</strong>
               <p class="muted">Нет подтверждённого локального ключа или подпись не совпала.
                 Для актуального статуса потребуется защищённое подключение.</p>
             </div>
           </template>
         </div>
-        <p class="muted">Исключение закрывает будущий доступ по разрешениям задания. Уже расшифрованные офлайн-копии нельзя дистанционно отозвать.</p>
+        <p class="muted">{{ t('Исключение закрывает будущий доступ по разрешениям задания. Уже расшифрованные офлайн-копии нельзя дистанционно отозвать.') }}</p>
       </div>
 
       <div v-if="contributorCheck" class="foundation-card fingerprint-panel">
-        <strong>Отпечаток владельца задания</strong>
+        <strong>{{ t('Отпечаток владельца задания') }}</strong>
         <code>{{ contributorCheck.fingerprint }}</code>
         <template v-if="!contributorCheck.confirmed">
-          <p class="muted">Сверьте непосредственно с владельцем вне приложения.</p>
-          <label class="checkline"><input v-model="incomingAgreed" type="checkbox"> Я сверил отпечаток владельца</label>
-          <button type="button" :disabled="busy||!incomingAgreed" @click="approveOwner">Подтвердить владельца</button>
+          <p class="muted">{{ t('Сверьте непосредственно с владельцем вне приложения.') }}</p>
+          <label class="checkline"><input v-model="incomingAgreed" type="checkbox"> {{ t('Я сверил отпечаток владельца') }}</label>
+          <button type="button" :disabled="busy||!incomingAgreed" @click="approveOwner">{{ t('Подтвердить владельца') }}</button>
         </template>
-        <p v-else class="toast">Владелец подтверждён</p>
+        <p v-else class="toast">{{ t('Владелец подтверждён') }}</p>
       </div>
 
       <div v-if="selectedOperations.length" class="dialog-note">
-        <h2>Состояние операций</h2>
+        <h2>{{ t('Состояние операций') }}</h2>
         <div v-for="op in selectedOperations" :key="op.id" class="photo-row">
-          <div><strong>{{ op.kind }}</strong><small>{{ op.state }} · {{ new Date(op.createdAt).toLocaleString() }}</small></div>
+          <div><strong>{{ op.kind }}</strong><small>{{ op.state }} · {{ new Date(op.createdAt).toLocaleString(displayedLanguage) }}</small></div>
           <small v-if="op.lastError" class="error-text">{{ op.lastError }}</small>
         </div>
       </div>
 
       <div v-if="previewUrl" class="dialog-note">
-        <h2>Расшифровано на устройстве</h2>
+        <h2>{{ t('Расшифровано на устройстве') }}</h2>
         <img v-if="previewMime.startsWith('image/')" :src="previewUrl" class="decrypted-preview" alt="Полученная зашифрованная фотография">
         <video v-else-if="previewMime.startsWith('video/')" :src="previewUrl" class="decrypted-preview" controls playsinline preload="metadata"/>
         <audio v-else-if="previewMime.startsWith('audio/')" :src="previewUrl" controls preload="metadata"/>
@@ -1464,13 +1466,13 @@ onBeforeUnmount(suspendAssignments)
           <p v-if="previewPrivate.description">Описание: {{ previewPrivate.description }}</p>
           <p v-if="previewPrivate.tags?.length">Теги: {{ previewPrivate.tags.join(', ') }}</p>
           <p v-if="previewPrivate.gps">GPS: {{ formatGPS(previewPrivate.gps) }}</p>
-          <small>Приватные поля расшифрованы на устройстве по отдельному E2EE-разрешению.</small>
+          <small>{{ t('Приватные поля расшифрованы на устройстве по отдельному E2EE-разрешению.') }}</small>
         </div>
         <button type="button" @click="cleanPreview">{{ t('Закрыть') }}</button>
       </div>
 
-      <p v-if="notice" role="status" class="toast">{{ notice }}</p>
-      <p v-if="error" role="alert" class="error-text">{{ error }}</p>
+      <p v-if="notice" role="status" class="toast">{{ t(notice) }}</p>
+      <p v-if="error" role="alert" class="error-text">{{ t(error) }}</p>
     </template>
   </section>
 </template>
