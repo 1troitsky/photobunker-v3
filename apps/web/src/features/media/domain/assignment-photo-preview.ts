@@ -145,3 +145,23 @@ export async function makeAssignmentVideoStill(source:Blob,guard:()=>void):Promi
     video.removeAttribute('src');video.load();URL.revokeObjectURL(url)
   }
 }
+
+/** A type-only audio preview: no source bytes or private metadata enter this
+ * function. It does not represent the audio's waveform or actual duration. */
+export async function makeAssignmentAudioTile(guard:()=>void):Promise<Blob>{
+  guard()
+  const canvas=document.createElement('canvas')
+  canvas.width=80;canvas.height=80
+  const context=canvas.getContext('2d')
+  if(!context)invalid()
+  context.fillStyle='#242428';context.fillRect(0,0,80,80)
+  context.fillStyle='#eeeeee'
+  // Conventional music-note icon, deliberately independent of the recording.
+  context.fillRect(47,17,5,39);context.fillRect(30,17,22,5)
+  context.beginPath();context.ellipse(40,55,12,8,0,0,Math.PI*2);context.fill()
+  const result=await new Promise<Blob>((resolve,reject)=>{
+    canvas.toBlob(blob=>blob?resolve(blob):reject(Error('assignment.preview_invalid')),'image/jpeg',0.68)
+  })
+  guard()
+  return result
+}

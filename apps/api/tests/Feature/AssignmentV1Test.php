@@ -2243,6 +2243,11 @@ final class AssignmentV1Test extends TestCase
         $this->assertAssignmentStillPreview('video');
     }
 
+    public function test_owner_assignment_audio_type_tile_grant_never_exposes_recording():void
+    {
+        $this->assertAssignmentStillPreview('audio');
+    }
+
     private function assertAssignmentStillPreview(string $sourceKind):void
     {
         $this->createAssignment();$invite=$this->invite();$this->accept($invite);
@@ -2258,7 +2263,7 @@ final class AssignmentV1Test extends TestCase
             return $m;
         };
         $source=$file($sourceKind);$preview=$file();$other=$file();
-        if($sourceKind==='video')$this->postJson('/assignments/v1/'.$this->assignmentId.'/policy',
+        if($sourceKind!=='photo')$this->postJson('/assignments/v1/'.$this->assignmentId.'/policy',
             $this->signedNumberPolicy(true))->assertOk();
         $sourceExpiry=(int)DB::table('media_files_v1')->where('id',$source['id'])->value('expires_at');
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
@@ -2287,9 +2292,9 @@ final class AssignmentV1Test extends TestCase
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256,'expires_at'=>$sourceExpiry+1]);
         $send($grant)->assertConflict();
         DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
-        DB::table('media_files_v1')->where('id',$source['id'])->update(['media_type'=>'audio']);
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['media_type'=>'audio']);
         $send($grant)->assertUnprocessable();
-        DB::table('media_files_v1')->where('id',$source['id'])->update(['media_type'=>$sourceKind]);
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['media_type'=>'photo']);
         $send($grant)->assertCreated();
         $send($grant)->assertOk()->assertJsonPath('unchanged',true);
         $this->as('recipient');

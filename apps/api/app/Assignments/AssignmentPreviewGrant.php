@@ -33,7 +33,7 @@ final class AssignmentPreviewGrant
         abort_unless($source->account_id===$a->owner_account_id
             &&$preview->account_id===$a->owner_account_id
             &&$source->id!==$preview->id
-            &&$preview->media_type==='photo'&&in_array($source->media_type,['photo','video'],true)
+            &&$preview->media_type==='photo'&&in_array($source->media_type,['photo','video','audio'],true)
             &&$preview->state==='active'&&$source->state==='active'
             &&(int)$preview->plain_bytes>0&&(int)$preview->plain_bytes<=self::MAX_PREVIEW_BYTES
             &&$grant['expiresAt']<=(int)$source->expires_at

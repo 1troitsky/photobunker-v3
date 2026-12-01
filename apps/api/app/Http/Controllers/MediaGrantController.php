@@ -116,7 +116,7 @@ final class MediaGrantController extends Controller
                 abort_if($source->state!=='active'
                     ||$source->expires_at<=PhotoSync::nowMs(),410);
                 abort_unless($grant['version']===3?$source->media_type==='photo'
-                    :in_array($source->media_type,['photo','video'],true),422);
+                    :in_array($source->media_type,['photo','video','audio'],true),422);
                 abort_unless(hash_equals($source->contract_hash,
                     $grant['sourceContractHash']),409);
                 abort_unless($grant['expiresAt']<=(int)$source->expires_at,422);
@@ -228,7 +228,7 @@ final class MediaGrantController extends Controller
                             ->where(function($type){
                                 $type->where('src.media_type','photo')
                                     ->orWhere(function($video){
-                                        $video->where('src.media_type','video')->whereNotNull('g.assignment_id');
+                                        $video->whereIn('src.media_type',['video','audio'])->whereNotNull('g.assignment_id');
                                     });
                             })
                             ->where('src.expires_at','>',PhotoSync::nowMs())
