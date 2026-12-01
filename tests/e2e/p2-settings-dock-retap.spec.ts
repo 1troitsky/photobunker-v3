@@ -486,6 +486,8 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await expect(preset.locator('option[value="default"]')).toHaveCount(1)
   await preset.selectOption('default')
   await expect(preset).toHaveValue('saved')
+  await create.getByRole('tab',{name:'Правила',exact:true}).click()
+  await create.locator('[name="allowExternalUpload"]').uncheck()
   await page.getByTestId('assignment-editor-save').click()
   await expect(page).toHaveURL(/\/assignments$/)
   let id=''
@@ -499,11 +501,11 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
       const row=rows[0]
       if(!row||!activeSession.value||row.policyRevision<2)return null
       const data=await c.openOwnerAssignment(activeSession.value.pkg,row.assignmentId,row.privateEnvelope,a.effectiveAssignmentEnvelope(row))
-      return {id:row.assignmentId,media:a.signedAllowedAssignmentMedia(row),preset:data.version===4?data.cameraPreset:null}
+      return {id:row.assignmentId,media:a.signedAllowedAssignmentMedia(row),allowImport:JSON.parse(row.policyAmendmentContract!).allowImport,preset:data.version===4?data.cameraPreset:null}
     })
     id=result?.id??''
     return result
-  },{timeout:45000}).toMatchObject({media:['video'],preset:{name:'По умолчанию'}})
+  },{timeout:45000}).toMatchObject({media:['video'],allowImport:false,preset:{name:'По умолчанию'}})
   await page.goto('/assignments/'+id+'/edit')
   const edit=page.getByTestId('fieldwork-assignment-editor')
   await expect(edit.locator('[name="name"]')).toHaveValue('Video-only preset')
@@ -523,9 +525,14 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await edit.getByRole('tab',{name:'Файлы',exact:true}).click()
   await expect(edit.getByTestId('assignment-camera-preset')).toHaveValue('saved')
   await edit.getByTestId('assignment-camera-preset').selectOption('device')
+  await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+  await expect(edit.locator('[name="allowExternalUpload"]')).not.toBeChecked()
+  await edit.locator('[name="allowExternalUpload"]').check()
   await page.getByTestId('assignment-editor-save').click()
   await expect(edit.getByText('Изменение подписано и принято сервером.',{exact:true})).toBeVisible({timeout:30000})
   await page.reload()
   await edit.getByRole('tab',{name:'Файлы',exact:true}).click()
   await expect(edit.getByTestId('assignment-camera-preset')).toHaveValue('device')
+  await edit.getByRole('tab',{name:'Правила',exact:true}).click()
+  await expect(edit.locator('[name="allowExternalUpload"]')).toBeChecked()
 })

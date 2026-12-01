@@ -1957,6 +1957,63 @@ final class AssignmentV1Test extends TestCase
         ]);
     }
 
+    private function signedImportPolicy(mixed $allow,int $from=1):array
+    {
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $v6=$this->signedAdvancedPolicyV6(['photo','video','audio'],$empty,$empty,$empty,$from);
+        $body=json_decode($v6['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=7;
+        $body['allowImport']=$allow;
+        return $this->signed('owner','pb3.assignment-policy.v7',$body);
+    }
+
+    public function test_v7_import_restriction_denies_unbound_grants_and_submissions_before_dek_delivery():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $photo=$this->signedP2PhotoGrantFixture();
+        $grantRow=DB::table('media_recipient_grants_v1')->where('id',$photo['grantId'])->first();
+        $grant=['contract'=>$grantRow->contract_json,'signature'=>$grantRow->account_signature];
+        DB::table('media_recipient_grants_v1')->where('id',$photo['grantId'])->delete();
+        DB::table('account_exchange_keys')->insert([
+            'account_id'=>$this->people['owner']['account'],
+            'descriptor'=>'fixture','account_signature'=>'fixture','sealed_private'=>'{}',
+            'descriptor_hash'=>$grantRow->recipient_key_digest,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->as('owner');
+        $policyUrl='/assignments/v1/'.$this->assignmentId.'/policy';
+        $this->postJson($policyUrl,$this->signedImportPolicy('false'))->assertUnprocessable();
+        $restriction=$this->signedImportPolicy(false);
+        $this->postJson($policyUrl,$restriction)->assertOk()->assertJsonPath('policyRevision',2);
+        $this->postJson($policyUrl,$restriction)->assertOk()->assertJsonPath('unchanged',true);
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->postJson($policyUrl,$this->signedAdvancedPolicyV6(['photo','video'],$empty,$empty,$empty,2))->assertConflict();
+        $this->as('recipient');
+        $grantUrl='/media-shares/v1/grants';
+        $submitUrl='/assignments/v1/'.$this->assignmentId.'/media-submissions';
+        $this->postJson($grantUrl,$grant)->assertConflict();
+        $this->assertDatabaseMissing('media_recipient_grants_v1',['id'=>$photo['grantId']]);
+        $video=$this->mediaAndGrant('video');
+        $audio=$this->mediaAndGrant('audio');
+        $this->postJson($submitUrl,$this->signedMediaSubmit($video,'video'))->assertConflict();
+        $this->postJson($submitUrl,$this->signedMediaSubmit($audio,'audio'))->assertConflict();
+        $this->postJson($submitUrl,$this->signedP2PhotoSubmit($photo))->assertConflict();
+        $capture=$this->signedCapturedP2PhotoSubmit($photo);
+        $signed=json_decode($capture['contract'],true,32,JSON_THROW_ON_ERROR);
+        $proof=['captureContract'=>$signed['captureContract'],'captureSignature'=>$signed['captureSignature']];
+        $this->postJson($grantUrl,[...$grant,...$proof,'captureSignature'=>P::encode(random_bytes(64))])->assertUnauthorized();
+        $wrong=json_decode($this->signedCapturedP2PhotoSubmit($photo,['assignmentId'=>(string)Str::uuid()])['contract'],true);
+        $this->postJson($grantUrl,[...$grant,'captureContract'=>$wrong['captureContract'],'captureSignature'=>$wrong['captureSignature']])->assertUnprocessable();
+        $this->postJson($grantUrl,[...$grant,...$proof])->assertCreated();
+        $this->postJson($submitUrl,$capture)->assertCreated();
+        $this->postJson($submitUrl,$capture)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_media_submissions_v1',1);
+        $this->as('owner');
+        $this->postJson($policyUrl,$this->signedImportPolicy(true,2))->assertOk()->assertJsonPath('policyRevision',3);
+        $this->as('recipient');
+        $this->postJson($submitUrl,$this->signedMediaSubmit($video,'video'))->assertCreated();
+    }
+
     public function test_v6_independent_media_choices_reject_disabled_grants_and_submissions():void
     {
         $this->createAssignment();
