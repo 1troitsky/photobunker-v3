@@ -560,7 +560,7 @@ test('Contributor report v6: three identities, signed curator decision and owner
       const g=await import('/src/features/media/application/media-grants.ts')
       const detail=await g.readReceivedMediaGrant(id)
       const image=await createImageBitmap(detail.blob)
-      const result={width:image.width,height:image.height,mime:detail.blob.type,name:detail.metadata.originalName}
+      const result={width:image.width,height:image.height,mime:detail.blob.type,name:detail.metadata.fileName}
       image.close();return result
     },tiny)
     expect(preview).toEqual({width:80,height:80,mime:'image/jpeg',name:'preview.jpg'})
