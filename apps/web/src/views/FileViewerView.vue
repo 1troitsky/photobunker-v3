@@ -186,6 +186,7 @@ function closePanel():void{
   const previous=panelOpener
   panelOpener=null
   if(previous?.isConnected)void nextTick(()=>previous.focus())
+  else if(!editorMode.value)void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="viewer-header-more"]')?.focus())
 }
 function onSheetKeydown(event:KeyboardEvent):void{
   if(editorMode.value)return
@@ -2789,6 +2790,7 @@ onUnmounted(()=>{
             <button type="button" data-testid="file-viewer-photo-reset" :disabled="cropBusy||!editorMediaUnsaved"
               @click="resetPhotoDraft">{{ t('Отменить изменения') }}</button>
           </div>
+          <button v-if="nativePhotoWorkspace" type="button" data-testid="file-viewer-photo-reset" :disabled="cropBusy||!editorMediaUnsaved" @click="resetPhotoDraft">{{ t('Отменить изменения') }}</button>
           <button type="button" class="compare" data-testid="file-viewer-photo-compare"
             :disabled="!editorMediaUnsaved||cropBusy" :class="{active:showBefore}" :aria-pressed="showBefore"
             @click="toggleBeforeAfter"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>{{ t('До / После') }}</button>
