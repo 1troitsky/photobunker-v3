@@ -183,3 +183,12 @@
  #content.is-leaving,#content.is-entering{animation:none!important;}
  .carousel-dot::after{transition:none;}
 }
+
+/* Keep identity bootstrap and recovery flow unchanged. */
+.welcome-brand-name { font-weight:700; letter-spacing:-.035em; }
+.carousel-copy h2 { font-weight:650; letter-spacing:-.025em; }
+.welcome-link { min-height:44px; border-radius:12px; }
+.welcome-link:active, .action:enabled:active { opacity:.8; }
+@media (prefers-reduced-motion:no-preference) {
+  .welcome-link, .action { transition:opacity 120ms ease-out; }
+}
