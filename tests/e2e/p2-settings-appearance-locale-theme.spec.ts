@@ -39,3 +39,18 @@ test('English first-run, system theme, all accent colors, and explicit language 
   await page.reload()
   await expect(root).toHaveAttribute('lang','en')
 })
+
+
+test('Settings search renders English labels and finds exact translated controls',async({page})=>{
+  await page.goto('/settings/search')
+  const search=page.getByTestId('settings-search-input')
+  await expect(search).toBeVisible()
+  await expect(page.getByTestId('settings-search-count')).toHaveText('All settings sections')
+  await search.fill('secure clearing')
+  const cache=page.getByTestId('settings-search-result-storage-cache')
+  await expect(cache).toContainText('Encrypted cache')
+  await expect(cache).toHaveAttribute('href','/settings/storage?field=cache')
+  await expect(page.getByTestId('settings-search-count')).toHaveText('Results: 1')
+  await search.fill('нижняя панель')
+  await expect(page.getByTestId('settings-search-result-dock')).toContainText('Navigation bar (Dock)')
+})
