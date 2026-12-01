@@ -46,7 +46,8 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
     const rows=await m.listLocalMedia()
     return rows.find(row=>row.mediaType==='photo')!.mediaId
   })
-  await page.getByTestId('browser-import-sheet-close').click()
+  // Successful import automatically closes the sheet (placeImportedMedia).
+  await expect(page.getByTestId('browser-import-sheet-close')).toHaveCount(0)
   await page.getByTestId('browser-tab-personal').click()
   await expect(page.getByTestId('browser-tab-personal')).toHaveAttribute('aria-selected','true')
   await expect(row).toHaveCount(1)
