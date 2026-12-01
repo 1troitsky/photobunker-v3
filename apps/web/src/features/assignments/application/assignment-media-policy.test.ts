@@ -25,7 +25,7 @@ describe('P1-13 signed media type policy',()=>{
     for(const version of [1,2,3,4,5,6])expect(signedImportAllowed(policy(2,{version}))).toBe(true)
     expect(signedImportAllowed(policy(2,{version:7,allowImport:false}))).toBe(false)
     expect(signedImportAllowed(policy(2,{version:7,allowImport:true}))).toBe(true)
-    for(const body of [{version:7},{version:7,allowImport:'false'},{version:12,allowImport:true}]){
+    for(const body of [{version:7},{version:7,allowImport:'false'},{version:13,allowImport:true}]){
       expect(()=>signedImportAllowed(policy(2,body))).toThrow('assignment.invalid_import_policy')
     }
     expect(signedAllowedAssignmentMedia(policy(2,{version:7,allowedMedia:['audio'],allowImport:false}))).toEqual(['audio'])

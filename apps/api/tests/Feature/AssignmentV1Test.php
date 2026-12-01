@@ -2341,6 +2341,25 @@ final class AssignmentV1Test extends TestCase
         $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
         $this->as('owner');
         $this->postJson($policyUrl,$policy('full',$from+2))->assertOk();
+        $sharing=function(mixed $allow,int $revision)use($policy){
+            $v12=json_decode($policy('full',$revision)['contract'],true,32,JSON_THROW_ON_ERROR);
+            $v12['version']=12;$v12['allowShare']=$allow;
+            return $this->signed('owner','pb3.assignment-policy.v12',$v12);
+        };
+        $this->postJson($policyUrl,$sharing('false',$from+3))->assertUnprocessable();
+        $this->postJson($policyUrl,$sharing(false,$from+3))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $this->postJson($url,$this->signed('owner','pb3.media-grant.v1',$personal))->assertConflict();
+        // A previously accepted grant remains readable under the independent view ceiling.
+        $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertOk();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('preview',$from+4))->assertConflict();
+        $this->postJson($policyUrl,$sharing(true,$from+4))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertCreated();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertCreated();
         $this->as('recipient');
         $this->getJson($url.'/'.$full['grantId'])->assertOk();
         $this->getJson($url.'/'.$grant['grantId'])->assertOk();

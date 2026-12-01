@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {signedEditAllowed,signedReplaceOriginal,signedViewMode} from './assignment-file-access'
+import {signedEditAllowed,signedReplaceOriginal,signedViewMode,signedShareAllowed} from './assignment-file-access'
 import {signedNumberFiles} from './assignment-file-number'
 import {signedImportAllowed} from './assignment-import-policy'
 import {assignmentEditScopes} from '../application/assignment-edit-guard'
@@ -17,7 +17,8 @@ describe('Signed assignment editing policy',()=>{
     for(const bad of [undefined,null,'false',0])expect(()=>signedEditAllowed(snapshot(9,bad))).toThrow('assignment.invalid_edit_policy')
     expect(signedEditAllowed(snapshot(10,true))).toBe(true)
     expect(signedEditAllowed(snapshot(11,true))).toBe(true)
-    expect(()=>signedEditAllowed(snapshot(12,true))).toThrow('assignment.invalid_edit_policy')
+    expect(signedEditAllowed(snapshot(12,true))).toBe(true)
+    expect(()=>signedEditAllowed(snapshot(13,true))).toThrow('assignment.invalid_edit_policy')
   })
   it('retains legacy originals and validates v10 opt-in independently',()=>{
     expect(signedReplaceOriginal({policyRevision:1})).toBe(false)
@@ -51,3 +52,16 @@ describe('v11 member viewing ceiling',()=>{
       expect(()=>signedViewMode({policyRevision:2,policyAmendmentContract:JSON.stringify({version,viewMode})})).toThrow()
   })
 })
+
+  describe('v12 discretionary sharing',()=>{
+    it('keeps legacy defaults and independently validates signed transfer permission',()=>{
+      expect(signedShareAllowed({policyRevision:1})).toBe(true)
+      expect(signedShareAllowed(snapshot(11,true))).toBe(true)
+      const v12=(allowShare:unknown)=>({policyRevision:2,policyAmendmentContract:JSON.stringify({version:12,allowShare,viewMode:'full'})})
+      expect(signedShareAllowed(v12(false))).toBe(false)
+      expect(signedShareAllowed(v12(true))).toBe(true)
+      expect(signedViewMode(v12(false))).toBe('full')
+      for(const bad of [undefined,null,'false',0])expect(()=>signedShareAllowed(v12(bad))).toThrow('assignment.invalid_share_policy')
+      expect(()=>signedShareAllowed(snapshot(13,true))).toThrow()
+    })
+  })

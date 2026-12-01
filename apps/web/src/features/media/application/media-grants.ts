@@ -6,7 +6,7 @@ import {
   importSigner,importSpki,sign,verify,withTransientOwnerDEK,
 } from '../../identity/infrastructure/crypto'
 import {sha} from '../../local-storage/infrastructure/cipher'
-import {signedViewMode} from '../../assignments/domain/assignment-file-access'
+import {signedViewMode,signedShareAllowed} from '../../assignments/domain/assignment-file-access'
 import {
   ensureOwnExchangeKey,pinnedPeer,
 } from '../../sharing/key-directory'
@@ -294,6 +294,7 @@ export async function queueAssignmentMemberMediaGrant(
   if(item.ownerAccountId!==session.accountId||item.state!=='active'
     ||!a.assignmentFilesOpenAt(item,Date.now())||signedViewMode(item)!=='full')
     throw Error('assignment.view_restricted')
+  if(!signedShareAllowed(item))throw Error('assignment.share_disabled')
   await pinnedPeer(recipientAccountId)
   const roster=await a.listAssignmentParticipants(assignmentId)
   if(!roster.some(x=>x.recipientAccountId===recipientAccountId&&x.role==='contributor'&&x.state==='accepted'))
@@ -323,6 +324,7 @@ export async function queueCloudMediaRecipientGrant(mediaId:string,recipientAcco
   if(item.ownerAccountId!==session.accountId||item.state!=='active'
     ||!a.assignmentFilesOpenAt(item,Date.now())||signedViewMode(item)!=='full')
     throw Error('assignment.view_restricted')
+  if(!signedShareAllowed(item))throw Error('assignment.share_disabled')
   await pinnedPeer(recipientAccountId)
   const roster=await a.listAssignmentParticipants(assignmentId)
   if(!roster.some(x=>x.recipientAccountId===recipientAccountId&&x.role==='contributor'&&x.state==='accepted'))
@@ -343,6 +345,7 @@ export async function queueAssignmentPhotoPreview(
   if(item.ownerAccountId!==session.accountId||item.state!=='active'
     ||!a.assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.preview_source_invalid')
   if(signedViewMode(item)==='none')throw Error('assignment.view_restricted')
+  if(!signedShareAllowed(item))throw Error('assignment.share_disabled')
   await pinnedPeer(recipientAccountId)
   const roster=await a.listAssignmentParticipants(assignmentId)
   if(!roster.some(x=>x.recipientAccountId===recipientAccountId&&x.role==='contributor'&&x.state==='accepted'))

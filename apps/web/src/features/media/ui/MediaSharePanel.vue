@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {t} from '../../../ui/fieldwork/ui-language'
-import {signedViewMode,type AssignmentViewMode} from '../../assignments/domain/assignment-file-access'
+import {signedViewMode,signedShareAllowed,type AssignmentViewMode} from '../../assignments/domain/assignment-file-access'
 import {assignmentEditScopes} from '../../assignments/application/assignment-edit-guard'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
@@ -160,7 +160,7 @@ async function hydrate():Promise<void>{
         if(source.ownerAssignmentId&&!ids.includes(source.ownerAssignmentId))ids.push(source.ownerAssignmentId)
       }
       for(const id of ids){
-        try{modes[id]=signedViewMode(await a.getServerAssignmentForEdit(id))}
+        try{const item=await a.getServerAssignmentForEdit(id);modes[id]=signedShareAllowed(item)?signedViewMode(item):'none'}
         catch{modes[id]='none'}
       }
     }
@@ -292,6 +292,7 @@ function sendSafe(candidate:SafeDerivativeCandidate):void{
     const settled=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
     outgoing.value=settled
+    if(settled.find(x=>x.id===grantId)?.state==='conflict')throw Error('assignment.share_disabled')
     status.value='Адресный Safe-грант записан: '+grantId.slice(0,8)
   })
 }

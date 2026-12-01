@@ -60,6 +60,8 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
     const d=blankEditorDraft()
     expect(d.replaceOriginal).toBe(false)
     expect(d.viewMode).toBe('full')
+    expect(d.allowShare).toBe(true)
+    expect(buildEditorPolicy({...d,allowShare:false}).allowShare).toBe(false)
     expect(buildEditorPolicy({...d,viewMode:'none'}).viewMode).toBe('none')
     expect(buildEditorPolicy({...d,viewMode:'preview'}).viewMode).toBe('preview')
     expect(buildEditorPolicy({...d,replaceOriginal:true}).replaceOriginal).toBe(true)
