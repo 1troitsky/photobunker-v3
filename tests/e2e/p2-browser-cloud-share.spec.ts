@@ -103,9 +103,9 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
     const assignmentId=await origin.evaluate(async()=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const id=await a.queueAssignmentCreation({title:'Cloud assignment',instructions:'',photoGoal:1,
-        initialPolicy:{allowedMedia:['photo','video'],videoGoal:1,audioGoal:null,numberFiles:true,requiredCategory:false,
+        initialPolicy:{allowedMedia:['photo','video','audio'],videoGoal:1,audioGoal:1,numberFiles:true,requiredCategory:false,
           descriptionMinLength:0,requiredGps:false,photoAdvanced:{allowedCategories:[],requiredTags:[]},
-          videoAdvanced:{allowedCategories:[],requiredTags:[]}}})
+          videoAdvanced:{allowedCategories:[],requiredTags:[]},audioAdvanced:{allowedCategories:[],requiredTags:[]}}})
       await a.flushAssignmentOutbox()
       return id
     })
@@ -277,5 +277,54 @@ test('Cloud-only P2 grant after device recovery shares manifest keys without fet
       finally{image.close()}
     },videoStill.id)
     expect(result).toEqual({mime:'image/jpeg',width:80,height:80,name:'preview.jpg',description:null})
+    await recovered.getByTestId('browser-media-share-close').click()
+
+    // Audio preview must not fetch even a single source chunk (metadata
+    // included). A minimal valid WAV fixture is independently encrypted.
+    const audio=await origin.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const data=new Uint8Array(16044),v=new DataView(data.buffer)
+      const ascii=(at:number,s:string)=>data.set(new TextEncoder().encode(s),at)
+      ascii(0,'RIFF');v.setUint32(4,data.length-8,true);ascii(8,'WAVE')
+      ascii(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true)
+      v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true)
+      ascii(36,'data');v.setUint32(40,16000,true)
+      const at=Date.now(),capture=await a.signedMediaCaptureIntent(id,'audio',at)
+      return m.enqueueEncryptedMedia(new File([data],'PRIVATE-RECORDING.wav',{type:'audio/wav'}),
+        {...capture,finishedAt:Math.max(Date.now(),at+1)},{description:'audio secret'})
+    },assignmentId)
+    await expect.poll(()=>origin.evaluate(async id=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      await m.flushMediaOutbox()
+      return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.ownerAssignmentState
+    },audio),{timeout:45000}).toBe('synced')
+    let audioReads=0
+    await openAssignmentShare(audio)
+    await recovered.route('**/media/v1/'+audio+'/chunks/**',route=>{audioReads++;return route.abort()})
+    await expect(action).toBeDisabled()
+    await expect(preview).toBeEnabled({timeout:30000})
+    recovered.once('dialog',d=>d.accept())
+    await preview.click()
+    await expect(sheet.getByText('Доступ к превью подтверждён сервером.',{exact:true})).toBeVisible({timeout:45000})
+    const audioTile=await recovered.evaluate(async source=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const row=(await g.listOutgoingMediaGrants()).find(x=>JSON.parse(x.contract).sourceMediaId===source)!
+      return {id:row.id,state:row.state,contract:JSON.parse(row.contract),
+        originalCached:(await m.listLocalMedia()).some(x=>x.mediaId===source)}
+    },audio)
+    expect(audioTile).toMatchObject({state:'sent',contract:{version:4,scope:'preview_read',sourceMediaId:audio,assignmentId},originalCached:false})
+    expect(audioTile.contract.mediaId).not.toBe(audio)
+    expect(audioReads).toBe(0)
+    const audioResult=await recipient.evaluate(async grantId=>{
+      const g=await import('/src/features/media/application/media-grants.ts')
+      const r=await g.readReceivedMediaGrant(grantId)
+      const image=await createImageBitmap(r.blob)
+      try{return {mime:r.blob.type,width:image.width,height:image.height,name:r.metadata.fileName,
+        description:r.metadata.description??null}}
+      finally{image.close()}
+    },audioTile.id)
+    expect(audioResult).toEqual({mime:'image/jpeg',width:80,height:80,name:'preview.jpg',description:null})
   }finally{await Promise.all(contexts.map(c=>c.close()))}
 })
