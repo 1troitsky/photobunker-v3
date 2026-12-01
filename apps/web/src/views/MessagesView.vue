@@ -369,7 +369,7 @@ onBeforeUnmount(suspendMessages)
       <button v-for="item in (['all','unread','teams'] as const)" :key="item"
         type="button" :class="{selected:filter===item}"
         :aria-pressed="filter===item" @click="filter=item;pickerOpen=false">
-        {{ item==='all'?'Все':item==='unread'?'Непрочитанные':'Команды' }}
+        {{ item==='all'?t('Все'):item==='unread'?t('Непрочитанные'):t('Команды') }}
       </button>
     </nav>
     <label v-if="searchOpen" class="messages-search">
@@ -381,7 +381,7 @@ onBeforeUnmount(suspendMessages)
       Matrix пока не подключён. Здесь сохраняются только зашифрованные черновики.
       Отправка сообщений и статусы доставки недоступны.
     </p>
-    <p v-if="error" class="messages-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="messages-error" role="alert">{{ t(error) }}</p>
     <p v-else-if="loading" class="messages-muted" role="status">{{ t('Чтение защищённых данных…') }}</p>
     <p v-if="!activeSession" class="messages-empty">
       Для доступа к личным черновикам откройте аккаунт в настройках.
@@ -416,14 +416,14 @@ onBeforeUnmount(suspendMessages)
         <span class="messages-avatar" aria-hidden="true">{{ row.title.slice(0,1).toUpperCase() }}</span>
         <span class="messages-row-text">
           <strong>{{ row.title }}</strong>
-          <small class="messages-preview">Черновик: {{ row.draft.body }}</small>
+          <small class="messages-preview">{{ t('Черновик:') }} {{ row.draft.body }}</small>
         </span>
         <span class="messages-draft-marker">{{ t('Черновик') }}</span>
       </button>
       <p v-if="draftRows.length===0" class="messages-empty">
-        {{ filter==='unread'?'Непрочитанные появятся после подключения Matrix.'
-          :filter==='teams'?'Командные комнаты появятся после подключения Matrix.'
-          :'Пока нет диалогов. Создайте черновик для подтверждённого контакта.' }}
+        {{ filter==='unread'?t('Непрочитанные появятся после подключения Matrix.')
+          :filter==='teams'?t('Командные комнаты появятся после подключения Matrix.')
+          :t('Пока нет диалогов. Создайте черновик для подтверждённого контакта.') }}
       </p>
     </div>
 
@@ -431,7 +431,7 @@ onBeforeUnmount(suspendMessages)
       <Transition name="messages-overlay">
         <section v-if="threadOpen&&selected" ref="threadRef"
           class="messages-thread" role="dialog" aria-modal="true"
-          :aria-label="'Переписка с '+(selected.alias||selected.peerAccountId)"
+          :aria-label="t('Переписка с ')+(selected.alias||selected.peerAccountId)"
           data-testid="messages-thread">
           <header class="messages-thread-top">
             <button type="button" :aria-label="t('Назад к сообщениям')"
@@ -466,9 +466,9 @@ onBeforeUnmount(suspendMessages)
               <button type="button" disabled :aria-label="t('Отправить сообщение')"
                 :title="t('Matrix E2EE ещё не подключён')">{{ t('Отправить') }}</button>
             </div>
-            <small>{{ draftSaving?'Сохранение…':'Текст хранится только на этом устройстве' }}</small>
-            <p v-if="error" role="alert" class="messages-error">{{ error }}</p>
-            <p v-if="status" role="status" class="messages-saved">{{ status }}</p>
+            <small>{{ draftSaving?t('Сохранение…'):t('Текст хранится только на этом устройстве') }}</small>
+            <p v-if="error" role="alert" class="messages-error">{{ t(error) }}</p>
+            <p v-if="status" role="status" class="messages-saved">{{ t(status) }}</p>
           </div>
         </section>
       </Transition>
