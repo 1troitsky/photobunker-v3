@@ -116,6 +116,7 @@ function memberSheetKeydown(e:KeyboardEvent):void{
   }
 }
 const busy=ref(false)
+defineExpose({hasPendingOperation:()=>busy.value})
 const loading=ref(false)
 const error=ref('')
 const notice=ref('')
