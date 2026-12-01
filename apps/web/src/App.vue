@@ -43,7 +43,7 @@ function runBrowserAction(action:()=>void):void{
   action()
 }
 function dismissBrowserMenu(event:PointerEvent):void{
-  if(browserMenu.value&&!(event.target instanceof Element&&event.target.closest('.browser-overflow')))closeBrowserMenu()
+  if(browserMenu.value&&!(event.target instanceof Element&&event.target.closest('.browser-overflow,.camera-overflow')))closeBrowserMenu()
 }
 watch([()=>route.fullPath,pendingPinUnlock,identityBootstrapError,identityBootstrapReady],()=>closeBrowserMenu(),{flush:'sync'})
 watch(activeSession,(session,previous)=>{
@@ -51,7 +51,7 @@ watch(activeSession,(session,previous)=>{
 },{flush:'sync'})
 onMounted(()=>document.addEventListener('pointerdown',dismissBrowserMenu,true))
 onUnmounted(()=>document.removeEventListener('pointerdown',dismissBrowserMenu,true))
-const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser')
+const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser'||route.path==='/camera')
 const assignmentMore=ref(false)
 const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
 function closeAssignmentMore(restoreFocus=false):void{
@@ -259,7 +259,7 @@ const dock = computed(() => displayedDock.value
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 21 6v6c0 5-4.1 8.1-9 9.4C7.1 20.1 3 17 3 12V6z"/><rect x="7.5" y="8" width="9" height="7" rx="1.4"/><circle cx="12" cy="11.5" r="1.7"/></svg>
         <span class="native-status-dot status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>
       </RouterLink>
-      <h1 v-if="nativeRootHeader" class="native-title">{{ route.path==='/browser'?'Browser':t('Задания') }}</h1>
+      <h1 v-if="nativeRootHeader" class="native-title">{{ route.path==='/browser'?'Browser':route.path==='/camera'?t('Камера'):t('Задания') }}</h1>
       <span v-if="!nativeRootHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
       <RouterLink v-if="!nativeRootHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
@@ -367,13 +367,32 @@ const dock = computed(() => displayedDock.value
           @click="cameraShellActions?.toggleTorch()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 13h7l-1 9 10-12h-7z"/></svg>
         </button>
-        <button type="button" data-testid="camera-header-blind"
+        <div class="camera-overflow" @keydown.esc.stop="closeBrowserMenu(true)">
+          <button ref="browserMoreButton" type="button" data-testid="camera-header-more"
+            :aria-label="t('Дополнительные действия')" :aria-expanded="browserMenu==='more'"
+            aria-controls="camera-more-menu" :disabled="!cameraShellActions" @click="toggleBrowserMenu('more')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div v-if="browserMenu==='more'" id="camera-more-menu" class="native-overflow-panel">
+            <button type="button" data-testid="camera-header-settings" :disabled="!cameraShellActions?.canConfigure" @click="runBrowserAction(()=>cameraShellActions?.openSettings())">
+              <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>{{ t('Настройки камеры') }}
+            </button>
+            <button type="button" data-testid="camera-header-grid" :disabled="!cameraShellActions?.canConfigure" :aria-pressed="!!cameraShellActions?.gridVisible" @click="runBrowserAction(()=>cameraShellActions?.toggleGrid())">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>{{ t('Сетка кадрирования 3х3') }}
+            </button>
+            <button type="button" data-testid="camera-header-gps" :disabled="!cameraShellActions?.canConfigure" @click="runBrowserAction(()=>cameraShellActions?.openLocation())">
+              <svg viewBox="0 0 24 24"><path d="M12 22S5 14 5 9a7 7 0 0 1 14 0c0 5-7 13-7 13z"/><circle cx="12" cy="9" r="2.5"/></svg>{{ t('Геолокация') }}
+            </button>
+            <button type="button" data-testid="camera-header-blind"
           :aria-label="t('Слепой режим')" :title="t('Скрыть предпросмотр')"
           :aria-pressed="!!cameraShellActions?.blind"
           :disabled="!cameraShellActions?.canBlind"
-          @click="cameraShellActions?.toggleBlind()">
+          @click="runBrowserAction(()=>cameraShellActions?.toggleBlind())">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.7a2 2 0 0 0 2.7 2.7"></path><path d="M7.3 5.4A11.9 11.9 0 0 1 12 4.4c4.5 0 8 3 10 7.6a16.8 16.8 0 0 1-3 4.3M16.5 18a12 12 0 0 1-4.5 1.6C7.5 19.6 4 16.6 2 12a15.9 15.9 0 0 1 3-4.2"></path></svg>
-        </button>
+          {{ t('Слепой режим') }}
+          </button>
+          </div>
+        </div>
       </div>
       <div class="shell-header-actions browser-header-actions"
         v-else-if="route.path==='/browser'" data-testid="browser-shell-actions"
