@@ -661,7 +661,17 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Дождитесь завершения операции.": "Wait until the operation finishes.",
   "байт": "bytes",
   "От": "From",
-  "до": "until"
+  "до": "until",
+  "Разрешённые типы:": "Allowed types:",
+  "Цели для прогресса: Видео —": "Progress targets: Video —",
+  "Аудио —": "Audio —",
+  "Цели не ограничивают отправку файлов.": "Targets do not limit file submissions.",
+  "Версия состояния:": "State version:",
+  "Версия правил:": "Rule version:",
+  "Автор:": "Author:",
+  "Категория:": "Category:",
+  "Описание:": "Description:",
+  "Теги:": "Tags:"
 })
 export function englishText(source:string):string{return english[source]??source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
