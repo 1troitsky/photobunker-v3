@@ -57,7 +57,7 @@ import {
 import { queueRecipientGrant, flushRecipientGrants, readReceivedPhoto,
   readReceivedPhotoMetadata } from '../features/sharing/grant-flow'
 import type { GPSFix } from '../features/photo-sync/domain/capture-metadata'
-import { listLocalPhotos, flushOutbox } from '../features/photo-sync/application/p1-photo'
+import { listLocalPhotos } from '../features/photo-sync/application/p1-photo'
 import type { StoredPhoto } from '../features/photo-sync/application/p1-photo'
 import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
@@ -162,7 +162,11 @@ const previewMime=ref('image/jpeg')
 const previewPrivate=ref<{category?:string;description?:string;tags?:string[];gps?:GPSFix}|null>(null)
 const filters=ref<'all'|'active'|'finished'>('active')
 type SortOrder='created'|'files'|'deadline'
-const sorting=ref<SortOrder>('created')
+function initialSorting():SortOrder{
+  try{const value=localStorage.getItem('pb3.assignment-sort');return value==='files'||value==='deadline'?value:'created'}catch{return 'created'}
+}
+const sorting=ref<SortOrder>(initialSorting())
+watch(sorting,value=>{try{localStorage.setItem('pb3.assignment-sort',value)}catch{/* device preference unavailable */}})
 type AssignmentListMode='compact'|'expanded'
 // Device-local visual preference only. Never persist names, searches or assignments.
 function initialListMode():AssignmentListMode{
@@ -299,7 +303,7 @@ const visible=computed(()=>{
       ||filters.value==='finished'&&a.state==='finished')
     .filter(a=>!needle||[
       a.data?.title,a.data?.instructions,a.id,assignmentTeamName(a),
-      ...a.allowedMedia.map(kind=>({photo:'фото',video:'видео',audio:'аудио'})[kind]),
+      ...a.allowedMedia.flatMap(kind=>[kind,({photo:'фото',video:'видео',audio:'аудио'})[kind]]),
     ].some(value=>(value??'').toLocaleLowerCase().includes(needle)))
     .sort((a,b)=>{
       if(sorting.value==='files'){
@@ -608,15 +612,49 @@ function refresh():Promise<void>{
   })().finally(()=>{if(current())currentRefresh=null})
   return currentRefresh
 }
-async function synchronize():Promise<void>{
-  await operate(async()=>{
-    if(!activeSession.value?.online)await reauthenticate()
-    await flushOutbox()
-    await flushRecipientGrants()
-    await flushAssignmentOutbox()
-    await refresh()
-    notice.value='Локальное и серверное состояние обновлено'
-  })
+// The global outbox lifecycle owns transport retries. The active list also
+// refreshes on reconnection, visibility and a bounded foreground interval.
+let assignmentRefreshTimer:ReturnType<typeof setInterval>|undefined
+function refreshVisibleAssignments():void{
+  if(!assignmentTabActive||!activeSession.value||!navigator.onLine||document.hidden||busy.value||syncing.value)return
+  void refresh()
+}
+function startAssignmentRefresh():void{
+  if(assignmentRefreshTimer!==undefined)return
+  window.addEventListener('online',refreshVisibleAssignments)
+  document.addEventListener('visibilitychange',refreshVisibleAssignments)
+  assignmentRefreshTimer=setInterval(refreshVisibleAssignments,15000)
+}
+function stopAssignmentRefresh():void{
+  if(assignmentRefreshTimer!==undefined)clearInterval(assignmentRefreshTimer)
+  assignmentRefreshTimer=undefined
+  window.removeEventListener('online',refreshVisibleAssignments)
+  document.removeEventListener('visibilitychange',refreshVisibleAssignments)
+}
+function openAssignmentMenu(id:string,opener?:EventTarget|null):void{
+  if(busy.value)return
+  if(opener)rememberOpener(opener)
+  choose(id)
+  menuOpen.value=true
+}
+function assignmentFilesAvailable(assignment:VisibleAssignment):boolean{
+  const now=Date.now()
+  return !['queued','retry','conflict'].includes(assignment.localState??'')
+    &&(assignment.filesAccessUntil??Infinity)>now
+    &&(assignment.assignmentAccessUntil??Infinity)>now
+}
+function canChangeSelectedState():boolean{
+  const a=selected.value
+  return !!a?.isOwner&&!busy.value&&!pendingStateChange.value
+    &&!['queued','retry','conflict'].includes(a.localState??'')
+    &&(a.assignmentAccessUntil??Infinity)>Date.now()
+    &&(a.state==='active'||a.state==='finished'&&!(a.blockAfterEnd&&a.endsAt!==null&&a.endsAt<=Date.now()))
+}
+async function archiveFromMenu():Promise<void>{
+  if(!canChangeSelectedState()||!selected.value)return
+  const action=selected.value.state==='finished'?'resume':'finish'
+  await changeState(action)
+  if(!error.value)choose('')
 }
 function populateOwnerPolicyForm(chosen:VisibleAssignment|undefined):void{
   editedGoal.value=chosen?.goal??''
@@ -1055,6 +1093,7 @@ function resumeAssignments():void{
   assignmentTabActive=true
   assignmentTabMounted=true
   attachAssignmentHeader()
+  startAssignmentRefresh()
   const epoch=activationEpoch
   const saved=dockTabMemory.read(tabMemoryLease,'assignments'),identity=activeSession.value
   if(saved){filters.value=saved.filter;sorting.value=saved.sorting;search.value=saved.search;showSearch.value=saved.showSearch}
@@ -1072,6 +1111,7 @@ function suspendAssignments():void{
   assignmentTabActive=false;assignmentTabMounted=false;activationEpoch++
   tabScrollRestore?.cancel();tabScrollRestore=undefined
   detachAssignmentHeader()
+  stopAssignmentRefresh()
   currentRefresh=null;refreshRequested=false;syncing.value=false
   // Retain the list component and its controls, not decrypted assignment
   // records, participant receipts, grants, confirmation forms or media URLs.
@@ -1093,7 +1133,7 @@ onBeforeUnmount(suspendAssignments)
 <div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
 <article v-for="assignment in visible" :key="assignment.id" class="task-card" :class="{'task-compact':listMode==='compact'}" :data-testid="'assignment-card-'+assignment.id">
-<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="rememberOpener($event.currentTarget);workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):t('Исполнитель')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" @click="rememberOpener($event.currentTarget);choose(assignment.id);menuOpen=true">•••</button></div>
+<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):t('Исполнитель')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
   <div><small>{{ t('Начало') }}</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
@@ -1120,15 +1160,21 @@ onBeforeUnmount(suspendAssignments)
 </article>
 <div v-if="!visible.length" class="empty-state">{{ t('Задания не найдены') }}</div>
 </div>
-<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" :aria-label="t('Настройки заданий')" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>{{ t('Настройки заданий') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">{{ t('Вид списка') }}<select v-model="listMode" data-testid="assignment-list-mode"><option value="compact">{{ t('Компактный') }}</option><option value="expanded">{{ t('Расширенный') }}</option></select></label><label class="dialog-select">{{ t('Сортировка') }}<select v-model="sorting" id="sort-select"><option value="created">{{ t('Дата создания') }}</option><option disabled>{{ t('Дата изменения') }}</option><option value="files">{{ t('Количество материалов') }}</option><option value="deadline">{{ t('Дата завершения') }}</option></select></label><button type="button" :disabled="busy||syncing" @click="synchronize">{{ t('Синхронизировать') }}</button><p v-if="monthlyUsage" class="dialog-note">{{ t('Заданий за месяц:') }} {{monthlyUsage.used}} / {{monthlyUsage.limit??t('без ограничений')}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
+<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" :aria-label="t('Настройки заданий')" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>{{ t('Настройки заданий') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">{{ t('Вид списка') }}<select v-model="listMode" data-testid="assignment-list-mode"><option value="compact">{{ t('Компактный') }}</option><option value="expanded">{{ t('Расширенный') }}</option></select></label><label class="dialog-select">{{ t('Сортировка') }}<select v-model="sorting" id="sort-select"><option value="created">{{ t('Дата создания') }}</option><option value="files">{{ t('Количество материалов') }}</option><option value="deadline">{{ t('Дата завершения') }}</option></select></label><p v-if="monthlyUsage" class="dialog-note">{{ t('Заданий за месяц:') }} {{monthlyUsage.used}} / {{monthlyUsage.limit??t('без ограничений')}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
 <div v-if="selected&&menuOpen" class="dialog-overlay" @click.self="choose('')" @keydown.esc.stop="choose('')">
   <section class="dialog-sheet" data-assignment-sheet="menu" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Действия с заданием')" @keydown="onDialogKeydown">
     <div class="dialog-heading"><strong>{{selected.data?.title||t('Задание')}}</strong><button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button></div>
     <div class="dialog-content">
+      <RouterLink v-if="canOpenCamera(selected)" :to="{path:'/camera',query:{assignmentId:selected.id}}" data-testid="assignment-menu-capture">{{ t('Снимать') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Снимать') }}</button>
+      <RouterLink v-if="assignmentFilesAvailable(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}" data-testid="assignment-menu-files">{{ t('Смотреть файлы') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Смотреть файлы') }}</button>
+      <RouterLink v-if="selected.isOwner&&selected.state==='active'&&!['queued','retry','conflict'].includes(selected.localState??'')&&!pendingStateChange" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">{{ t('Редактировать') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Редактировать') }}</button>
+      <button type="button" data-testid="assignment-menu-archive" :disabled="!canChangeSelectedState()" @click="archiveFromMenu">{{selected.state==='finished'?t('Возобновить'):t('В архив')}}</button>
       <button type="button" @click="menuOpen=false">{{ t('Открыть задание') }}</button>
-      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">{{ t('Редактировать') }}</RouterLink>
       <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">{{ t('Дублировать') }}</button>
-      <button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected.state==='finished'?'resume':'finish')">{{selected.state==='finished'?t('Возобновить'):t('Завершить')}}</button>
+      <p v-if="error" role="alert" class="dialog-note">{{ t(error) }}</p>
     </div>
   </section>
 </div>
