@@ -12,7 +12,7 @@ import {
 } from '../../sharing/key-directory'
 import {listLocalMedia,verifyReceipt,readLocalMedia,enqueueEncryptedMedia,flushMediaOutbox} from './media-outbox'
 import {makeBrowserFolderThumbnail} from '../../browser/application/browser-folder-thumbnail'
-import {assertAssignmentPhotoPreview,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
+import {assertAssignmentPhotoPreview,stripAssignmentPhotoPreviewMetadata,ASSIGNMENT_PREVIEW_FILENAME,ASSIGNMENT_PREVIEW_MAX_BYTES} from '../domain/assignment-photo-preview'
 import {requireSafeDerivativeCandidate} from './safe-derivatives'
 import type {MediaReceipt} from './media-outbox'
 import {
@@ -322,7 +322,7 @@ export async function queueAssignmentPhotoPreview(
   if(!scope.assignmentEditScopes(source).includes(assignmentId))
     throw Error('assignment.preview_source_invalid')
   const original=await readLocalMedia(sourceMediaId)
-  const tiny=await makeBrowserFolderThumbnail(original.blob,80)
+  const tiny=await stripAssignmentPhotoPreviewMetadata(await makeBrowserFolderThumbnail(original.blob,80))
   await assertAssignmentPhotoPreview(tiny)
   same(session)
   const expiresAtLimit=Math.min(item.filesAccessUntil??Infinity,item.assignmentAccessUntil??Infinity,source.expiresAt)
