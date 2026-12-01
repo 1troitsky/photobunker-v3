@@ -27,6 +27,31 @@ import {discardBrowserReturnContext} from './features/browser/application/browse
 const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
+const browserMenu=ref<'add'|'more'|null>(null)
+const browserAddButton=ref<HTMLButtonElement|null>(null)
+const browserMoreButton=ref<HTMLButtonElement|null>(null)
+function closeBrowserMenu(restoreFocus=false):void{
+  const opener=browserMenu.value==='add'?browserAddButton.value:browserMoreButton.value
+  browserMenu.value=null
+  if(restoreFocus)opener?.focus()
+}
+function toggleBrowserMenu(kind:'add'|'more'):void{
+  browserMenu.value=browserMenu.value===kind?null:kind
+}
+function runBrowserAction(action:()=>void):void{
+  closeBrowserMenu(true)
+  action()
+}
+function dismissBrowserMenu(event:PointerEvent):void{
+  if(browserMenu.value&&!(event.target instanceof Element&&event.target.closest('.browser-overflow')))closeBrowserMenu()
+}
+watch([()=>route.fullPath,pendingPinUnlock,identityBootstrapError,identityBootstrapReady],()=>closeBrowserMenu(),{flush:'sync'})
+watch(activeSession,(session,previous)=>{
+  if(!sameSessionDevice(session,previous))closeBrowserMenu()
+},{flush:'sync'})
+onMounted(()=>document.addEventListener('pointerdown',dismissBrowserMenu,true))
+onUnmounted(()=>document.removeEventListener('pointerdown',dismissBrowserMenu,true))
+const nativeRootHeader=computed(()=>route.path==='/assignments'||route.path==='/browser')
 const assignmentMore=ref(false)
 const assignmentMoreButton=ref<HTMLButtonElement|null>(null)
 function closeAssignmentMore(restoreFocus=false):void{
@@ -226,17 +251,17 @@ const dock = computed(() => displayedDock.value
   <!-- Welcome remains a standalone route once PIN and local bootstrap settle. -->
   <RouterView v-else-if="route.meta?.standalone"/>
   <div v-else class="shell approved-shell">
-    <header class="shell-header app-header" :class="{'native-header':route.path==='/assignments'}">
+    <header class="shell-header app-header" :class="{'native-header':nativeRootHeader}">
       <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')">‹</button>
-      <RouterLink v-if="route.path==='/assignments'" to="/notifications" class="native-brand shell-status-link" data-testid="shell-status-link"
+      <RouterLink v-if="nativeRootHeader" to="/notifications" class="native-brand shell-status-link" data-testid="shell-status-link"
         :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="brand.name+' · '+(activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта'))">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 21 6v6c0 5-4.1 8.1-9 9.4C7.1 20.1 3 17 3 12V6z"/><rect x="7.5" y="8" width="9" height="7" rx="1.4"/><circle cx="12" cy="11.5" r="1.7"/></svg>
         <span class="native-status-dot status-dot" :class="{'session-online':sessionDisplayedOnline}" aria-hidden="true"></span>
       </RouterLink>
-      <h1 v-if="route.path==='/assignments'" class="native-title">{{ t('Задания') }}</h1>
-      <span v-if="route.path!=='/assignments'" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
-      <RouterLink v-if="route.path!=='/assignments'" to="/notifications" class="brand-copy brand-state shell-status-link"
+      <h1 v-if="nativeRootHeader" class="native-title">{{ route.path==='/browser'?'Browser':t('Задания') }}</h1>
+      <span v-if="!nativeRootHeader" class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
+      <RouterLink v-if="!nativeRootHeader" to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
         :aria-label="t('Открыть локальные уведомления')" :title="t('Уведомления аккаунта')">
         <strong>{{ brand.name }}</strong>
@@ -353,43 +378,66 @@ const dock = computed(() => displayedDock.value
       <div class="shell-header-actions browser-header-actions"
         v-else-if="route.path==='/browser'" data-testid="browser-shell-actions"
         :aria-label="t('Действия с каталогом')">
-        <button type="button" data-testid="browser-header-folder"
+        <button type="button" data-testid="browser-header-search"
+          :aria-label="t('Поиск')" :title="t('Поиск')"
+          :disabled="!activeSession||!browserShellActions"
+          @click="closeBrowserMenu();browserShellActions?.focusSearch()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+        </button>
+        <div class="browser-overflow" @keydown.esc.stop="closeBrowserMenu(true)">
+          <button ref="browserAddButton" type="button" class="native-primary" data-testid="browser-header-add"
+            :aria-label="t('Добавить')" :aria-expanded="browserMenu==='add'"
+            aria-controls="browser-add-menu" :disabled="!browserShellActions?.canCreateFolder&&!browserShellActions?.canUpload"
+            @click="toggleBrowserMenu('add')">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <div v-if="browserMenu==='add'" id="browser-add-menu" class="native-overflow-panel">
+            <button type="button" data-testid="browser-header-folder"
           :aria-label="t('Новая папка')" :title="t('Новая папка')"
           :disabled="!browserShellActions?.canCreateFolder"
-          @click="browserShellActions?.createFolder()">
+          @click="runBrowserAction(()=>browserShellActions?.createFolder())">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
-        </button>
-        <button type="button" data-testid="browser-header-upload"
+          {{ t('Новая папка') }}
+          </button>
+            <button type="button" data-testid="browser-header-upload"
           :aria-label="t('Загрузить файлы')" :title="t('Загрузить файлы')"
           :disabled="!browserShellActions?.canUpload"
-          @click="browserShellActions?.openUpload()">
+          @click="runBrowserAction(()=>browserShellActions?.openUpload())">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
-        </button>
-        <button type="button" data-testid="browser-header-select"
+          {{ t('Загрузить файлы') }}
+          </button>
+          </div>
+        </div>
+        <div class="browser-overflow" @keydown.esc.stop="closeBrowserMenu(true)">
+          <button ref="browserMoreButton" type="button" data-testid="browser-header-more"
+            :aria-label="t('Дополнительные действия')" :aria-expanded="browserMenu==='more'"
+            aria-controls="browser-more-menu" :disabled="!browserShellActions" @click="toggleBrowserMenu('more')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div v-if="browserMenu==='more'" id="browser-more-menu" class="native-overflow-panel">
+            <button type="button" data-testid="browser-header-select"
           :aria-label="browserShellActions?.selecting?t('Отменить выбор'):t('Выбрать')"
           :title="browserShellActions?.selecting?t('Отменить выбор'):t('Выбрать элементы')"
           :aria-pressed="!!browserShellActions?.selecting"
           :disabled="!browserShellActions?.canSelect"
-          @click="browserShellActions?.toggleSelection()">
+          @click="runBrowserAction(()=>browserShellActions?.toggleSelection())">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/>
             <path d="m8 12 3 3 5-6"/></svg>
-        </button>
-        <button type="button" data-testid="browser-header-search"
-          :aria-label="t('Поиск')" :title="t('Поиск')"
-          :disabled="!activeSession||!browserShellActions"
-          @click="browserShellActions?.focusSearch()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-            aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
-        </button>
-        <button type="button" data-testid="browser-header-settings"
+          {{ browserShellActions?.selecting?t('Отменить выбор'):t('Выбрать') }}
+          </button>
+            <button type="button" data-testid="browser-header-settings"
           :aria-label="t('Настройки Browser')" :title="t('Настройки Browser')"
           :disabled="!activeSession||!browserShellActions"
-          @click="browserShellActions?.openSettings()">
+          @click="runBrowserAction(()=>browserShellActions?.openSettings())">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
-        </button>
+          {{ t('Настройки Browser') }}
+          </button>
+          </div>
+        </div>
       </div>
       <div class="shell-header-actions settings-header-actions" v-else-if="route.path.startsWith('/settings')"
         data-testid="settings-shell-header-actions">
