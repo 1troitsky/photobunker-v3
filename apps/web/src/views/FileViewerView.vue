@@ -22,6 +22,7 @@ import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type
   from '../features/local-storage/application/private-content-revision'
 import {getCachedAssignmentForEdit,getServerAssignmentForEdit,listCachedAssignmentSnapshots,assignmentFilesOpenAt,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
+import {assignmentEditScopes,requireAssignmentEditing} from '../features/assignments/application/assignment-edit-guard'
 import {assignmentFileName,signedNumberFiles} from '../features/assignments/domain/assignment-file-number'
 import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
@@ -169,6 +170,7 @@ async function openPanel(kind:'info'|'editor',photoWorkspace=false):Promise<void
   if(!fileUrl.value||!preview.value)return
   if(kind==='editor'){
     if(!current.value)return
+    try{await ensureFileEditable()}catch(e){error.value=explain(e);return}
     editorTab.value=preview.value.type==='photo'&&!photoWorkspace?'info':'media'
     await router.push({name:'browser-editor',params:{
       protocol:current.value.protocol,id:current.value.id,
@@ -348,6 +350,47 @@ const fileUrl=ref('')
 const fileBlob=ref<Blob|null>(null)
 const preview=ref<Preview|null>(null)
 const offlineNumberedAssignments=ref<Set<string>>(new Set())
+const editScopes=computed(()=>{
+  const target=current.value
+  if(!target)return []
+  const local=target.protocol==='photo'?photoLocal.value.find(row=>row.photoId===target.id):mediaLocal.value.find(row=>row.mediaId===target.id)
+  const cloud=target.protocol==='photo'?photoCloud.value.find(row=>row.photoId===target.id):mediaCloud.value.find(row=>row.mediaId===target.id)
+  return assignmentEditScopes(preview.value,local,cloud)
+})
+const editScopeKey=computed(()=>editScopes.value.join(','))
+const checkedEdit=ref<{key:string;allowed:boolean}|null>(null)
+const canEditFile=computed(()=>{
+  if(!preview.value||!current.value||!activeSession.value)return false
+  if(!editScopes.value.length){
+    // Cloud-only files need a catalog binding before a personal edit is offered.
+    return preview.value.origin==='local'||(!indexBusy.value&&(current.value.protocol==='photo'
+      ?photoCloud.value.some(x=>x.photoId===current.value?.id)
+      :mediaCloud.value.some(x=>x.mediaId===current.value?.id)))
+  }
+  return checkedEdit.value?.key===editScopeKey.value&&checkedEdit.value.allowed
+})
+watch([editScopeKey,activeSession,current,preview],async([key,session],_previous,cleanup)=>{
+  let canceled=false
+  cleanup(()=>{canceled=true})
+  checkedEdit.value=null
+  if(!session||!key)return
+  try{
+    await requireAssignmentEditing(key.split(','))
+    if(!canceled)checkedEdit.value={key,allowed:true}
+  }catch{if(!canceled)checkedEdit.value={key,allowed:false}}
+},{immediate:true})
+async function ensureFileEditable():Promise<void>{
+  const session=activeSession.value,target=current.value,key=editScopeKey.value
+  if(!session||!target||!preview.value)throw Error('assignment.edit_disabled')
+  if(!key&&!canEditFile.value)throw Error('assignment.edit_disabled')
+  try{await requireAssignmentEditing(editScopes.value)}
+  catch(e){checkedEdit.value={key,allowed:false};throw e}
+  if(!sameSessionDevice(session,activeSession.value)||!current.value
+    ||viewerKey(target)!==viewerKey(current.value)||key!==editScopeKey.value)
+    throw Error('assignment.edit_disabled')
+  if(key)checkedEdit.value={key,allowed:true}
+}
+
 const numberedPreviewName=computed(()=>{
   const target=current.value,p=preview.value
   if(!target||!p)return ''
@@ -493,7 +536,7 @@ function resetPrivateCopyDraft():void{
 }
 const personalCopyEligible=computed(()=>{
   const target=current.value,source=preview.value
-  if(!target||!source||!activeSession.value||!fileBlob.value||!fileUrl.value)return false
+  if(!target||!source||!activeSession.value||!fileBlob.value||!fileUrl.value||editScopes.value.length)return false
   if(target.protocol==='photo'){
     if(source.assignmentCapture)return false
     if(source.origin==='local')return photoLocal.value.some(row=>row.photoId===target.id
@@ -1467,10 +1510,12 @@ async function saveVideoClipToBrowser():Promise<void>{
   videoClipError.value=''
   videoClipNotice.value='Создаём видеофрагмент локально…'
   try{
+    await ensureFileEditable()
     const clip=await exportRealVideoClip({
       source,sourceName,startMs,endMs,
       signal:controller.signal,assertAuthorized,
     })
+    await ensureFileEditable()
     assertAuthorized()
     // Only the signed Local-First AES-GCM MediaFile outbox can persist it.
     // No plaintext gallery/cache, OS download or automatic public share.
@@ -1751,8 +1796,8 @@ async function openFile():Promise<void>{
       }
       blob=result.blob
       const m=result.metadata
-      const localAssignmentMedia=!!result.capture||!!result.assignmentImport
-        ||mediaCloud.value.some(row=>row.mediaId===target.id&&row.assignmentId!==undefined)
+      const boundIds=assignmentEditScopes(result,mediaCloud.value.find(row=>row.mediaId===target.id))
+      const localAssignmentMedia=boundIds.length>0
       const type:CatalogType=m.mime.startsWith('image/')?'photo'
         :m.mime.startsWith('video/')?'video'
           :m.mime.startsWith('audio/')?'audio'
@@ -1761,7 +1806,7 @@ async function openFile():Promise<void>{
         type,mime:m.mime,name:m.fileName,
         description:m.description??'',category:m.category??'',
         tags:m.tags??[],gps:m.gps??null,coordinates:m.coordinates,
-        capturedAt:m.createdAt,localAssignmentMedia,
+        capturedAt:m.createdAt,localAssignmentMedia,assignmentId:boundIds[0],
         origin,
       }
     }
@@ -1932,13 +1977,15 @@ async function saveCroppedPhoto():Promise<void>{
     ||preview.value?.type!=='photo'||cropSavedId.value)return
   cropBusy.value=true;cropError.value='';cropNotice.value=''
   try{
+    await ensureFileEditable()
     const flattened=composedPhotoBlob??await preparedCropWithText(
       result.blob,marks,shapes,strokes,blackouts)
     if(!sameSession(session,currentEpoch)||epoch!==cropEpoch
       ||version!==textRevision)return
+    await ensureFileEditable()
     const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
       undefined,details?.fields,()=>{
-        if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision
+        if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision||!canEditFile.value
           ||(details&&(!personalCopyEligible.value||(fileExpiresAt.value??0)<=Date.now())))
           throw Error('copy.source_changed')
       })
@@ -2008,10 +2055,13 @@ async function saveAudioFragment():Promise<void>{
   audioClipBusy.value=true
   audioClipError.value='';audioClipNotice.value=''
   try{
+    await ensureFileEditable()
     // A new independently encrypted personal file, never an unauthorized
     // version replacement and never inherited sharing/assignment/GPS.
     const id=await enqueueEncryptedMedia(
-      new File([fragment.blob],name,{type:'audio/wav'}))
+      new File([fragment.blob],name,{type:'audio/wav'}),undefined,{},()=>{
+        if(!sameSession(session,currentEpoch)||epoch!==audioClipEpoch||!canEditFile.value)throw Error('assignment.edit_disabled')
+      })
     if(sameSession(session,currentEpoch)&&epoch===audioClipEpoch){
       audioClipSavedId.value=id
       audioClipNotice.value='WAV зашифрован в локальной очереди Browser. Статус облака проверяется отдельно.'
@@ -2025,7 +2075,8 @@ async function saveAudioFragment():Promise<void>{
       audioClipBusy.value=false
   }
 }
-function downloadAudioFragment():void{
+async function downloadAudioFragment():Promise<void>{
+  try{await ensureFileEditable()}catch(e){audioClipError.value=explain(e);return}
   if(!activeSession.value||!audioClip.value||!audioClipUrl.value
     ||!audioClipFileName.value||audioClipBusy.value
     ||preview.value?.type!=='audio')return
@@ -2078,10 +2129,13 @@ async function saveStillToBrowser():Promise<void>{
   stillBusy.value=true
   stillError.value='';stillNotice.value=''
   try{
+    await ensureFileEditable()
     // A separate personal E2EE photo. Never inherit source file grants,
     // assignment provenance, GPS or retention by implication.
     const id=await enqueueEncryptedMedia(
-      new File([asset.blob],name,{type:'image/jpeg'}))
+      new File([asset.blob],name,{type:'image/jpeg'}),undefined,{},()=>{
+        if(!sameSession(session,originalEpoch)||epoch!==stillEpoch||!canEditFile.value)throw Error('assignment.edit_disabled')
+      })
     if(sameSession(session,originalEpoch)&&epoch===stillEpoch){
       stillSavedId.value=id
       stillNotice.value='Стоп-кадр зашифрован и сохранён в локальной очереди Browser. Подтверждение облачной синхронизации отдельно.'
@@ -2096,7 +2150,8 @@ async function saveStillToBrowser():Promise<void>{
       stillBusy.value=false
   }
 }
-function downloadStill():void{
+async function downloadStill():Promise<void>{
+  try{await ensureFileEditable()}catch(e){stillError.value=explain(e);return}
   if(!activeSession.value||!still.value||!stillUrl.value||!stillFileName.value
     ||stillBusy.value||preview.value?.type!=='video')return
   if(!window.confirm(t('Скачать JPEG-стоп-кадр на устройство? Он окажется вне зашифрованного Browser и может попасть в системные файлы/галерею.')))return
@@ -2203,6 +2258,7 @@ async function saveAssignmentPhotoDetails():Promise<boolean>{
   privateCopyBusy.value=true
   privateCopyError.value=''
   try{
+    await ensureFileEditable()
     const draft=privateCopyDraft.value
     const retainedDeviceGPS=!!source.gps&&draft.coordinates===personalDraftFromPreview(source).coordinates
     const coordinates=retainedDeviceGPS?'capture':parsePersonalCoordinates(draft.coordinates??'')??null
@@ -2252,7 +2308,7 @@ const editorMediaUnsaved=computed(()=>{
         ||Math.abs(videoTrimEnd.value-videoDuration.value)>0.051))))
 })
 const editorReady=computed(()=>{
-  if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value
+  if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value||!canEditFile.value
     ||busy.value||privateCopyBusy.value||editorPublicBusy.value||editorDialogKind.value
     ||!!inlinePhotoText.value)return false
   if(privateCopyChanged.value&&!privateCopyValidation.value)return false
@@ -2312,6 +2368,7 @@ async function cancelEditor():Promise<void>{
 }
 async function saveEditor():Promise<void>{
   if(!editorReady.value||!editorMode.value||!preview.value||!current.value)return
+  try{await ensureFileEditable()}catch(e){error.value=explain(e);return}
   if(editorPublicChanged.value){
     if(!await savePhotoPublicPolicy())return
     if(!editorMediaUnsaved.value&&!privateCopyChanged.value){
@@ -2401,7 +2458,7 @@ watch([panel,publicationOpen,downloadOpen,photoFullscreen],()=>photoSwipe.cancel
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
-watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
+watch([fileUrl,preview,activeSession,editorMode,editorReady,canEditFile,canCopyPhoto,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
   if(editorMode.value){
     setViewerShellActions({download,editor:{
       cancel:()=>{void cancelEditor()},
@@ -2416,7 +2473,7 @@ watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto,nativeP
     setViewerShellActions(activeSession.value&&fileUrl.value&&preview.value
       ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined,
         photo:preview.value.type==='photo'?{
-          edit:()=>{void openPanel('editor',true)},editInfo:()=>{void openPanel('editor')},
+          edit:canEditFile.value?()=>{void openPanel('editor',true)}:undefined,editInfo:canEditFile.value?()=>{void openPanel('editor')}:undefined,
           info:()=>{void openPanel('info')},publish:()=>{if(fileUrl.value&&fileBlob.value)publicationOpen.value=true},
           fullscreen:()=>{void openPhotoFullscreen()},
         }:undefined}:null)
@@ -2533,6 +2590,10 @@ onUnmounted(()=>{
     <div v-else-if="!current" role="alert" class="error-text">
       Некорректный адрес файла.
     </div>
+    <div v-else-if="editorMode&&preview&&!canEditFile" class="foundation-card" data-testid="assignment-edit-denied">
+      <p role="status">{{ t('Редактирование запрещено правилами задания или разрешение ещё не подтверждено.') }}</p>
+      <button type="button" @click="cancelEditor">{{ t('Назад') }}</button>
+    </div>
     <template v-else>
       <div v-if="downloadOpen" class="download-pop" role="dialog" aria-modal="true" :aria-label="t('Скачать файл?')"
         data-testid="viewer-download-popover" @keydown.esc.stop.prevent="cancelDownload" @keydown.tab="downloadTab">
@@ -2603,7 +2664,7 @@ onUnmounted(()=>{
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>{{ t('Информация') }}</span></button>
         <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" :aria-label="t('Публичная карточка')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>{{ t('Публичная карточка') }}</span></button>
         <button v-else type="button" data-action="public" disabled :title="t('Публикация недоступна для этого файла')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>{{ t('Публичная карточка') }}</span></button>
-        <button type="button" data-action="edit" :disabled="!fileUrl" data-testid="viewer-action-edit"
+        <button type="button" data-action="edit" :disabled="!fileUrl||!canEditFile" data-testid="viewer-action-edit"
           @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>{{ t('Редактировать') }}</span></button>
       </nav>
       <div class="file-viewer-navigation pager">

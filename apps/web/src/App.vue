@@ -352,7 +352,7 @@ const dock = computed(() => displayedDock.value
         </button>
       </div>
       <div v-else-if="nativeViewer" class="shell-header-actions" data-testid="native-viewer-actions">
-        <button type="button" data-testid="viewer-action-edit" :aria-label="t('Редактировать фото')" @click="viewerShellActions?.photo?.edit()"><svg viewBox="0 0 24 24"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg></button>
+        <button type="button" data-testid="viewer-action-edit" :disabled="!viewerShellActions?.photo?.edit" :aria-label="t('Редактировать фото')" @click="viewerShellActions?.photo?.edit?.()"><svg viewBox="0 0 24 24"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg></button>
         <button type="button" data-testid="viewer-action-publish" :aria-label="t('Публичная карточка')" @click="viewerShellActions?.photo?.publish()"><svg viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M5 11H3v10h18V11h-2"/></svg></button>
         <div class="viewer-overflow" @keydown.esc.stop="closeBrowserMenu(true)">
           <button ref="browserMoreButton" type="button" data-testid="viewer-header-more" :aria-label="t('Дополнительные действия')" :aria-expanded="browserMenu==='more'" aria-controls="viewer-more-menu" @click="toggleBrowserMenu('more')">
@@ -360,7 +360,7 @@ const dock = computed(() => displayedDock.value
           </button>
           <div v-if="browserMenu==='more'" id="viewer-more-menu" class="native-overflow-panel">
             <button type="button" data-testid="viewer-action-info" @click="runBrowserAction(()=>viewerShellActions?.photo?.info())"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>{{ t('Информация') }}</button>
-            <button type="button" data-testid="viewer-action-edit-info" @click="runBrowserAction(()=>viewerShellActions?.photo?.editInfo())"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>{{ t('Редактирование информации') }}</button>
+            <button type="button" data-testid="viewer-action-edit-info" :disabled="!viewerShellActions?.photo?.editInfo" @click="runBrowserAction(()=>viewerShellActions?.photo?.editInfo?.())"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>{{ t('Редактирование информации') }}</button>
             <button type="button" @click="runBrowserAction(()=>viewerShellActions?.photo?.fullscreen())"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg>{{ t('На весь экран') }}</button>
             <button type="button" :disabled="!viewerShellActions?.copyPhoto" @click="runBrowserAction(()=>viewerShellActions?.copyPhoto?.())"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5V3H3v13h2"/></svg>{{ t('Копировать') }}</button>
             <button type="button" @click="runBrowserAction(()=>viewerShellActions?.download())"><svg viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 18v3h16v-3"/></svg>{{ t('Скачать') }}</button>

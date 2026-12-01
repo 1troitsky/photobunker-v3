@@ -11,6 +11,8 @@ import type {PreviewFields} from './media-file-preview-policy'
 import {
   loadAssignmentPreviewCeiling,parseAssignmentCeiling,
 } from '../../assignments/application/assignment-preview-ceiling'
+import {signedEditAllowed} from '../../assignments/domain/assignment-file-access'
+import {requireAssignmentEditing} from '../../assignments/application/assignment-edit-guard'
 import {verifySignedAssignmentPolicy} from '../../assignments/application/assignment-outbox'
 import type {AssignmentListing} from '../../assignments/application/assignment-outbox'
 
@@ -140,6 +142,8 @@ export async function queueEditorialLink(
     ||assignment.state!=='active')
     throw Error('safe_editorial.owner_only')
   await verifySignedAssignmentPolicy(assignment,!session.online)
+  if(!signedEditAllowed(assignment))throw Error('assignment.edit_disabled')
+  await requireAssignmentEditing([assignment.assignmentId])
   const safe=await requireSafeDerivativeCandidate(
     candidate.sourceMediaId,candidate.safeMediaId)
   const [file,ceil,media,prior]=await Promise.all([
