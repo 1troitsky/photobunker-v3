@@ -73,3 +73,41 @@ describe('independent Dock navigation',()=>{
     }
   })
 })
+
+describe('explicit Dock suspension',()=>{
+  it('recognizes only the exact cross-section click and expires the intent',()=>{
+    const tabs=memory(),editor=route('/settings/profile/edit'),browser=route('/browser'),camera=route('/camera')
+    const finish=tabs.beginSwitch(editor,browser)
+    expect(tabs.isSwitch(editor,browser)).toBe(true)
+    expect(tabs.isSwitch(editor,camera)).toBe(false)
+    expect(tabs.isSwitch(route('/settings'),browser)).toBe(false)
+    finish()
+    expect(tabs.isSwitch(editor,browser)).toBe(false)
+  })
+  it('rejects same-section navigation and clears suspended drafts on lock',()=>{
+    const tabs=memory(),lease=tabs.lease(),editor=route('/settings/appearance'),browser=route('/browser')
+    tabs.beginSwitch(editor,route('/settings'))
+    expect(tabs.isSwitch(editor,route('/settings'))).toBe(false)
+    const finish=tabs.beginSwitch(editor,browser)
+    tabs.save(lease,'appearance',{route:editor.fullPath,dock:['assignments','browser','settings'],
+      launch:'tasks',visual:{theme:'dark',accent:'green',size:'normal',language:'ru'},baseline:'saved',scrollTop:100})
+    tabs.setEnabled(false)
+    tabs.setEnabled(true)
+    expect(tabs.isSwitch(editor,browser)).toBe(false)
+    expect(tabs.take(tabs.lease(),'appearance')).toBeUndefined()
+    finish()
+  })
+  it('takes a suspended draft once; old switch completion cannot clear a newer intent',()=>{
+    const tabs=memory(),lease=tabs.lease(),editor=route('/settings/profile/edit'),browser=route('/browser'),camera=route('/camera')
+    const first=tabs.beginSwitch(editor,browser)
+    const second=tabs.beginSwitch(editor,camera)
+    first()
+    expect(tabs.isSwitch(editor,camera)).toBe(true)
+    const baseline={version:1,name:'',username:'',about:'',cardVisibility:'nobody',teamsVisibility:'nobody',presenceVisibility:'nobody'} as const
+    tabs.save(lease,'profileEdit',{draft:{...baseline,name:'unsaved'},baseline:{...baseline},scrollTop:120})
+    expect(tabs.take(lease,'profileEdit')?.draft.name).toBe('unsaved')
+    expect(tabs.take(lease,'profileEdit')).toBeUndefined()
+    second()
+    expect(tabs.isSwitch(editor,camera)).toBe(false)
+  })
+})
