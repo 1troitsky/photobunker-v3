@@ -260,25 +260,31 @@ final class AssignmentMediaSubmissionController extends Controller
         // Never reinterpret an imported file as a camera capture.
         $shape=json_decode($raw['contract'],true,32);
         $import=($shape['source']??null)==='import';
+        $edit=($shape['source']??null)==='edit';
         $c=C::signed($raw['contract'],$raw['signature'],$actor->account_spki,
-            $import?'pb3.assignment-owned-import.v1':'pb3.assignment-media-capture.v1',[
+            $edit?'pb3.assignment-owned-edit.v1':($import?'pb3.assignment-owned-import.v1':'pb3.assignment-media-capture.v1'),[
                 'version','assignmentId','ownerAccountId',
-                ...($import?['source']:['contributorAccountId']),
+                ...($import||$edit?['source']:['contributorAccountId']),
                 'policyRevision','policyHash','mediaId','mediaContractHash','mediaType',
-                ...($import?[]:['startedAt','finishedAt']),
+                ...($edit?['sourceMediaId']:($import?[]:['startedAt','finishedAt'])),
             ]);
-        if($import){
-            abort_unless($c['version']===1&&$c['source']==='import'
+        if($import||$edit){
+            abort_unless($c['version']===1&&$c['source']===($edit?'edit':'import')
                 &&$c['assignmentId']===$assignmentId
                 &&is_int($c['policyRevision'])&&$c['policyRevision']>=1&&$c['policyRevision']<=1001
                 &&in_array($c['mediaType'],['photo','video','audio'],true),422);
             foreach(['assignmentId','ownerAccountId','mediaId'] as $key)C::uuid($c,$key);
             foreach(['policyHash','mediaContractHash'] as $key)
                 abort_unless(is_string($c[$key])&&preg_match('/^[a-f0-9]{64}$/D',$c[$key])===1,422);
+            if($edit){
+                C::uuid($c,'sourceMediaId');
+                abort_unless($c['mediaId']!==$c['sourceMediaId']&&$c['mediaType']==='photo',422);
+            }
         }else C::mediaCapture($c,$actor->id,$assignmentId);
         abort_unless($c['ownerAccountId']===$actor->id,403);
         $hash=hash('sha256',$raw['contract']);
-        return DB::transaction(function()use($actor,$assignmentId,$c,$raw,$hash,$import){
+        return DB::transaction(function()use($actor,$assignmentId,$c,$raw,$hash,$import,$edit){
+            DB::table('identity_accounts')->where('id',$actor->id)->lockForUpdate()->first();
             $a=DB::table('assignment_records_v1')->where('id',$assignmentId)
                 ->where('owner_account_id',$actor->id)->lockForUpdate()->first();
             abort_unless($a,404);
@@ -295,16 +301,32 @@ final class AssignmentMediaSubmissionController extends Controller
             }
             $now=PhotoSync::nowMs();
             abort_unless($a->state==='active'&&R::filesOpen($a,$now)&&S::permits($a,$now)
-                &&($import?\App\Assignments\AssignmentGrantScope::permitsImport($a)
-                    :(S::permits($a,$c['startedAt'])&&S::permits($a,$c['finishedAt'])))
+                &&($edit?\App\Assignments\AssignmentFileAccess::permitsEdit($a)
+                    :($import?\App\Assignments\AssignmentGrantScope::permitsImport($a)
+                    :(S::permits($a,$c['startedAt'])&&S::permits($a,$c['finishedAt']))))
                 &&\App\Assignments\AssignmentGrantScope::permitsMedia($a,$c['mediaType']),409);
             abort_unless($media->state==='active'&&$media->expires_at>$now
                 &&$media->media_type===$c['mediaType']
                 &&hash_equals($media->contract_hash,$c['mediaContractHash']),409);
             abort_if(DB::table('browser_archive_entries_v1')->where('kind','media')
                 ->where('asset_id',$media->id)->whereIn('state',['archived','deleting'])->exists(),409);
+            if($edit){
+                // A retained derivative is never a new capture/import receipt.
+                $source=DB::table('media_files_v1')->where('id',$c['sourceMediaId'])
+                    ->where('account_id',$actor->id)->lockForUpdate()->first();
+                $scope=DB::table('assignment_owned_media_v1')->where('media_id',$c['sourceMediaId'])
+                    ->where('assignment_id',$assignmentId)->where('owner_account_id',$actor->id)->first();
+                abort_unless($source&&$scope&&$source->state==='active'
+                    &&$source->media_type==='photo'&&$scope->media_type==='photo'
+                    &&$source->expires_at>$now&&hash_equals($source->contract_hash,$scope->media_contract_hash),409);
+                abort_if(DB::table('browser_archive_entries_v1')->where('kind','media')
+                    ->where('asset_id',$source->id)->whereIn('state',['archived','deleting'])->exists(),409);
+                abort_if(DB::table('assignment_media_submissions_v1')->where('media_id',$media->id)->exists()
+                    ||DB::table('media_recipient_grants_v1')->where('media_id',$media->id)->exists()
+                    ||\App\Assignments\AssignmentFileAccess::mediaScopeIds($actor->id,[$media->id])!==[],409);
+            }
             $rev=$c['policyRevision'];
-            abort_unless($import?$rev===(int)$a->policy_revision:$rev<=(int)$a->policy_revision,409);
+            abort_unless(($import||$edit)?$rev===(int)$a->policy_revision:$rev<=(int)$a->policy_revision,409);
             $event=$rev===1?null:DB::table('assignment_policy_events_v1')->where('assignment_id',$assignmentId)
                 ->where('to_revision',$rev)->first();
             $policy=$rev===1?$a->contract_json:($event->contract_json??null);
@@ -318,7 +340,7 @@ final class AssignmentMediaSubmissionController extends Controller
             $domain=$rev===1?'pb3.assignment.v1':'pb3.assignment-policy.v'.$v;
             $signature=$rev===1?$a->owner_signature:($event->owner_signature??null);
             abort_unless(is_string($signature)&&P::verify($actor->account_spki,$domain."\n".$policy,$signature),409);
-            if(!$import){
+            if(!$import&&!$edit){
                 $accepted=$rev===1?(int)(strtotime((string)$a->created_at)*1000):(int)$event->occurred_at_ms;
                 $next=DB::table('assignment_policy_events_v1')->where('assignment_id',$assignmentId)
                     ->where('to_revision',$rev+1)->value('occurred_at_ms');
@@ -329,6 +351,7 @@ final class AssignmentMediaSubmissionController extends Controller
                 'media_id'=>$media->id,'assignment_id'=>$assignmentId,'owner_account_id'=>$actor->id,
                 'media_type'=>$media->media_type,'media_contract_hash'=>$media->contract_hash,
                 'capture_hash'=>$hash,'capture_contract'=>$raw['contract'],'capture_signature'=>$raw['signature'],
+                'edited_from_media_id'=>$edit?$c['sourceMediaId']:null,
                 'created_at'=>now(),'file_number'=>\App\Assignments\AssignmentFileNumber::allocate($a->id),
             ]);
             return $this->sync->json(['mediaId'=>$media->id,'assignmentId'=>$assignmentId,'unchanged'=>false],201);

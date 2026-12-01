@@ -2063,6 +2063,54 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseHas('media_files_v1',['id'=>$submitted['id'],'state'=>'active','contract_hash'=>$submitted['hash']]);
     }
 
+    public function test_owner_edit_retains_original_and_assignment_scope_without_duplicate_progress():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $file=function()use($owner){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            return $m;
+        };
+        $source=$file();$copy=$file();$other=$file();$blocked=$file();
+        $proof=function(array $media,string $sourceKind,?string $sourceId=null)use($owner){
+            $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+            $c=['version'=>1,'assignmentId'=>$this->assignmentId,'ownerAccountId'=>$owner,
+                'source'=>$sourceKind,'policyRevision'=>(int)$a->policy_revision,
+                'policyHash'=>hash('sha256',$a->latest_policy_contract??$a->contract_json),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>'photo'];
+            if($sourceId!==null)$c['sourceMediaId']=$sourceId;
+            return $this->signed('owner','pb3.assignment-owned-'.$sourceKind.'.v1',$c);
+        };
+        $this->postJson($url.'/owned-media',$proof($source,'import'))->assertCreated();
+        $this->postJson($url.'/owned-media',$proof($copy,'edit',$other['id']))->assertConflict();
+        $policy=json_decode($this->signedNumberPolicy(true,2)['contract'],true,32,JSON_THROW_ON_ERROR);
+        $policy['allowImport']=false;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v8',$policy))->assertOk();
+        $this->postJson($url.'/owned-media',$proof($copy,'edit',$copy['id']))->assertUnprocessable();
+        $edit=$proof($copy,'edit',$source['id']);
+        $this->postJson($url.'/owned-media',$edit)->assertCreated();
+        $this->postJson($url.'/owned-media',$edit)->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson($url.'/editor')->assertJsonPath('items.0.confirmedPhotoCount',1);
+        $this->assertDatabaseHas('assignment_owned_media_v1',[
+            'media_id'=>$copy['id'],'edited_from_media_id'=>$source['id'],'file_number'=>2,
+        ]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'active']);
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        $items=collect($this->getJson('/media/v1')->assertOk()->json('items'))->keyBy('mediaId');
+        $this->assertSame($this->assignmentId,$items[$copy['id']]['assignmentId']);
+        $this->assertSame(2,$items[$copy['id']]['assignmentFileNumber']);
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false,3))->assertOk();
+        $this->postJson($url.'/owned-media',$proof($blocked,'edit',$copy['id']))->assertConflict();
+        $this->assertDatabaseMissing('assignment_owned_media_v1',['media_id'=>$blocked['id']]);
+    }
+
     public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
     {
         $this->createAssignment();

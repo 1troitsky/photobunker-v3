@@ -858,6 +858,8 @@ final class AssignmentV1Controller extends Controller
                     ->whereColumn('own.owner_account_id','a.owner_account_id')
                     ->whereColumn('m.account_id','own.owner_account_id')
                     ->whereColumn('m.contract_hash','own.media_contract_hash')
+                    // Retained copies remain visible, but are not new capture evidence.
+                    ->whereNull('own.edited_from_media_id')
                     ->where('own.media_type',$kind)->where('m.media_type',$kind)
                     ->where('m.state','active')->where('m.expires_at','>',$now)
                     ->whereNotExists(static function($archive){
