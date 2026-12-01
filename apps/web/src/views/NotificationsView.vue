@@ -16,6 +16,7 @@ import {
 } from '../features/notifications/application/server-event-sync'
 
 const router=useRouter()
+const tabMemoryLease=dockTabMemory.lease()
 const headerOwner={}
 function openNotificationSettings():void{void router.push('/notifications/settings')}
 const tab=ref<'all'|'unread'>('all')
@@ -237,17 +238,17 @@ function browserOnlineAgain():void{
 watch(activeSession,()=>{void reload()})
 let notificationsTabMounted=false
 onBeforeRouteLeave(()=>{
-  dockTabMemory.save('notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
+  dockTabMemory.save(tabMemoryLease,'notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
 })
 onMounted(()=>{
   notificationsTabMounted=true
-  const saved=dockTabMemory.read('notifications'),owner=scope()
+  const saved=dockTabMemory.read(tabMemoryLease,'notifications'),owner=scope()
   if(saved)tab.value=saved.tab
   void reload().then(async()=>{
-    if(!saved||!notificationsTabMounted||scope()!==owner)return
+    if(!saved||!dockTabMemory.valid(tabMemoryLease)||!notificationsTabMounted||scope()!==owner)return
     if(saved.expanded&&shown.value.some(row=>row.id===saved.expanded))expanded.value=saved.expanded
     await nextTick()
-    if(notificationsTabMounted&&scope()===owner)restoreDockScroll(saved.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)restoreDockScroll(saved.scrollTop)
   })
   window.addEventListener('offline',browserOffline)
   window.addEventListener('online',browserOnlineAgain)
