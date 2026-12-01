@@ -101,3 +101,43 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;color:inherit}bu
   .dialog-overlay > .dialog-sheet { animation:browser-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
   @keyframes browser-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
 }
+
+/* Native Browser concept, 2026-12-01: adapt the approved sizes to the
+   existing encrypted thumbnails, catalog rows and real selection states.
+   Header action consolidation is a separate slice. */
+.approved-browser.content-inner{max-width:900px;margin-inline:auto;padding:12px 16px 24px}
+.browser-heading h1{font-size:24px;letter-spacing:-.55px}
+.browser-heading-copy small{font-size:14px}
+.view-switch{border-radius:24px;padding:4px;gap:2px}
+.view-switch button{width:44px;height:44px;border-radius:20px}
+.view-switch svg{width:23px;height:23px}
+.browser-sections{gap:3px;border:0;padding:8px 0;margin-bottom:4px;display:flex;overflow-x:auto;scrollbar-width:none}
+.browser-sections button{flex:1 0 auto;min-height:43px;padding:9px 11px;border:0;border-radius:22px;font-size:16px;font-weight:650;white-space:nowrap}
+.browser-sections button.selected{background:var(--ui-control);color:var(--ui-text)}
+.browser-path{margin:9px 0 8px;min-height:44px}
+.path-back{height:44px;width:44px;flex-basis:44px;color:var(--ui-accent-text)}
+.path-back svg{width:22px;height:22px}
+.path-breadcrumbs button{font-size:15px;min-height:44px}
+.search-line{height:50px;border:0;border-radius:25px;gap:10px;padding-inline:15px}
+.search-line svg{width:22px;height:22px}
+.browser-search .search-line input{font-size:18px}
+.type-filters button{min-height:44px;border-radius:22px;font-size:14px;white-space:normal}
+.tag-filters button{min-height:40px;border-radius:20px;font-size:14px;padding:8px 12px}
+.browser-items.list .entry-open,.browser-items.tree .entry-open{gap:13px}
+.browser-items.list .entry-preview,.browser-items.tree .entry-preview{width:54px;height:54px;flex-basis:54px;border-radius:16px}
+.browser-items.list .entry-copy strong,.browser-items.tree .entry-copy strong{font-size:18px;font-weight:650}
+.entry-copy small,.entry-copy .entry-category{font-size:14px}
+.browser-items.grid{gap:12px 9px}
+.browser-items.grid .entry-copy strong{font-size:16px}
+.browser-items.grid .entry-preview{border-radius:12px}
+.browser-items.grid .entry-copy{padding:9px 44px 10px 2px}
+.entry-more,.browser-items.list .entry-more,.browser-items.tree .entry-more{width:44px;height:44px;min-width:44px;min-height:44px;flex-basis:44px;border-radius:50%;font-size:24px}
+.selection-bar{border-radius:20px;padding:10px}
+.selection-bar strong,.selection-bar button{font-size:15px}
+.selection-bar button{min-height:44px;border-radius:22px}
+.dialog-sheet{border-radius:30px 30px 0 0}
+.dialog-heading strong{font-size:22px}
+.dialog-content>:is(button,a){font-size:17px;min-height:50px;border-radius:17px}
+.search-scope-label,.upload-destination{font-size:15px}
+.search-scope-label select,.upload-destination select{min-height:49px;font-size:17px;border-radius:15px}
+@media(max-width:375px){.approved-browser.content-inner{padding-inline:12px}.browser-sections button{padding-inline:8px;font-size:15px}.view-switch button{width:40px;height:44px}}
