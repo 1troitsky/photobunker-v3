@@ -130,10 +130,13 @@ const dirtyPreview=computed(()=>!!previewBaseline.value
   &&JSON.stringify(publicPolicy.value)!==previewBaseline.value)
 const previewEditable=computed(()=>editable.value&&!!previewBaseline.value
   &&!previewLoading.value&&!previewPending.value)
-const dirtyPolicy=computed(()=>!!baseline.value&&JSON.stringify(draft)!==baseline.value)
+const dirtyPolicy=computed(()=>!!baseline.value&&(JSON.stringify(draft)!==baseline.value
+  ||categoriesEnabled.value!==!!draft.photoCategories.trim()
+  ||tagsEnabled.value!==!!draft.photoTags.trim()))
 const dirtyText=computed(()=>!!baselineText.value&&JSON.stringify(privateForm())!==baselineText.value)
 const dirtySchedule=computed(()=>!!baselineSchedule.value
-  &&JSON.stringify(scheduleDraft)!==baselineSchedule.value)
+  &&(JSON.stringify(scheduleDraft)!==baselineSchedule.value
+    ||hasFinish.value!==!!scheduleDraft.endsAt))
 const dirtyRetention=computed(()=>!!baselineRetention.value
   &&JSON.stringify(retentionDraft)!==baselineRetention.value)
 const dirty=computed(()=>dirtyPolicy.value||dirtyText.value
@@ -703,7 +706,7 @@ async function syncEditor():Promise<void>{
 const retryPendingOnReconnect=()=>{
   if(!navigator.onLine||document.visibilityState==='hidden')return
   if(pending.value)void syncEditor()
-  if(activeTab.value==='rules'&&previewPending.value)void flushAssignmentOutbox().then(loadPreview)
+  if(previewPending.value)void flushAssignmentOutbox().then(loadPreview).catch(e=>{previewError.value=fail(e)})
 }
 onMounted(()=>{
   window.addEventListener('online',retryPendingOnReconnect)
@@ -780,6 +783,7 @@ const submitting=ref(false)
 async function submitForm():Promise<void>{
   if(submitting.value||!editable.value)return
   submitting.value=true
+  error.value=''
   try{
     if(dirty.value)await save()
     if(!error.value&&!pending.value&&dirtyPreview.value)await savePreview()
