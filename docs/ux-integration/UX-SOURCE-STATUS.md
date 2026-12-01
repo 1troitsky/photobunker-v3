@@ -32,3 +32,6 @@ Contacts/Teams, Notifications, Messages, Settings/Profile, Appearance, Data/Stor
 ## Status and verification
 
 Source bytes are owner-approved design, not production acceptance. Existing integration and security checks stay enabled. New Native SHA-256 verification is additive; no changes to the historical source manifest. Runtime/physical iOS acceptance remains separate. No merge or deployment authorized.
+
+### Original-retention implementation slice (2026-12-01)
+Ordinary owner P2 photo edits now queue a separately encrypted, signed `source:edit` derivative in the same assignment. Existing original is preserved, no grants are inherited, and the derivative receives a distinct stable file number but contributes zero new confirmed capture progress. Backend validates current edit permission and exact assignment/source ownership; pending local source registration must settle before the derivative is sent. Explicit Safe exports remain separate. This is the keep-original slice only: deletion/replacement, P1/contributor and other-media edit lifecycle are not implemented. CI/device acceptance is tracked in PR #428.

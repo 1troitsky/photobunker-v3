@@ -335,7 +335,7 @@ async function flushPass():Promise<void>{
   if(!session?.online||!navigator.onLine)return
   const rows=await db.files.where('accountId').equals(session.accountId).toArray()
   for(const row of rows.filter(x=>x.state==='queued'||x.state==='retry')){
-    if(activeSession.value!==session)return
+    if(!sameSessionDevice(session,activeSession.value)||!activeSession.value?.online)return
     if(row.expiresAt<=Date.now()){
       await db.files.update(row.key,{
         state:'conflict',lastError:'media.expired',
@@ -384,11 +384,11 @@ async function flushPass():Promise<void>{
   // A denied association must never invalidate an independently saved file.
   const synced=await db.files.where('[accountId+state]').equals([session.accountId,'synced']).toArray()
   for(const row of synced){
-    if(activeSession.value!==session||!navigator.onLine)return
+    if(!sameSessionDevice(session,activeSession.value)||!activeSession.value?.online||!navigator.onLine)return
     const proof=row.assignmentEdit??row.assignmentImport??row.capture
     if(!proof||row.expiresAt<=Date.now()
       ||row.ownerAssignmentState==='synced'||row.ownerAssignmentState==='conflict')continue
-    let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string;source?:string}
+    let claim:{assignmentId?:string;ownerAccountId?:string;contributorAccountId?:string;source?:string;sourceMediaId?:string}
     try{claim=JSON.parse(proof.contract)}catch{continue}
     if(claim.ownerAccountId!==session.accountId
       ||(row.assignmentEdit?claim.source!=='edit':row.assignmentImport?claim.source!=='import':claim.contributorAccountId!==session.accountId))continue
@@ -396,6 +396,24 @@ async function flushPass():Promise<void>{
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)){
       await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.invalid_capture'})
       continue
+    }
+    if(row.assignmentEdit){
+      // Edits made while offline may precede registration of the original.
+      // Do not convert a missing prerequisite into an irreversible 409.
+      const sourceId=claim.sourceMediaId
+      if(typeof sourceId!=='string'||! /^[a-f0-9-]{36}$/.test(sourceId)||sourceId===row.mediaId){
+        await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.invalid_edit_intent'})
+        continue
+      }
+      const source=await db.files.get(session.accountId+'/'+sourceId)
+      if(source&&source.assignmentCatalogBinding?.assignmentId!==id
+        &&source.ownerAssignmentState!=='synced'){
+        if(source.state==='conflict'||source.ownerAssignmentState==='conflict'||source.expiresAt<=Date.now()){
+          await db.files.update(row.key,{ownerAssignmentState:'conflict',ownerAssignmentError:'assignment.edit_source_rejected'})
+        }
+        continue
+      }
+      if(!sameSessionDevice(session,activeSession.value)||!activeSession.value?.online)return
     }
     try{
       same(session)
@@ -405,8 +423,10 @@ async function flushPass():Promise<void>{
       if(ack.mediaId!==row.mediaId||ack.assignmentId!==id||typeof ack.unchanged!=='boolean')
         throw Error('assignment.invalid_owned_receipt')
       await db.files.update(row.key,{ownerAssignmentState:'synced',ownerAssignmentError:undefined})
+      // A successful parent receipt may unblock a previously skipped edit.
+      rerun=true
     }catch(e){
-      if(activeSession.value!==session)return
+      if(!sameSessionDevice(session,activeSession.value)||!activeSession.value?.online)return
       const reason=e instanceof Error?e.message:'assignment.owned_media_retry'
       await db.files.update(row.key,{
         ownerAssignmentState:/^api\.http_(403|404|409|410|422)$/.test(reason)?'conflict':'retry',
