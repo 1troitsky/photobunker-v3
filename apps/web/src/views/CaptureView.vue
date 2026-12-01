@@ -811,7 +811,7 @@ watch(blindMode,async shown=>{
       ?document.querySelector<HTMLButtonElement>('.blind-back')
       :shutter)?.focus()
   }else{
-    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-blind"]')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-more"]')
       ?.focus()
   }
 })
@@ -871,7 +871,7 @@ function useShutter():void{
   else if(recording.value)endRecording()
   else void beginRecording()
 }
-watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode],
+watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode,gridVisible],
   ()=>{
     cameraShellActions.value={
       owner:cameraHeaderOwner,
@@ -881,6 +881,11 @@ watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBus
         &&!recording.value&&!busy.value&&!starting.value,
       torchOn:torchOn.value,blind:blindMode.value,
       canBlind:!!activeSession.value,
+      canConfigure:!!activeSession.value&&!captureControlsBusy.value&&!blindMode.value,
+      gridVisible:gridVisible.value,
+      openSettings:()=>openCameraSheet('settings'),
+      openLocation:()=>openCameraSheet('settings',true),
+      toggleGrid:()=>{if(!captureControlsBusy.value&&!blindMode.value)gridVisible.value=!gridVisible.value},
       flip:flipCamera,toggleTorch:()=>{void toggleTorch()},
       toggleBlind:toggleBlindMode,
     }
