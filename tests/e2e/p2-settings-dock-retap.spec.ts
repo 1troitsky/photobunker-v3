@@ -222,6 +222,7 @@ test('Retained Browser preserves its instance and encrypted folder journey, remo
   await assignments.click()
   await browser.click()
   await expect(root).toBeVisible()
+  await page.getByTestId('browser-header-add').click()
   await page.getByTestId('browser-header-folder').click()
   await page.getByTestId('browser-folder-name').fill('Retained folder')
   await page.getByRole('button',{name:'Создать папку',exact:true}).click()
@@ -239,6 +240,7 @@ test('Retained Browser preserves its instance and encrypted folder journey, remo
   await expect(page.getByTestId('browser-current-folder')).toHaveText('Retained folder')
   await expect(page.getByTestId('browser-view-list')).toHaveAttribute('aria-pressed','true')
   await expect(page.getByTestId('browser-search')).toHaveValue('local query')
+  await page.getByTestId('browser-header-more').click()
   await page.getByTestId('browser-header-settings').click()
   await expect(page.getByTestId('browser-archive-preferences')).toBeVisible()
   // Native Back may leave a route with a modal open. The teleported body
