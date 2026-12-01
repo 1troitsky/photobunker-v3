@@ -12,8 +12,11 @@ vi.mock('../../identity/infrastructure/api',async importOriginal=>({
   ...await importOriginal<typeof import('../../identity/infrastructure/api')>(),
   jsonApi:mocks.jsonApi,
 }))
-afterEach(()=>{activeSession.value=null;mocks.jsonApi.mockReset()})
+afterEach(()=>{activeSession.value=null;mocks.jsonApi.mockReset();vi.unstubAllGlobals()})
 async function fixture(){
+  // Node's navigator has no browser online flag. Explicitly model offline
+  // enqueue, then drain that pass before enabling the mocked transport.
+  vi.stubGlobal('navigator',{onLine:false})
   const accountId=crypto.randomUUID(),assignmentId=crypto.randomUUID()
   const {pkg}=await freshPackage(accountId)
   const deviceKey=(await newSigning(false)).privateKey
@@ -25,6 +28,7 @@ async function fixture(){
     policyRevision:2,policyHash:'a'.repeat(64),mediaType:'audio',
     startedAt:now-1000,finishedAt:now,
   })
+  await flushMediaOutbox()
   const local=(await listLocalMedia())[0]!
   expect(local.ownerAssignmentState).toBe('queued')
   expect(local.capture?.signature).toBeTruthy()
@@ -53,6 +57,7 @@ describe('Owner assignment receipt separate from encrypted media upload',()=>{
   it('registers exact signed proof once after ciphertext receipt',async()=>{
     const f=await fixture()
     network(f.assignmentId,f.id,'ok')
+    vi.stubGlobal('navigator',{onLine:true})
     activeSession.value={...f.session,online:true}
     await flushMediaOutbox()
     expect((await listLocalMedia())[0]).toMatchObject({state:'synced',ownerAssignmentState:'synced'})
@@ -62,6 +67,7 @@ describe('Owner assignment receipt separate from encrypted media upload',()=>{
   it('retries transient assignment registration without reuploading the already synced file',async()=>{
     const f=await fixture()
     network(f.assignmentId,f.id,'retry')
+    vi.stubGlobal('navigator',{onLine:true})
     activeSession.value={...f.session,online:true}
     await flushMediaOutbox()
     expect((await listLocalMedia())[0]).toMatchObject({state:'synced',ownerAssignmentState:'retry'})
@@ -73,6 +79,7 @@ describe('Owner assignment receipt separate from encrypted media upload',()=>{
   it('preserves an independently encrypted original after permanent assignment rejection',async()=>{
     const f=await fixture()
     network(f.assignmentId,f.id,'conflict')
+    vi.stubGlobal('navigator',{onLine:true})
     activeSession.value={...f.session,online:true}
     await flushMediaOutbox()
     const row=(await listLocalMedia())[0]!
