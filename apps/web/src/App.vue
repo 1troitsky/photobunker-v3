@@ -36,7 +36,11 @@ function closeAssignmentMore(restoreFocus=false):void{
 function dismissAssignmentMore(event:PointerEvent):void{
   if(assignmentMore.value&&!(event.target instanceof Element&&event.target.closest('.assignment-overflow')))closeAssignmentMore()
 }
-watch([()=>route.fullPath,pendingPinUnlock,activeSession],()=>closeAssignmentMore(),{flush:'sync'})
+watch([()=>route.fullPath,pendingPinUnlock,identityBootstrapError,identityBootstrapReady],()=>closeAssignmentMore(),{flush:'sync'})
+// Session refreshes replace the proof object even on the same unlocked device.
+watch(activeSession,(session,previous)=>{
+  if(!sameSessionDevice(session,previous))closeAssignmentMore()
+},{flush:'sync'})
 onMounted(()=>document.addEventListener('pointerdown',dismissAssignmentMore,true))
 onUnmounted(()=>document.removeEventListener('pointerdown',dismissAssignmentMore,true))
 // Keep navigation memory only during an unlocked authenticated device scope.
