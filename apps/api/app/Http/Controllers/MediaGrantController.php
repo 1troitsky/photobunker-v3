@@ -276,6 +276,7 @@ final class MediaGrantController extends Controller
                 'mediaType'=>$g->actual_media_type,
                 'expiresAt'=>(int)$g->expires_at,
                 'scope'=>$g->source_media_id===null?'read':($g->assignment_id===null?'safe_read':'preview_read'),
+                ...($g->assignment_id===null?[]:['assignmentId'=>$g->assignment_id]),
             ];
         }
         return $this->sync->json([

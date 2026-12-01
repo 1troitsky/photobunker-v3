@@ -77,7 +77,7 @@ export type OutgoingMediaGrant={
 }
 export type ReceivedMediaGrant={
   grantId:string;mediaId:string;ownerAccountId:string
-  mediaType:MediaType;expiresAt:number;scope?:'read'|'safe_read'|'preview_read'
+  mediaType:MediaType;expiresAt:number;scope?:'read'|'safe_read'|'preview_read';assignmentId?:string
 }
 type RecipientDetail={
   grantId:string;mediaId:string;ownerAccountId:string
@@ -385,16 +385,19 @@ export function attachMediaGrantLifecycle():()=>void{
     document.removeEventListener('visibilitychange',run)
   }
 }
-export async function listReceivedMediaGrants():Promise<ReceivedMediaGrant[]>{
+export async function listReceivedMediaGrantPage(after?:string):Promise<{items:ReceivedMediaGrant[];nextCursor:string|null}>{
   const session=requireSession()
-  if(!session.online)throw Error('media_grant.online_acl_required')
-  const result=await jsonApi<{items:ReceivedMediaGrant[]}>(
-    URI+'/received')
+  if(!session.online||!navigator.onLine)throw Error('media_grant.online_acl_required')
+  const result=await jsonApi<{items:ReceivedMediaGrant[];nextCursor:string|null}>(
+    URI+'/received'+(after?'?after='+encodeURIComponent(after):''))
   same(session)
-  return result.items
+  return result
+}
+export async function listReceivedMediaGrants():Promise<ReceivedMediaGrant[]>{
+  return (await listReceivedMediaGrantPage()).items
 }
 
-export async function readReceivedMediaGrant(grantId:string):Promise<{
+export async function readReceivedMediaGrant(grantId:string,expected?:ReceivedMediaGrant):Promise<{
   blob:Blob;metadata:MediaMetadata
 }>{
   const session=requireSession()
@@ -416,6 +419,10 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
     ||contract.recipientAccountId!==session.accountId
     ||contract.expiresAt!==detail.expiresAt
     ||contract.expiresAt<=Date.now())
+    throw Error('media_grant.invalid_scope')
+  if(expected&&(expected.grantId!==grantId||expected.mediaId!==contract.mediaId
+    ||expected.ownerAccountId!==contract.ownerAccountId||expected.expiresAt!==contract.expiresAt
+    ||(expected.scope??'read')!==contract.scope||expected.assignmentId!==contract.assignmentId))
     throw Error('media_grant.invalid_scope')
   const peer=await pinnedPeer(contract.ownerAccountId)
   if(peer.accountSpki!==detail.ownerAccountSpki
@@ -440,6 +447,7 @@ export async function readReceivedMediaGrant(grantId:string):Promise<{
     ||((contract.version===3||contract.version===4)&&media.mediaType!=='photo')
     ||(contract.version===4&&media.plainBytes>ASSIGNMENT_PREVIEW_MAX_BYTES))
     throw Error('media_grant.invalid_media_contract')
+  if(expected&&expected.mediaType!==media.mediaType)throw Error('media_grant.invalid_media_contract')
   await verifyReceipt(media,detail.receipt)
   const info=wrappingInfo({
     ownerAccountId:contract.ownerAccountId,

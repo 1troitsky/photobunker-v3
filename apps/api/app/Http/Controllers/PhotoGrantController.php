@@ -179,6 +179,7 @@ final class PhotoGrantController extends Controller
                 'grantId'=>$g->id,'photoId'=>$g->photo_id,
                 'ownerAccountId'=>$g->owner_account_id,
                 'expiresAt'=>(int)$g->expires_at,
+                ...($g->assignment_id===null?[]:['assignmentId'=>$g->assignment_id]),
             ];
         }
         return $this->sync->json([

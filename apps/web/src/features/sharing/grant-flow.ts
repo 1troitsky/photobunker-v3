@@ -19,7 +19,7 @@ const revokeDomain='pb3.photo-revoke.v1\n'
 const path='/shares/v1'
 
 export type RecipientPhoto={
-  grantId:string;photoId:string;ownerAccountId:string;expiresAt:number
+  grantId:string;photoId:string;ownerAccountId:string;expiresAt:number;assignmentId?:string
 }
 export type Envelope={
   assetId:string;ephemeralSpki:string;salt:string;iv:string;ciphertext:string
@@ -167,12 +167,15 @@ export function attachShareLifecycle():()=>void {
   return()=>{window.removeEventListener('online',run);document.removeEventListener('visibilitychange',run)}
 }
 
-export async function listReceivedGrants():Promise<RecipientPhoto[]> {
+export async function listReceivedPhotoGrantPage(after?:string):Promise<{items:RecipientPhoto[];nextCursor:string|null}> {
   const s=requireSession()
-  if(!s.online)throw new Error('share.online_acl_required')
-  const response=await jsonApi<{items:RecipientPhoto[];nextCursor:string|null}>(path+'/received')
+  if(!s.online||!navigator.onLine)throw new Error('share.online_acl_required')
+  const response=await jsonApi<{items:RecipientPhoto[];nextCursor:string|null}>(path+'/received'+(after?'?after='+encodeURIComponent(after):''))
   still(s)
-  return response.items
+  return response
+}
+export async function listReceivedGrants():Promise<RecipientPhoto[]> {
+  return (await listReceivedPhotoGrantPage()).items
 }
 
 type ReceivedAsset={
@@ -184,7 +187,7 @@ type ReceivedDetail={
   expiresAt:number;contract:string;signature:string;assets:ReceivedAsset[]
 }
 
-async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promise<Blob> {
+async function readReceivedAsset(grantId:string,kind:'master'|'metadata',expected?:RecipientPhoto):Promise<Blob> {
   const s=requireSession()
   if(!s.online)throw new Error('share.online_acl_required')
   const detail=await jsonApi<ReceivedDetail>(path+'/grants/'+encodeURIComponent(grantId))
@@ -206,6 +209,9 @@ async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promis
     ||contract.expiresAt!==detail.expiresAt||contract.expiresAt<=Date.now()){
     throw new Error('share.invalid_signed_scope')
   }
+  if(expected&&(expected.grantId!==grantId||expected.photoId!==contract.photoId
+    ||expected.ownerAccountId!==contract.ownerAccountId||expected.expiresAt!==contract.expiresAt
+    ||expected.assignmentId!==contract.assignmentId))throw Error('share.invalid_signed_scope')
   const peer=await pinnedPeer(contract.ownerAccountId)
   // Signed identity directory pinned to a fingerprint; no silent TOFU.
   if(peer.accountSpki!==detail.ownerAccountSpki
@@ -264,12 +270,12 @@ async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promis
 }
 
 /** Photo grants already carry independent envelopes for master AND metadata. */
-export async function readReceivedPhoto(grantId:string):Promise<Blob>{
-  const blob=await readReceivedAsset(grantId,'master')
+export async function readReceivedPhoto(grantId:string,expected?:RecipientPhoto):Promise<Blob>{
+  const blob=await readReceivedAsset(grantId,'master',expected)
   return new Blob([await blob.arrayBuffer()],{type:'image/jpeg'})
 }
-export async function readReceivedPhotoMetadata(grantId:string):Promise<PhotoMetadata>{
-  const blob=await readReceivedAsset(grantId,'metadata')
+export async function readReceivedPhotoMetadata(grantId:string,expected?:RecipientPhoto):Promise<PhotoMetadata>{
+  const blob=await readReceivedAsset(grantId,'metadata',expected)
   return parsePhotoMetadata(JSON.parse(await blob.text()) as unknown)
 }
 
