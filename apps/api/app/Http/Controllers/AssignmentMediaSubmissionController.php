@@ -259,6 +259,11 @@ final class AssignmentMediaSubmissionController extends Controller
         // Imports have a distinct signature domain and no capture-time claim.
         // Never reinterpret an imported file as a camera capture.
         $shape=json_decode($raw['contract'],true,32);
+        if(($shape['source']??null)==='replace'){
+            [$receipt,$status]=app(\App\Assignments\AssignmentOwnedReplacement::class)
+                ->accept($actor,$assignmentId,$raw);
+            return $this->sync->json($receipt,$status);
+        }
         $import=($shape['source']??null)==='import';
         $edit=($shape['source']??null)==='edit';
         $c=C::signed($raw['contract'],$raw['signature'],$actor->account_spki,

@@ -2111,6 +2111,91 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseMissing('assignment_owned_media_v1',['media_id'=>$blocked['id']]);
     }
 
+    public function test_explicit_owner_replacement_moves_progress_and_number_only_after_durable_receipt():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $expiry=now()->addHours(12)->getTimestampMs();
+        $file=function()use($owner,$expiry){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],'expires_at'=>$expiry,
+            ]);
+            return $m;
+        };
+        $source=$file();$next=$file();$fork=$file();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $base=['version'=>1,'assignmentId'=>$this->assignmentId,'ownerAccountId'=>$owner,
+            'source'=>'import','policyRevision'=>(int)$a->policy_revision,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>'photo'];
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$base))->assertCreated();
+        $replace=function(array $file,array $original)use($base){
+            return $this->signed('owner','pb3.assignment-owned-replace.v1',[
+                ...$base,'source'=>'replace','mediaId'=>$file['id'],'mediaContractHash'=>$file['hash'],
+                'sourceMediaId'=>$original['id'],'sourceContractHash'=>$original['hash'],
+            ]);
+        };
+        $proof=$replace($next,$source);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // operator default off
+        config()->set('media_sync.assignment_replacement_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // no durable receipt
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'active']);
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        // Fixture of the exact durable activation receipt and active placements.
+        $chunks=[];
+        foreach(['metadata','data'] as $i=>$kind){
+            $id=(string)Str::uuid();$digest=hash('sha256',$kind);
+            DB::table('media_chunks_v1')->insert([
+                'id'=>$id,'media_id'=>$next['id'],'chunk_index'=>$i,'kind'=>$kind,
+                'plain_bytes'=>32,'bytes'=>48,'sha256'=>$digest,'iv'=>str_repeat('a',16),
+                'state'=>'active','created_at'=>now(),'updated_at'=>now(),
+            ]);
+            DB::table('media_chunk_locations_v1')->insert([
+                'id'=>(string)Str::uuid(),'chunk_id'=>$id,'provider'=>'fixture',
+                'object_key'=>'fixture/'.$id,'sha256'=>$digest,'bytes'=>48,'state'=>'active',
+                'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            $chunks[]=['chunkId'=>$id,'index'=>$i,'sha256'=>$digest,'bytes'=>48];
+        }
+        $nextRow=DB::table('media_files_v1')->where('id',$next['id'])->first();
+        $receipt=['mediaId'=>$next['id'],'operationId'=>$nextRow->operation_id,
+            'mediaType'=>'photo','expiresAt'=>$expiry,'chunks'=>$chunks];
+        $receipt['receiptHash']=hash('sha256',json_encode($receipt,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['receipt'=>json_encode($receipt)]);
+        $wrong=$source;$wrong['hash']=str_repeat('f',64);
+        $this->postJson($url.'/owned-media',$replace($next,$wrong))->assertConflict();
+        $this->as('outsider');
+        $this->postJson($url.'/owned-media',$proof)->assertUnauthorized();
+        $this->as('owner');
+        $this->postJson($url.'/owned-media',$proof)->assertCreated()
+            ->assertJsonPath('fileNumber',1)->assertJsonPath('originalLogicallyDeleted',true)
+            ->assertJsonPath('sourceMediaId',$source['id']);
+        $this->getJson($url.'/editor')->assertJsonPath('items.0.confirmedPhotoCount',1);
+        $this->getJson('/media/v1')->assertJsonMissing(['mediaId'=>$source['id']])
+            ->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+        $this->assertDatabaseHas('assignment_owned_media_v1',[
+            'media_id'=>$next['id'],'file_number'=>1,'edited_from_media_id'=>null,
+        ]);
+        $this->assertDatabaseMissing('assignment_owned_media_v1',['media_id'=>$source['id']]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'deleting']);
+        $this->assertDatabaseHas('media_tombstones_v1',['media_id'=>$source['id'],'account_id'=>$owner]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$next['id'],'state'=>'active']);
+        $this->getJson('/media/v1/'.$source['id'].'/manifests')->assertGone();
+        $this->postJson($url.'/owned-media',$replace($fork,$source))->assertConflict();
+        // Replay remains exact after physical cleanup and when operator disables writes.
+        DB::table('media_files_v1')->where('id',$source['id'])->delete();
+        config()->set('media_sync.assignment_replacement_enabled',false);
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_replacements_v1',1);
+        $this->assertDatabaseCount('media_tombstones_v1',1);
+    }
+
     public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
     {
         $this->createAssignment();
