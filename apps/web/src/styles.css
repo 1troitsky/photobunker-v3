@@ -1991,3 +1991,152 @@ a:focus-visible { outline: 2px solid #abf0c4; outline-offset: -3px; }
 
 @media(max-width:460px){.shell-header .shell-header-actions.browser-header-actions button{width:29px;min-width:29px;flex-basis:29px}}
 @media(max-width:360px){.shell-header .shell-header-actions.browser-header-actions button{width:27px;min-width:27px;flex-basis:27px}}
+
+/* Native-like polish candidate (2026-12-01).
+ * Scope: authenticated shell, assignments, browser, viewer and camera controls.
+ * Existing routes, authorization, media, persistence and accepted UX sources remain intact.
+ * Semantic colors and focus/disabled states are retained; no transition delays navigation.
+ */
+.shell {
+  --polish-font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --polish-secondary: #a9a9ae;
+  --polish-pressed: #ffffff12;
+  --polish-line: #ffffff16;
+  --polish-fast: 120ms;
+  font-family: var(--polish-font);
+}
+:root[data-ui-scheme="light"] .shell {
+  --polish-secondary: #62676a;
+  --polish-pressed: #0000000c;
+  --polish-line: #00000018;
+}
+.shell .shell-header, .shell .shell-dock,
+.shell .browser-v3, .shell .camera-fieldwork,
+.shell .file-viewer-fixed.viewer { font-family: var(--polish-font); }
+.shell .shell-header .brand-copy strong {
+  font-size: 15px; font-weight: 650; letter-spacing: -.02em;
+}
+.shell .shell-header .brand-copy small { font-size: 11px; color: var(--polish-secondary); }
+.shell .shell-header, .shell .shell-dock { border-color: var(--polish-line); }
+.shell .shell-dock a { gap: 4px; border-radius: 12px; }
+.shell .shell-dock a small { font-size: 11px; line-height: 1.2; }
+.shell .shell-dock a svg { width: 23px; height: 23px; }
+.shell .shell-dock a.active small { font-weight: 600; }
+.shell .shell-header .shell-header-actions button { border-radius: 10px; }
+.shell .shell-dock a:active,
+.shell .shell-header .shell-header-actions button:enabled:active {
+  background-color: var(--polish-pressed);
+}
+.shell .shell-main:not(.shell-main-viewer) { -webkit-overflow-scrolling: touch; }
+
+.shell .assignments-p1 { font-size: 14px; line-height: 1.45; }
+.shell .assignments-p1 .assignments-heading h1 {
+  font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.035em;
+}
+.shell .assignments-p1 .assignment-counters {
+  background: transparent; padding: 4px 0; gap: 14px; border-radius: 0;
+}
+.shell .assignments-p1 .assignment-counters span { color: var(--polish-secondary); }
+.shell .assignments-p1 .assignment-counters strong { color: inherit; font-size: 16px; font-weight: 650; }
+.shell .assignments-p1 .assignment-list-tools .assignment-tabs {
+  background: var(--surface); padding: 3px; border: 0; border-radius: 10px; gap: 2px;
+}
+.shell .assignments-p1 .assignment-tabs button {
+  min-height: 40px; border-radius: 7px; background: transparent; font-size: 13px;
+}
+.shell .assignments-p1 .assignment-tabs button.selected {
+  background: var(--polish-pressed); color: inherit; font-weight: 650;
+}
+.shell .assignments-p1 .assignment-toolbar > button,
+.shell .assignments-p1 .assignment-card-actions > button {
+  min-height: 44px; font-size: 14px; border-color: var(--polish-line); border-radius: 10px;
+}
+.shell .assignments-p1 .assignment-toolbar:not(.assignment-list-tools) > button:last-child:not(:disabled) {
+  background: var(--accent); color: #102018; border-color: transparent; font-weight: 650;
+}
+.shell .assignments-p1 .assignments-cards { gap: 0 24px; }
+.shell .assignments-p1 .task-card {
+  padding: 18px 0; background: transparent; border: 0;
+  border-bottom: 1px solid var(--polish-line); border-radius: 0;
+}
+.shell .assignments-p1 .assignment-icon {
+  flex-basis: 34px; height: 34px; border-radius: 8px; background: transparent; font-size: 23px;
+}
+.shell .assignments-p1 .assignment-card-name strong { font-size: 16px; font-weight: 650; line-height: 1.3; }
+.shell .assignments-p1 .assignment-card-name small,
+.shell .assignments-p1 .assignment-time-row,
+.shell .assignments-p1 .assignment-auto-removal { font-size: 12px; color: var(--polish-secondary); }
+.shell .assignments-p1 .assignment-state { font-size: 11px; padding: 4px 6px; }
+.shell .assignments-p1 .assignment-description { margin: 10px 0; color: var(--polish-secondary); }
+.shell .assignments-p1 .assignment-card-bottom { border: 0; margin-top: 10px; padding-top: 0; }
+.shell .assignments-p1 .assignment-card-progress { font-size: 12px; }
+.shell .assignments-p1 .assignment-media-line progress,
+.shell .assignments-p1 .assignment-total-progress progress { height: 5px; max-width: none; }
+.shell .assignments-p1 .assignment-capture-action { min-height: 44px; font-size: 14px; border-radius: 10px; }
+@media (max-width: 600px) {
+  .shell .assignments-p1 .assignments-cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+.shell .browser-v3 .browser-heading h1 { font-weight: 700; letter-spacing: -.035em; }
+.shell .browser-v3 .browser-heading-copy small { font-size: 12px; }
+.shell .browser-v3 .browser-sections button { min-height: 44px; font-weight: 550; font-size: 13px; }
+.shell .browser-v3 .browser-sections button.selected { font-weight: 650; }
+.shell .browser-v3 .view-switch { border-radius: 10px; }
+.shell .browser-v3 .view-switch button { height: 36px; border-radius: 7px; }
+.shell .browser-v3 .search-line { border: 0; border-radius: 12px; min-height: 44px; }
+.shell .browser-v3 .entry-copy strong { font-weight: 600; }
+.shell .browser-v3 .entry-copy small { font-size: 11px; }
+.shell .browser-v3 .browser-items.list .entry-copy strong,
+.shell .browser-v3 .browser-items.tree .entry-copy strong { font-size: 15px; }
+.shell .browser-v3 .browser-items.grid .browser-entry { border: 0; background: transparent; border-radius: 8px; }
+.shell .browser-v3 .browser-items.grid .entry-preview { border-radius: 8px; }
+.shell .browser-v3 .browser-items.list .entry-more,
+.shell .browser-v3 .browser-items.tree .entry-more { min-height: 44px; min-width: 44px; flex-basis: 44px; }
+.shell .browser-v3 .entry-open:active { background-color: var(--polish-pressed); }
+.shell .browser-v3 .browser-empty { background: transparent; color: var(--polish-secondary); }
+.shell .browser-v3 .browser-new-folder-sheet,
+.shell .browser-v3 .browser-upload-sheet.open,
+.shell .browser-v3 .browser-archive-preferences.is-browser-settings-sheet,
+.shell .camera-fieldwork .is-camera-sheet {
+  border-radius: 20px 20px 0 0;
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+}
+.shell .browser-v3 .browser-new-folder-heading strong,
+.shell .browser-v3 .browser-upload-heading strong,
+.shell .browser-v3 .browser-settings-heading strong,
+.shell .camera-fieldwork .camera-sheet-heading strong { font-size: 17px; font-weight: 650; }
+.shell .browser-v3 .approved-folder-content .primary-action,
+.shell .browser-v3 .browser-settings-footer .primary-action { min-height: 44px; border-radius: 10px; }
+.shell .file-viewer-fixed.viewer .action-tiles button {
+  background: transparent; font-size: 11px; font-weight: 550; border-radius: 10px;
+}
+.shell .file-viewer-fixed.viewer .action-tiles button:enabled:active {
+  background-color: var(--polish-pressed);
+}
+.shell .camera-fieldwork .camera-mode-tabs button { font-size: 14px; font-weight: 600; }
+.shell .camera-fieldwork .camera-side-action { min-height: 44px; }
+.shell .camera-fieldwork .camera-side-action strong { font-size: 12px; font-weight: 550; }
+@media (pointer: coarse) {
+  .shell .assignments-p1 input:not([type=checkbox]):not([type=radio]),
+  .shell .assignments-p1 textarea,
+  .shell .assignments-p1 select,
+  .shell .browser-v3 .search-line input,
+  .shell .browser-v3 .approved-folder-content input,
+  .shell .browser-v3 .approved-folder-content select,
+  .shell .camera-fieldwork .camera-source-field input,
+  .shell .camera-fieldwork .camera-source-field select,
+  .shell .camera-fieldwork .camera-source-field textarea { font-size: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell .shell-dock a,
+  .shell .shell-header .shell-header-actions button,
+  .shell .browser-v3 .entry-open,
+  .shell .file-viewer-fixed.viewer .action-tiles button {
+    transition: background-color var(--polish-fast) ease-out, color var(--polish-fast) ease-out;
+  }
+}
+@media (max-width: 375px) {
+  .shell .shell-header .brand-copy strong { font-size: 14px; }
+  .shell .shell-dock a small { font-size: 10px; }
+  .shell .browser-v3 .browser-sections button { font-size: 12px; }
+}
