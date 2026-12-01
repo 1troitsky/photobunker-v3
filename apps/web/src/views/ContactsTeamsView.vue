@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
-import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
 import {
@@ -484,6 +484,7 @@ watch(activeSession,(now,previous)=>{
   }
 })
 let contactsTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 onBeforeRouteLeave((_to,from)=>{
   dockTabMemory.save(tabMemoryLease,'contacts',{route:from.fullPath,query:query.value,teamId:selectedTeamId.value,
     contactId:selected.value,scrollTop:dockScrollTop()})
@@ -495,6 +496,7 @@ onMounted(()=>{
   const saved=dockTabMemory.read(tabMemoryLease,'contacts'),owner=identity()
   const state=saved?.route===route.fullPath?saved:undefined
   if(state)query.value=state.query
+  if(state)tabScrollRestore=beginDockScrollRestore(state.scrollTop,()=>contactsTabMounted&&dockTabMemory.valid(tabMemoryLease)&&identity()===owner&&route.fullPath===state.route)
   const loadingContacts=reload(),loadingTeams=reloadTeams()
   if(state)void Promise.allSettled([loadingContacts,loadingTeams]).then(async()=>{
     if(!dockTabMemory.valid(tabMemoryLease)||!contactsTabMounted||identity()!==owner||route.fullPath!==state.route)return
@@ -506,12 +508,12 @@ onMounted(()=>{
       else if(contact)view(contact)
     }
     await nextTick()
-    if(dockTabMemory.valid(tabMemoryLease)&&contactsTabMounted&&identity()===owner&&route.fullPath===state.route)restoreDockScroll(state.scrollTop)
+    if(dockTabMemory.valid(tabMemoryLease)&&contactsTabMounted&&identity()===owner&&route.fullPath===state.route)tabScrollRestore?.finish()
   })
   window.addEventListener('online',handleTeamOnline)
 })
 onUnmounted(()=>{
-  contactsTabMounted=false
+  contactsTabMounted=false;tabScrollRestore?.cancel()
   ++mutationRun
   clearContactsShellActions(shellOwner)
   ++run;++teamRun;candidate.value=null;contacts.value=[];blocked.value=[]
