@@ -10,6 +10,7 @@ import {activeSession} from '../features/identity/application/session'
 import {buildEditorSchedule,localDatetime} from '../features/assignments/application/schedule-editor'
 import {buildEditorRetention} from '../features/assignments/application/retention-editor'
 import {queueAssignmentCreation,ownerPhotoReplacementAvailable,type AllowedAssignmentMedia} from '../features/assignments/application/assignment-outbox'
+import type {AssignmentViewMode} from '../features/assignments/domain/assignment-file-access'
 import {parseRulesCsv} from '../features/assignments/domain/advanced-rules'
 import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
 import AssignmentCameraPresetPicker from '../features/assignments/ui/AssignmentCameraPresetPicker.vue'
@@ -31,6 +32,7 @@ const activeTab=ref<'main'|'files'|'people'|'rules'>('main')
 const publicPolicy=ref(defaultAssignmentPublicPolicy())
 const cameraPreset=ref<AssignmentCameraPreset|null>(null)
 const allowImport=ref(true),numberFiles=ref(true),allowEdit=ref(true),replaceOriginal=ref(false)
+const viewMode=ref<AssignmentViewMode>('full')
 const replacementAvailable=ref(false)
 watch(activeSession,async(session,_,cleanup)=>{
   let canceled=false;cleanup(()=>{canceled=true})
@@ -58,7 +60,7 @@ function snapshot():AssignmentCreateDraft{
     photoInstructions:photoInstructions.value,
     goal:goal.value,
     cameraPreset:cameraPreset.value?{...cameraPreset.value}:null,
-    allowImport:allowImport.value,numberFiles:numberFiles.value,allowEdit:allowEdit.value,replaceOriginal:replaceOriginal.value,
+    allowImport:allowImport.value,numberFiles:numberFiles.value,allowEdit:allowEdit.value,replaceOriginal:replaceOriginal.value,viewMode:viewMode.value,
     photo:photo.value,
     video:video.value,
     audio:audio.value,
@@ -85,7 +87,7 @@ const suspended=dockTabMemory.take(tabLease,'assignmentCreate')
 const resume=suspended?.route===route.fullPath?suspended:undefined
 if(resume){
   teamId.value=resume.teamId;publicPolicy.value=resume.publicPolicy;title.value=resume.title;instructions.value=resume.instructions;photoInstructions.value=resume.photoInstructions;goal.value=resume.goal;cameraPreset.value=resume.cameraPreset??null;photo.value=resume.photo??true;video.value=resume.video;audio.value=resume.audio;videoGoal.value=resume.videoGoal;audioGoal.value=resume.audioGoal;videoInstructions.value=resume.videoInstructions;audioInstructions.value=resume.audioInstructions;openedAt.value=resume.openedAt;hasFinish.value=resume.hasFinish;endsAt.value=resume.endsAt;startsAt.value=resume.startsAt;blockBefore.value=resume.blockBefore;blockAfter.value=resume.blockAfter;categoryRequired.value=resume.categoryRequired;categoriesEnabled.value=resume.categoriesEnabled;categories.value=resume.categories;tagsEnabled.value=resume.tagsEnabled;tags.value=resume.tags;descriptionEnabled.value=resume.descriptionEnabled;descriptionMin.value=resume.descriptionMin;gpsRequired.value=resume.gpsRequired
-  allowImport.value=resume.allowImport??true;numberFiles.value=resume.numberFiles??true;allowEdit.value=resume.allowEdit??true;replaceOriginal.value=resume.replaceOriginal??false
+  allowImport.value=resume.allowImport??true;numberFiles.value=resume.numberFiles??true;allowEdit.value=resume.allowEdit??true;replaceOriginal.value=resume.replaceOriginal??false;viewMode.value=resume.viewMode??'full'
   activeTab.value=resume.tab;Object.assign(retention,resume.retention)
   void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resume.route)restoreDockScroll(resume.scrollTop)})
 }
@@ -99,7 +101,7 @@ const finishLabel=computed(()=>effectiveFinish.value
 watch(()=>activeSession.value?.accountId,()=>{
   teamId.value=initialTeamId
   publicPolicy.value=defaultAssignmentPublicPolicy()
-  cameraPreset.value=null;allowImport.value=true;numberFiles.value=true;allowEdit.value=true;replaceOriginal.value=false
+  cameraPreset.value=null;allowImport.value=true;numberFiles.value=true;allowEdit.value=true;replaceOriginal.value=false;viewMode.value='full'
   openedAt.value=Date.now();hasFinish.value=false;endsAt.value=''
   startsAt.value=localDatetime(openedAt.value);blockBefore.value=false;blockAfter.value=false
   Object.assign(retention,{filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:''})
@@ -116,7 +118,7 @@ onBeforeRouteLeave((to,from)=>{
     dockTabMemory.save(tabLease,'assignmentCreate',snapshot());return true
   }
   dockTabMemory.take(tabLease,'assignmentCreate')
-  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!cameraPreset.value&&allowImport.value&&numberFiles.value&&allowEdit.value&&!replaceOriginal.value&&photo.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
+  return (!title.value&&!instructions.value&&!photoInstructions.value&&!goal.value&&!cameraPreset.value&&allowImport.value&&numberFiles.value&&allowEdit.value&&!replaceOriginal.value&&viewMode.value==='full'&&photo.value&&!video.value&&!audio.value&&!videoInstructions.value&&!audioInstructions.value&&!hasFinish.value
   &&startsAt.value===localDatetime(openedAt.value)&&!blockBefore.value&&!retention.filesEnabled&&!retention.assignmentEnabled
   &&teamId.value===initialTeamId
   &&JSON.stringify(publicPolicy.value)===JSON.stringify(defaultAssignmentPublicPolicy())
@@ -191,9 +193,9 @@ async function create():Promise<void>{
   if(replacement&&activeSession.value?.online&&navigator.onLine&&!replacementAvailable.value){
     activeTab.value='rules';error.value='assignment.replacement_disabled';return
   }
-  const initialPolicy=replacement||!allowEdit.value||numberFiles.value||!allowImport.value||!photo.value||allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
+  const initialPolicy=viewMode.value!=='full'||replacement||!allowEdit.value||numberFiles.value||!allowImport.value||!photo.value||allowedMedia.length>1||categoryRequired.value||length>0||gpsRequired.value
     ||photoAdvanced.allowedCategories.length||photoAdvanced.requiredTags.length
-    ?{allowedMedia,allowImport:allowImport.value,numberFiles:numberFiles.value,allowEdit:allowEdit.value,replaceOriginal:replacement,...(photo.value?requirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false}),
+    ?{allowedMedia,allowImport:allowImport.value,numberFiles:numberFiles.value,allowEdit:allowEdit.value,replaceOriginal:replacement,viewMode:viewMode.value,...(photo.value?requirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false}),
       photoAdvanced:photo.value?photoAdvanced:{allowedCategories:[],requiredTags:[]},
       ...(video.value?{videoRequirements:requirements,videoAdvanced:photoAdvanced}:{}),
       ...(audio.value?{audioRequirements:requirements,audioAdvanced:photoAdvanced}:{}),
@@ -277,6 +279,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group"><h2>{{ t('Категории') }}</h2><label class="rule-row"><span><strong>{{ t('Категория обязательна') }}</strong><small>{{ t('Без категории файл считается незаполненным') }}</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="categoryRequired" :disabled="busy"></label><label class="rule-row"><span><strong>{{ t('Ограничить список категорий') }}</strong><small>{{ t('Разрешить только категории из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="busy"></label><label class="field nested" v-show="categoriesEnabled">{{ t('Разрешённые категории') }}<textarea name="categories" rows="3" :placeholder="t('По одной категории в строке')" v-model="categories" :disabled="busy"></textarea></label></div>
 <div class="rule-group"><h2>{{ t('Теги') }}</h2><label class="rule-row"><span><strong>{{ t('Теги обязательны') }}</strong><small>{{ t('Фотография должна содержать каждый тег из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="busy"></label><label class="field nested" v-show="tagsEnabled">{{ t('Обязательные теги') }}<textarea name="requiredTags" rows="3" :placeholder="t('По одному тегу в строке')" v-model="tags" :disabled="busy"></textarea></label></div>
 <div class="rule-group"><h2>{{ t('Описание и координаты') }}</h2><label class="rule-row"><span><strong>{{ t('Описание обязательно') }}</strong><small>{{ t('Требуется при добавлении файла') }}</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="busy"></label><label class="field nested" v-show="descriptionEnabled">{{ t('Минимальная длина описания') }}<input name="minLength" type="number" min="1" max="4000" v-model="descriptionMin" :disabled="busy"></label><label class="rule-row"><span><strong>{{ t('GPS координаты обязательны') }}</strong><small>{{ t('Если доступ к GPS или политика задания это позволяет') }}</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="gpsRequired" :disabled="busy"></label></div>
+<div class="rule-group"><h2>{{ t('Просмотр файлов участниками') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить просмотр файлов') }}</strong><small>{{ t('Доступ участников к переданным файлам владельца. Приём отчётов и собственные файлы не ограничиваются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="viewAllowed" :checked="viewMode!=='none'" :disabled="!editable||busy" @change="viewMode=($event.target as HTMLInputElement).checked?'full':'none'"></label><label v-if="viewMode!=='none'" class="rule-row"><span><strong>{{ t('Только предпросмотр (80×80)') }}</strong><small>{{ t('Фото — отдельное зашифрованное превью. Полные видео и аудио недоступны; их превью пока не реализованы.') }}</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" :checked="viewMode==='preview'" :disabled="!editable||busy" @change="viewMode=($event.target as HTMLInputElement).checked?'preview':'full'"></label><p class="hint">{{ t('Изменения действуют на серверный доступ после подтверждения. Уже полученные копии и независимые личные разрешения не отзываются.') }}</p></div>
 <div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="replaceOriginal" :disabled="!editable||busy||!allowEdit||!photo||(!replacementAvailable&&!replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>

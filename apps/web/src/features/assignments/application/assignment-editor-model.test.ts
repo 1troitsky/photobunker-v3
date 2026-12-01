@@ -59,6 +59,9 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
   it('retains originals by default and clears replacement if photo or editing is disabled',()=>{
     const d=blankEditorDraft()
     expect(d.replaceOriginal).toBe(false)
+    expect(d.viewMode).toBe('full')
+    expect(buildEditorPolicy({...d,viewMode:'none'}).viewMode).toBe('none')
+    expect(buildEditorPolicy({...d,viewMode:'preview'}).viewMode).toBe('preview')
     expect(buildEditorPolicy({...d,replaceOriginal:true}).replaceOriginal).toBe(true)
     expect(buildEditorPolicy({...d,replaceOriginal:true,allowEdit:false}).replaceOriginal).toBe(false)
     expect(buildEditorPolicy({...d,replaceOriginal:true,photo:false,video:true}).replaceOriginal).toBe(false)
