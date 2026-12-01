@@ -328,7 +328,7 @@ onUnmounted(()=>{
         :disabled="busy||remoteBusy" @change="chooseFile">
     </label>
     <div class="upload-divider">{{ t('или') }}</div>
-    <label class="url-row">Загрузить по ссылке
+    <label class="url-row">{{ t('Загрузить по ссылке') }}
       <input id="media-import-https-url" ref="linkInput" v-model="remoteLink" data-testid="media-import-https-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="https://example.com/file.mp4" :disabled="busy||remoteBusy">
     </label>
     <button class="primary-action" type="submit" data-testid="media-import-https-submit"
@@ -344,7 +344,7 @@ onUnmounted(()=>{
       @click="cancelHttpsImport">{{ t('Отменить скачивание') }}</button>
     <div class="upload-note">
       <span>{{ t('Могут потребоваться проверки прав, лимитов, шифрования и безопасной серверной загрузки.') }}</span>
-      <span>{{ t('На вашем устройстве лимит') }} {{deviceLimitMiB}} МиБ на файл. По ссылке — {{linkLimitMiB}} МиБ.</span>
+      <span>{{ t('На вашем устройстве лимит') }} {{deviceLimitMiB}} {{ t('МиБ на файл. По ссылке —') }} {{linkLimitMiB}} {{ t('МиБ.') }}</span>
     </div>
     <Teleport defer to="#browser-import-settings">
       <section class="media-import-tools" data-testid="browser-import-tools">
@@ -370,7 +370,7 @@ onUnmounted(()=>{
     <div v-for="row in local" :key="row.key" class="photo-row">
       <div>
         <strong>{{ row.mediaType }} · {{ row.mediaId.slice(0,8) }}</strong>
-        <small>{{ row.state }} · {{ row.plainBytes.toLocaleString(displayedLanguage) }} байт</small>
+        <small>{{ row.state }} · {{ row.plainBytes.toLocaleString(displayedLanguage) }} {{ t('байт') }}</small>
         <small v-if="row.lastError" class="muted">{{ row.lastError }}</small>
       </div>
       <button type="button" :disabled="busy" @click="preview(row.mediaId,'local')">{{ t('Открыть') }}</button>
@@ -381,7 +381,7 @@ onUnmounted(()=>{
     <div v-for="row in cloud" :key="row.mediaId" class="photo-row">
       <div>
         <strong>{{ row.mediaType }} · {{ row.mediaId.slice(0,8) }}</strong>
-        <small>{{ row.plainBytes.toLocaleString(displayedLanguage) }} байт · до {{ new Date(row.expiresAt).toLocaleDateString(displayedLanguage) }}</small>
+        <small>{{ row.plainBytes.toLocaleString(displayedLanguage) }} {{ t('байт') }} · {{ t('до') }} {{ new Date(row.expiresAt).toLocaleDateString(displayedLanguage) }}</small>
       </div>
       <button type="button" :disabled="busy" @click="preview(row.mediaId,'cloud')">{{ t('Проверить из облака') }}</button>
     </div>
