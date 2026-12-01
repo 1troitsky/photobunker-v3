@@ -271,7 +271,7 @@ test('Contacts, Notifications and Messages retain independent inbox instances an
   const messages=dock.locator('a[href="/messages"]')
   const people=page.getByTestId('contacts-teams'),inbox=page.getByTestId('notifications-page'),chat=page.getByTestId('messages-page')
   await contacts.click()
-  await people.getByRole('button',{name:/^Контакты \(/}).click()
+  await people.getByRole('tab',{name:/^Контакты \(/}).click()
   await page.getByTestId('contacts-lookup-id').fill('local contact')
   await people.evaluate(el=>el.setAttribute('data-test-retained-marker','contacts'))
   await notifications.click()
