@@ -521,6 +521,27 @@ test('Assignment video-only policy and encrypted camera preset survive create ed
   await page.getByTestId('camera-open-settings').click()
   await expect(page.getByTestId('active-assignment-preset')).toContainText('По умолчанию')
   await page.getByTestId('camera-sheet-close').click()
+  // Exercise real E2EE outbox / API / S3 registration with synthetic video
+  // bytes, not a hardware-origin claim or a simulated server success.
+  const ownedMediaId=await page.evaluate(async(assignmentId)=>{
+    const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    const startedAt=Date.now()
+    const intent=await a.signedMediaCaptureIntent(assignmentId,'video',startedAt)
+    const id=await m.enqueueEncryptedMedia(new File([new Uint8Array(2048).fill(7)],'owner-test.webm',{type:'video/webm'}),{...intent,finishedAt:Math.max(Date.now(),startedAt+1)})
+    await m.flushMediaOutbox()
+    return id
+  },id)
+  await expect.poll(async()=>page.evaluate(async({assignmentId,mediaId})=>{
+    const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const m=await import('/src/features/media/application/media-outbox.ts')
+    await m.flushMediaOutbox()
+    const rows=await a.listAllServerAssignments()
+    const cloud=await m.listCloudMedia()
+    const local=(await m.listLocalMedia()).find(row=>row.mediaId===mediaId)
+    return {count:rows.find(row=>row.assignmentId===assignmentId)?.confirmedVideoCount,
+      assignmentId:cloud.items.find(row=>row.mediaId===mediaId)?.assignmentId,state:local?.ownerAssignmentState}
+  },{assignmentId:id,mediaId:ownedMediaId}),{timeout:45000}).toEqual({count:1,assignmentId:id,state:'synced'})
   await page.goto('/assignments/'+id+'/edit')
   await edit.getByRole('tab',{name:'Файлы',exact:true}).click()
   await expect(edit.getByTestId('assignment-camera-preset')).toHaveValue('saved')

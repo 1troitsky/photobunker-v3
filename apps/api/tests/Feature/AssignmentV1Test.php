@@ -1967,6 +1967,54 @@ final class AssignmentV1Test extends TestCase
         return $this->signed('owner','pb3.assignment-policy.v7',$body);
     }
 
+    public function test_owner_p2_capture_receipts_are_idempotent_counted_and_cross_device_visible_without_self_grant():void
+    {
+        $this->createAssignment();
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedAdvancedPolicyV6(['photo','video','audio'],$empty,$empty,$empty))
+            ->assertOk();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $ids=[];$proofs=[];
+        foreach(['photo','video','audio'] as $kind){
+            $media=$this->mediaAndGrant($kind);
+            DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$media['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $at=max((int)$a->starts_at,now()->getTimestampMs());
+            $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+                'ownerAccountId'=>$owner,'contributorAccountId'=>$owner,
+                'policyRevision'=>2,'policyHash'=>hash('sha256',$a->latest_policy_contract),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],
+                'mediaType'=>$kind,'startedAt'=>$at,'finishedAt'=>$at+1];
+            $proof=$this->signed('owner','pb3.assignment-media-capture.v1',$claim);
+            $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-media-capture.v1',[
+                ...$claim,'mediaContractHash'=>str_repeat('0',64),
+            ]))->assertConflict();
+            $this->postJson($url.'/owned-media',$proof)->assertCreated()->assertJsonPath('mediaId',$media['id']);
+            $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+            $ids[$kind]=$media['id'];$proofs[$kind]=$proof;
+        }
+        $this->assertDatabaseCount('assignment_owned_media_v1',3);
+        $this->assertDatabaseCount('media_recipient_grants_v1',0);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedPhotoCount',1)
+            ->assertJsonPath('items.0.confirmedVideoCount',1)->assertJsonPath('items.0.confirmedAudioCount',1);
+        $cloud=$this->getJson('/media/v1')->assertOk()->json('items');
+        $this->assertCount(3,$cloud);
+        foreach($cloud as $row)$this->assertSame($this->assignmentId,$row['assignmentId']);
+        $this->as('recipient');
+        $this->postJson($url.'/owned-media',$proofs['video'])->assertUnauthorized();
+        $this->assertCount(0,$this->getJson('/media/v1')->assertOk()->json('items'));
+        $this->as('owner');
+        DB::table('media_files_v1')->where('id',$ids['audio'])->update(['expires_at'=>now()->subSecond()->getTimestampMs()]);
+        $this->postJson($url.'/owned-media',$proofs['audio'])->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedAudioCount',0);
+        $this->assertCount(2,$this->getJson('/media/v1')->assertOk()->json('items'));
+    }
+
     public function test_v7_import_restriction_denies_unbound_grants_and_submissions_before_dek_delivery():void
     {
         $this->createAssignment();
