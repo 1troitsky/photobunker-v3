@@ -12,3 +12,12 @@
 @media(max-height:680px){.pin-container{padding-top:20px;padding-bottom:16px}.pin-brand{gap:4px}.brand-logo{height:47px;width:47px;border-radius:14px}.brand-logo svg{width:33px;height:33px}.brand-title{font-size:19px}.pin-instructions{gap:12px;min-height:103px}.pin-instructions h1{font-size:20px}.digit{height:49px;font-size:24px}.keypad{gap:5px 7px}.pin-foot{margin-top:7px}}
 @media(min-width:700px){@media(min-width:700px){.approved-pin .pin-container{padding-top:55px;padding-bottom:45px}}@media(min-width:700px){.approved-pin .keypad{width:254px}}@media(min-width:700px){.approved-pin .digit{height:56px}}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.001ms!important;transition:none!important}}
+
+/* The PIN gate, retry/lockout, emergency PIN and wipe logic remain unchanged. */
+.pin-instructions h1 { font-weight:650; letter-spacing:-.025em; }
+.digit:not(.aux) { border-color:transparent; background:#272727; border-radius:16px; }
+.digit:enabled:active { background:#32513b; }
+@media (hover:none) {
+  .digit:not(.aux):hover:not(:active) { background:#272727; border-color:transparent; }
+  .digit.aux:hover:not(:active) { background:transparent; border-color:transparent; }
+}
