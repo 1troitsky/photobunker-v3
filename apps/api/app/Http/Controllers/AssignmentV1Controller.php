@@ -1196,13 +1196,79 @@ final class AssignmentV1Controller extends Controller
         ]);
     }
 
+    /** Owner-only compare-and-swap of a signed invitation. New consent is
+     * bound to the replacement contract; previous media read grants close. */
+    public function changeMemberRole(Request $r,string $assignmentId,string $inviteId)
+    {
+        $this->sync->origin($r);
+        [$actor]=$this->sync->actor($r);
+        $c=$this->signed($r,$actor,'pb3.assignment-member-role.v1',[
+            'version','operationId','assignmentId','inviteId','previousInviteHash','inviteContract','inviteSignature',
+        ]);
+        abort_unless($c['version']===1&&$c['assignmentId']===$assignmentId&&$c['inviteId']===$inviteId
+            &&is_string($c['previousInviteHash'])&&preg_match('/^[a-f0-9]{64}$/D',$c['previousInviteHash'])===1
+            &&is_string($c['inviteContract'])&&is_string($c['inviteSignature']),422);
+        P::uuid($c['operationId']);
+        $next=C::signed($c['inviteContract'],$c['inviteSignature'],$actor->account_spki,'pb3.assignment-invite.v1',[
+            'version','inviteId','assignmentId','ownerAccountId','recipientAccountId','recipientKeyDigest','role','expiresAt','envelope',
+        ]);
+        abort_unless($next['inviteId']===$inviteId,422);
+        $hash=hash('sha256',$r->json('contract'));
+        $nextHash=hash('sha256',$c['inviteContract']);
+        return DB::transaction(function()use($r,$actor,$c,$next,$hash,$nextHash,$assignmentId,$inviteId){
+            DB::table('identity_accounts')->where('id',$actor->id)->lockForUpdate()->first();
+            $a=DB::table('assignment_records_v1')->where('id',$assignmentId)->lockForUpdate()->first();
+            abort_unless($a&&$a->owner_account_id===$actor->id,404);
+            $i=DB::table('assignment_invites_v1')->where('id',$inviteId)->where('assignment_id',$assignmentId)
+                ->where('owner_account_id',$actor->id)->lockForUpdate()->first();
+            abort_unless($i&&$i->recipient_account_id===$next['recipientAccountId'],404);
+            abort_if(DB::table('assignment_member_removals_v1')->where('invite_id',$inviteId)->exists(),409);
+            $old=DB::table('assignment_member_role_events_v1')->where('operation_id',$c['operationId'])->first();
+            if($old){
+                abort_unless($old->invite_id===$inviteId&&hash_equals($old->contract_hash,$hash)
+                    &&hash_equals($i->contract_hash,$nextHash),409);
+                return $this->sync->json(['inviteId'=>$inviteId,'state'=>$i->state,'unchanged'=>true]);
+            }
+            C::invite($next,$actor->id,$assignmentId);
+            abort_unless($a->state==='active'&&R::filesOpen($a)
+                &&in_array($i->state,['pending','accepted'],true)&&$i->role!==$next['role']
+                &&hash_equals($i->contract_hash,$c['previousInviteHash']),409);
+            abort_if(DB::table('assignment_member_role_events_v1')->where('invite_id',$inviteId)
+                ->where(function($q)use($nextHash){$q->where('previous_invite_hash',$nextHash)->orWhere('next_invite_hash',$nextHash);})->exists(),409);
+            $key=DB::table('account_exchange_keys')->where('account_id',$i->recipient_account_id)->first();
+            abort_unless($key&&hash_equals($key->descriptor_hash,$next['recipientKeyDigest']),409);
+            DB::table('assignment_member_role_events_v1')->insert([
+                'operation_id'=>$c['operationId'],'invite_id'=>$inviteId,
+                'previous_invite_hash'=>$i->contract_hash,'next_invite_hash'=>$nextHash,
+                'previous_contract'=>$i->contract_json,'previous_signature'=>$i->owner_signature,
+                'previous_acceptance'=>$i->accepted_contract,'previous_acceptance_signature'=>$i->accepted_signature,
+                'contract_hash'=>$hash,'contract_json'=>$r->json('contract'),'owner_signature'=>$r->json('signature'),
+                'created_at'=>now(),
+            ]);
+            // Do not silently re-enable earlier owner-issued grants on reacceptance.
+            DB::table('media_recipient_grants_v1')->where('assignment_id',$assignmentId)
+                ->where('owner_account_id',$actor->id)->where('recipient_account_id',$i->recipient_account_id)
+                ->where('state','active')->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
+            DB::table('assignment_invites_v1')->where('id',$inviteId)->update([
+                'role'=>$next['role'],'state'=>'pending','recipient_key_digest'=>$next['recipientKeyDigest'],
+                'contract_hash'=>$nextHash,'contract_json'=>$c['inviteContract'],'owner_signature'=>$c['inviteSignature'],
+                'expires_at'=>$next['expiresAt'],'accepted_operation_id'=>null,'accepted_contract'=>null,
+                'accepted_signature'=>null,'accepted_at'=>null,'updated_at'=>now(),
+            ]);
+            return $this->sync->json(['inviteId'=>$inviteId,'state'=>'pending','unchanged'=>false]);
+        },3);
+    }
+
     public function accept(Request $r,string $assignmentId,string $inviteId)
     {
         $this->sync->origin($r);
         [$actor]=$this->sync->actor($r);
-        $c=$this->signed($r,$actor,'pb3.assignment-accept.v1',[
-            'version','action','inviteId','assignmentId','recipientAccountId','operationId',
-        ]);
+        $raw=$r->json('contract');
+        $candidate=is_string($raw)?json_decode($raw,true):null;
+        $v2=($candidate['version']??null)===2;
+        $keys=['version','action','inviteId','assignmentId','recipientAccountId','operationId'];
+        if($v2)$keys[]='inviteContractHash';
+        $c=$this->signed($r,$actor,$v2?'pb3.assignment-accept.v2':'pb3.assignment-accept.v1',$keys);
         C::acceptance($c,$actor->id,$assignmentId,$inviteId);
         return DB::transaction(function()use($actor,$c,$assignmentId,$inviteId,$r){
             $a=DB::table('assignment_records_v1')
@@ -1214,6 +1280,11 @@ final class AssignmentV1Controller extends Controller
             abort_unless($invite,404);
             abort_if(DB::table('assignment_member_removals_v1')
                 ->where('invite_id',$inviteId)->exists(),409);
+            if($c['version']===2){
+                abort_unless(hash_equals($invite->contract_hash,$c['inviteContractHash']),409);
+            }else{
+                abort_if(DB::table('assignment_member_role_events_v1')->where('invite_id',$inviteId)->exists(),409);
+            }
             // Accepted operation replay is idempotent even after the invite
             // expired or the assignment was finished; new consent is not.
             if($invite->state==='accepted'){

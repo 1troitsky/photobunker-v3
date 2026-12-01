@@ -148,6 +148,37 @@ final class AssignmentV1Test extends TestCase
         $this->postJson($url,$input)->assertOk()->assertJsonPath('unchanged',true);
     }
 
+    public function test_role_change_requires_new_consent_and_rejects_stale_acceptance():void
+    {
+        $this->createAssignment();$id=$this->invite();$this->accept($id);
+        $i=DB::table('assignment_invites_v1')->where('id',$id)->first();
+        $next=json_decode($i->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $next['role']='viewer';$next['envelope']['iv']=P::encode(random_bytes(12));
+        $signed=$this->signed('owner','pb3.assignment-invite.v1',$next);
+        $change=$this->signed('owner','pb3.assignment-member-role.v1',[
+            'version'=>1,'operationId'=>(string)Str::uuid(),'assignmentId'=>$this->assignmentId,
+            'inviteId'=>$id,'previousInviteHash'=>$i->contract_hash,
+            'inviteContract'=>$signed['contract'],'inviteSignature'=>$signed['signature'],
+        ]);
+        $url='/assignments/v1/'.$this->assignmentId.'/invites/'.$id;
+        $this->as('recipient');$this->postJson($url.'/role',$change)->assertUnauthorized();
+        $this->as('owner');
+        $this->postJson($url.'/role',$change)->assertOk()->assertJsonPath('state','pending');
+        $this->postJson($url.'/role',$change)->assertOk()->assertJsonPath('unchanged',true);
+        $this->as('recipient');
+        $this->postJson($url.'/accept',['contract'=>$i->accepted_contract,'signature'=>$i->accepted_signature])->assertConflict();
+        $consent=$this->signed('recipient','pb3.assignment-accept.v2',[
+            'version'=>2,'action'=>'accept','inviteId'=>$id,'assignmentId'=>$this->assignmentId,
+            'recipientAccountId'=>$i->recipient_account_id,'operationId'=>(string)Str::uuid(),
+            'inviteContractHash'=>hash('sha256',$signed['contract']),
+        ]);
+        $this->postJson($url.'/accept',$consent)->assertOk()->assertJsonPath('state','accepted');
+        $this->postJson($url.'/accept',$consent)->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role','viewer');
+        $asset=$this->mediaAndGrant('photo');
+        $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',$this->signedP2PhotoSubmit($asset))->assertForbidden();
+    }
+
     public function test_p2_owner_signed_member_removal_is_immutable_replayable_and_closes_live_membership():void
     {
         $this->createAssignment();

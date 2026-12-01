@@ -293,11 +293,12 @@ final class AssignmentContract
 
     public static function acceptance(array $d,string $recipient,string $assignment,string $invite):void
     {
-        abort_unless($d['version']===1&&$d['action']==='accept'
+        abort_unless(in_array($d['version'],[1,2],true)&&$d['action']==='accept'
           &&$d['assignmentId']===$assignment&&$d['inviteId']===$invite
           &&$d['recipientAccountId']===$recipient,422);
         foreach(['assignmentId','inviteId','operationId','recipientAccountId'] as $key)
             self::uuid($d,$key);
+        if($d['version']===2)abort_unless(is_string($d['inviteContractHash']??null)&&preg_match('/^[a-f0-9]{64}$/D',$d['inviteContractHash'])===1,422);
     }
 
     /** Owner-signed revocation of the invitation's current live authority. */

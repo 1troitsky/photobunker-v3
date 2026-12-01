@@ -190,6 +190,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
     Route::get('/invites/removals',[AssignmentV1Controller::class,'removalNotices']);
     Route::get('/{assignmentId}/participants',[AssignmentV1Controller::class,'participants'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/invites',[AssignmentV1Controller::class,'invite'])->whereUuid('assignmentId');
+    Route::post('/{assignmentId}/invites/{inviteId}/role',[AssignmentV1Controller::class,'changeMemberRole'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/accept',
         [AssignmentV1Controller::class,'accept'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/remove',
