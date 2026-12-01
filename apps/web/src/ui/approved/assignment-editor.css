@@ -40,3 +40,47 @@
   flex-basis:calc(80px + env(safe-area-inset-bottom));
   padding-bottom:calc(15px + env(safe-area-inset-bottom));
 }
+
+/* Native Assignment Editor — owner-approved 2026-12-01.
+   Reuse existing validated controls, role checks and signed save operations. */
+.approved-assignment-editor .content-inner{max-width:670px;padding:0 18px 28px}
+.approved-assignment-editor .native-draft-state{justify-content:flex-end;margin:0;padding:5px 0}
+.approved-assignment-editor #draft-state{font-size:13px;padding:6px 10px;border-radius:14px}
+.approved-assignment-editor .editor-tabs{position:sticky;top:0;z-index:3;display:grid;gap:3px;padding:4px;background:var(--ui-control);border:0;border-radius:25px;margin:5px 0 12px}
+.approved-assignment-editor .editor-tabs button{min-height:43px;white-space:normal;overflow-wrap:anywhere;line-height:1.15;font-size:15px;border:0;border-radius:22px;padding:6px 2px}
+.approved-assignment-editor .editor-tabs button.selected{background:var(--ui-bg);color:var(--ui-text);border:0;box-shadow:0 1px 4px #0002}
+.approved-assignment-editor .tab-pane{gap:0}
+.approved-assignment-editor .form-section,.approved-assignment-editor .rule-group{background:transparent;border-radius:0;padding:19px 0 12px;gap:15px;border-bottom:1px solid var(--ui-border)}
+.approved-assignment-editor .form-section h2,.approved-assignment-editor .rule-group h2{font-size:21px;font-weight:720;letter-spacing:-.45px;line-height:1.25;margin:0 0 5px}
+.approved-assignment-editor .field{font-size:15.5px;font-weight:550;gap:8px}
+.approved-assignment-editor .field :is(input:not([type=checkbox]),textarea,select){border:0;background:var(--ui-control);font-size:18px;min-height:52px;padding:14px;border-radius:15px}
+.approved-assignment-editor .field textarea{min-height:100px;line-height:1.45}
+.approved-assignment-editor .field.nested{margin:5px 0 8px 2px;padding-left:12px;border-left:2px solid var(--ui-border)}
+.approved-assignment-editor .hint,.approved-assignment-editor .optional,.approved-assignment-editor .rules-intro{font-size:14px;line-height:1.45}
+.approved-assignment-editor .rule-row{min-height:64px;gap:14px;padding:12px 0}
+.approved-assignment-editor .rule-row strong{font-size:17px;font-weight:620;letter-spacing:-.2px;line-height:1.28}
+.approved-assignment-editor .rule-row small{font-size:14px;line-height:1.45}
+.approved-assignment-editor .switch{width:52px;height:31px;flex:0 0 52px;border:1px solid var(--ui-border);border-radius:20px}
+.approved-assignment-editor .switch:after{top:3px;left:3px;width:23px;height:23px;background:white;box-shadow:0 1px 3px #0005}
+.approved-assignment-editor .switch:checked{border-color:transparent}
+.approved-assignment-editor .switch:checked:after{transform:translateX(21px);background:white}
+.approved-assignment-editor .media-type{border:0;border-radius:0;background:transparent;border-bottom:1px solid var(--ui-border)}
+.approved-assignment-editor .media-type .rule-row{padding:12px 0}
+.approved-assignment-editor .media-config{padding:10px 0 16px;border:0}
+.approved-assignment-editor .type-icon,.approved-assignment-editor .person-avatar,.approved-assignment-editor .team-avatar{width:48px;height:48px;flex:0 0 48px;border-radius:50%;font-size:17px}
+.approved-assignment-editor .type-icon svg{width:26px;height:26px}
+.approved-assignment-editor .counter-preview,.approved-assignment-editor .effective-finish{border:0;border-radius:15px;font-size:15px;padding:13px}
+.approved-assignment-editor .counter-preview strong,.approved-assignment-editor .summary-counts span{font-size:14px}
+.approved-assignment-editor .person-data strong,.approved-assignment-editor .team-details strong{font-size:18px}
+.approved-assignment-editor .person-data small,.approved-assignment-editor .team-details small{font-size:14px}
+.approved-assignment-editor .person-row{min-height:64px}
+.approved-assignment-editor .person-row button{min-width:44px;min-height:44px}
+.approved-assignment-editor .team-card{border:0;background:var(--ui-control);border-radius:18px}
+.approved-assignment-editor .secondary{min-height:50px;font-size:17px;border:0;border-radius:18px;padding:12px 15px}
+.approved-assignment-editor .dialog-sheet{border-radius:30px 30px 0 0;padding:18px 20px 24px}
+.approved-assignment-editor .dialog-heading strong{font-size:22px}
+.approved-assignment-editor .dialog-heading button{min-width:44px;min-height:44px}
+.approved-assignment-editor .dialog-content>button{min-height:50px;font-size:17px;border-radius:17px}
+.approved-assignment-editor .dialog-content :is(input,select,textarea){font-size:17px;min-height:49px;border-radius:15px}
+.approved-assignment-editor .dialog-note,.approved-assignment-editor .validation-error,.approved-assignment-editor [role=status]{font-size:15px;line-height:1.45}
+@media(max-width:375px){.approved-assignment-editor .content-inner{padding-inline:12px}.approved-assignment-editor .editor-tabs button{font-size:14px}}
