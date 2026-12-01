@@ -44,7 +44,7 @@ export function buildEditorRetention(
   const assignmentAccessUntil=draft.assignmentEnabled
     ?parseLocal(draft.assignmentDate,baseline.assignmentAccessUntil):null
   const value={
-    filesAccessUntil,assignmentAccessUntil,deleteOriginals:draft.assignmentEnabled&&draft.deleteOriginals===true,
+    filesAccessUntil,assignmentAccessUntil,deleteOriginals:draft.deleteOriginals===true,
   }
   if(!validAssignmentRetention(value)
     ||[filesAccessUntil,assignmentAccessUntil].some(date=>

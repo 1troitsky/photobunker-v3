@@ -384,15 +384,24 @@ watch([editScopeKey,activeSession,current,preview],async([key,session],_previous
   }catch{if(!canceled)checkedEdit.value={key,allowed:false}}
 },{immediate:true})
 async function ensureFileEditable():Promise<void>{
-  const session=activeSession.value,target=current.value,key=editScopeKey.value
+  const session=activeSession.value,target=current.value
   if(!session||!target||!preview.value)throw Error('assignment.edit_disabled')
-  if(!key&&!canEditFile.value)throw Error('assignment.edit_disabled')
-  try{await requireAssignmentEditing(editScopes.value)}
-  catch(e){checkedEdit.value={key,allowed:false};throw e}
-  if(!sameSessionDevice(session,activeSession.value)||!current.value
-    ||viewerKey(target)!==viewerKey(current.value)||key!==editScopeKey.value)
-    throw Error('assignment.edit_disabled')
-  if(key)checkedEdit.value={key,allowed:true}
+  // Index hydration may discover an additional assignment scope while the
+  // authorization request is in flight. Recheck the complete new scope,
+  // never authorize using the old one; do not retry across trust boundaries.
+  for(let attempt=0;attempt<3;attempt++){
+    const key=editScopeKey.value
+    if(!key&&!canEditFile.value)throw Error('assignment.edit_disabled')
+    try{await requireAssignmentEditing(editScopes.value)}
+    catch(e){checkedEdit.value={key,allowed:false};throw e}
+    if(!sameSessionDevice(session,activeSession.value)||!current.value
+      ||viewerKey(target)!==viewerKey(current.value)||!preview.value)
+      throw Error('assignment.edit_disabled')
+    if(key!==editScopeKey.value)continue
+    if(key)checkedEdit.value={key,allowed:true}
+    return
+  }
+  throw Error('assignment.edit_disabled')
 }
 
 const numberedPreviewName=computed(()=>{
