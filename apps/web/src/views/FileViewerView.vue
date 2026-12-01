@@ -28,7 +28,7 @@ import {validateAdvancedFields} from '../features/assignments/domain/advanced-ru
 const publicationOpen=ref(false)
 const downloadOpen=ref(false)
 let downloadIntent:{url:string;session:NonNullable<typeof activeSession.value>}|null=null
-function cancelDownload():void{downloadOpen.value=false;downloadIntent=null;void nextTick(()=>document.querySelector<HTMLButtonElement>('.shell-header button[aria-label="'+t('Скачать')+'"]')?.focus())}
+function cancelDownload():void{downloadOpen.value=false;downloadIntent=null;void nextTick(()=>(document.querySelector<HTMLButtonElement>('[data-testid="viewer-header-more"]')??document.querySelector<HTMLButtonElement>('.shell-header button[aria-label="'+t('Скачать')+'"]'))?.focus())}
 const photoFullscreen=ref(false)
 const photoFullscreenDialog=ref<HTMLElement|null>(null)
 function closePhotoFullscreen():void{
@@ -127,12 +127,14 @@ const editorMode=computed(()=>route.name==='browser-editor')
 const editorTab=ref<'info'|'media'|'review'>(
   route.query.tab==='media'?'media':'info',
 )
+const nativePhotoWorkspace=computed(()=>editorMode.value&&route.query.tab==='media'&&preview.value?.type==='photo'&&!!fileUrl.value&&!!activeSession.value)
 const photoTools=[
   {id:'frame',label:'Кадр'},{id:'color',label:'Цвет'},{id:'draw',label:'Рисовать'},
-  {id:'text',label:'Текст'},{id:'shape',label:'Фигуры'},
+  {id:'text',label:'Текст'},{id:'shape',label:'Фигуры'},{id:'mask',label:'Маски'},
 ] as const
 type PhotoTool=typeof photoTools[number]['id']
 const photoTool=ref<PhotoTool>('frame')
+const nativeTools=photoTools.filter(tool=>tool.id!=='shape')
 const photoDimensions=ref('')
 function updatePhotoDimensions(event:Event):void{
   const image=event.currentTarget
@@ -144,7 +146,7 @@ async function selectPhotoTool(tool:PhotoTool):Promise<void>{
   if(inlinePhotoText.value)return
   photoTool.value=tool
   if(tool!=='draw')activePaintTool.value=null
-  if(tool==='draw'||tool==='text'||tool==='shape'){
+  if(tool==='draw'||tool==='text'||tool==='shape'||tool==='mask'){
     if(showBefore.value)showBefore.value=false
     if(!cropResult.value)await createCroppedPhoto()
     if(photoTool.value==='draw'&&cropResult.value&&!activePaintTool.value)choosePhotoTool('brush')
@@ -162,14 +164,14 @@ const stage=ref<HTMLElement|null>(null)
 const panel=ref<'info'|'editor'|null>(null)
 const sheetClose=ref<HTMLButtonElement|null>(null)
 let panelOpener:HTMLElement|null=null
-async function openPanel(kind:'info'|'editor'):Promise<void>{
+async function openPanel(kind:'info'|'editor',photoWorkspace=false):Promise<void>{
   if(!fileUrl.value||!preview.value)return
   if(kind==='editor'){
     if(!current.value)return
-    editorTab.value=preview.value.type==='photo'?'info':'media'
+    editorTab.value=preview.value.type==='photo'&&!photoWorkspace?'info':'media'
     await router.push({name:'browser-editor',params:{
       protocol:current.value.protocol,id:current.value.id,
-    },query:preview.value.type==='photo'?{}:{tab:'media'}})
+    },query:preview.value.type==='photo'&&!photoWorkspace?{}:{tab:'media'}})
     return
   }
   panelOpener=document.activeElement instanceof HTMLElement
@@ -710,7 +712,7 @@ function travelPhotoEdit(delta:-1|1):void{
   if(!shapeMarks.value.some(mark=>mark.id===selectedShapeId.value))
     selectedShapeId.value=null
   invalidateTextOutput()
-  if(changeView&&(photoTool.value==='draw'||photoTool.value==='text'||photoTool.value==='shape'))
+  if(changeView&&(photoTool.value==='draw'||photoTool.value==='text'||photoTool.value==='shape'||photoTool.value==='mask'))
     void createCroppedPhoto()
 }
 function resetPhotoDraft():void{
@@ -2381,16 +2383,25 @@ watch([panel,publicationOpen,downloadOpen,photoFullscreen],()=>photoSwipe.cancel
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
-watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto],()=>{
+watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
   if(editorMode.value){
     setViewerShellActions({download,editor:{
       cancel:()=>{void cancelEditor()},
       save:()=>{void saveEditor()},
       canSave:editorReady.value,
+      photoWorkspace:nativePhotoWorkspace.value,
+      undo:()=>travelPhotoEdit(-1),redo:()=>travelPhotoEdit(1),
+      canUndo:canUndoPhoto.value&&!showBefore.value&&!cropBusy.value&&!draftStroke.value,
+      canRedo:canRedoPhoto.value&&!showBefore.value&&!cropBusy.value&&!draftStroke.value,
     }})
   }else{
     setViewerShellActions(activeSession.value&&fileUrl.value&&preview.value
-      ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined}:null)
+      ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined,
+        photo:preview.value.type==='photo'?{
+          edit:()=>{void openPanel('editor',true)},editInfo:()=>{void openPanel('editor')},
+          info:()=>{void openPanel('info')},publish:()=>{if(fileUrl.value&&fileBlob.value)publicationOpen.value=true},
+          fullscreen:()=>{void openPhotoFullscreen()},
+        }:undefined}:null)
   }
 },{immediate:true})
 watch(editorMode,opened=>{
@@ -2494,7 +2505,7 @@ onUnmounted(()=>{
 
 <template>
   <section class="foundation-content file-viewer"
-    :class="{'file-viewer-editor-route':editorMode}"
+    :class="{'file-viewer-editor-route':editorMode,'native-photo-workspace':nativePhotoWorkspace,'native-photo-viewer':!editorMode&&preview?.type==='photo'&&!!fileUrl}"
     data-testid="file-viewer">
 
     <div v-if="!activeSession" class="foundation-card">
@@ -2568,7 +2579,7 @@ onUnmounted(()=>{
         :source-coordinates="preview.coordinates??preview.gps??undefined" :source-tags="preview.tags"
         :source-date="preview.capturedAt??undefined" :require-signed-submission="preview.localAssignmentMedia"
         @close="publicationOpen=false"/>
-      <nav class="file-viewer-actions action-tiles" :aria-label="t('Действия с файлом')"
+      <nav v-if="preview?.type!=='photo'||!fileUrl" class="file-viewer-actions action-tiles" :aria-label="t('Действия с файлом')"
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"
           @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>{{ t('Информация') }}</span></button>
@@ -2604,7 +2615,7 @@ onUnmounted(()=>{
               :aria-label="t('Закрыть')" @click="closePanel">✕</button>
           </header>
           <template v-else>
-            <nav class="path" :aria-label="t('Путь редактора')">
+            <nav v-if="!nativePhotoWorkspace" class="path" :aria-label="t('Путь редактора')">
               <button type="button" @click="cancelEditor" :aria-label="t('Назад')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M8 12h12"/></svg></button>
               <div class="crumbs">
                 <button type="button" @click="router.push('/browser')">Browser</button>
@@ -2612,9 +2623,9 @@ onUnmounted(()=>{
                 <span>›</span><button type="button" @click="cancelEditor">{{preview?.name??t('Файл')}}</button>
               </div>
             </nav>
-            <div class="title"><h1>{{ preview?.type==='photo'?t('Редактировать фото'):
+            <div v-if="!nativePhotoWorkspace" class="title"><h1>{{ preview?.type==='photo'?t('Редактировать фото'):
               preview?.type==='audio'?t('Редактировать аудио'):t('Редактировать видео') }}</h1></div>
-            <nav class="tabs" :aria-label="t('Вкладки редактора')" data-testid="file-editor-tabs">
+            <nav v-if="!nativePhotoWorkspace" class="tabs" :aria-label="t('Вкладки редактора')" data-testid="file-editor-tabs">
               <button type="button" :class="{active:editorTab==='info'}" :aria-current="editorTab==='info'?'page':undefined"
                 @click="selectEditorTab('info')">{{ t('Информация') }}</button>
               <button type="button" :class="{active:editorTab==='media'}" :aria-current="editorTab==='media'?'page':undefined"
@@ -2770,7 +2781,7 @@ onUnmounted(()=>{
           class="photo-frame photo-original" draggable="false">
         </div>
         <div class="photo-actions" data-testid="file-viewer-photo-history-bar">
-          <div class="left">
+          <div v-if="!nativePhotoWorkspace" class="left">
             <button type="button" data-testid="file-viewer-photo-undo" :aria-label="t('Назад')" :title="t('Назад')"
               :disabled="showBefore||!canUndoPhoto||cropBusy" @click="travelPhotoEdit(-1)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
             <button type="button" data-testid="file-viewer-photo-redo" :aria-label="t('Вперёд')" :title="t('Вперёд')"
@@ -2782,12 +2793,16 @@ onUnmounted(()=>{
             :disabled="!editorMediaUnsaved||cropBusy" :class="{active:showBefore}" :aria-pressed="showBefore"
             @click="toggleBeforeAfter"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>{{ t('До / После') }}</button>
         </div>
-        <nav class="tooltabs" :aria-label="t('Инструменты фото')">
-          <button v-for="tool in photoTools" :key="tool.id" type="button"
+        <nav v-if="!nativePhotoWorkspace" class="tooltabs" :aria-label="t('Инструменты фото')">
+          <button v-for="tool in photoTools.filter(item=>item.id!=='mask')" :key="tool.id" type="button"
             :class="{active:photoTool===tool.id}" :aria-pressed="photoTool===tool.id"
             :disabled="cropBusy" @click="selectPhotoTool(tool.id)">{{ t(tool.label) }}</button>
         </nav>
         <div class="toolbody">
+          <div v-if="nativePhotoWorkspace&&(photoTool==='draw'||photoTool==='shape')" class="choices native-draw-switch">
+            <button type="button" :class="{active:photoTool==='draw'}" @click="selectPhotoTool('draw')">{{ t('Рисовать') }}</button>
+            <button type="button" :class="{active:photoTool==='shape'}" @click="selectPhotoTool('shape')">{{ t('Фигуры') }}</button>
+          </div>
           <div class="toolpane" v-show="photoTool==='frame'">
             <div class="field" data-testid="file-viewer-crop-aspects"><span>{{ t('Пропорции') }}</span><div class="choices">
           <button type="button" data-testid="file-viewer-aspect-original"
@@ -2948,7 +2963,7 @@ onUnmounted(()=>{
               </label>
             </div>
           </div>
-          <details v-if="!showBefore&&safeSourceEligible" v-show="photoTool==='shape'">
+          <details v-if="!showBefore&&safeSourceEligible" :open="nativePhotoWorkspace&&photoTool==='mask'?true:undefined" v-show="nativePhotoWorkspace?photoTool==='mask':photoTool==='shape'">
             <summary>{{ t('Safe-передача') }}</summary>
           <div class="file-viewer-photo-text-editor" data-testid="file-viewer-photo-blackout-editor">
             <div class="file-viewer-photo-text-head">
@@ -3004,7 +3019,7 @@ onUnmounted(()=>{
               отдельной проверки прав доступа и метаданных.</p>
           </div>
           <div v-if="!showBefore&&photoBlackouts.length&&safeSourceEligible
-            &&!cropSavedId" v-show="photoTool==='shape'" class="file-viewer-photo-text-editor"
+            &&!cropSavedId" v-show="nativePhotoWorkspace?photoTool==='mask':photoTool==='shape'" class="file-viewer-photo-text-editor"
             data-testid="file-viewer-safe-intent">
             <label class="file-viewer-shape-filled">
               <input v-model="safeCandidateIntent" type="checkbox"
@@ -3020,7 +3035,21 @@ onUnmounted(()=>{
           </div>
           </details>
         </template>
+        <p v-if="nativePhotoWorkspace&&photoTool==='mask'&&!safeSourceEligible" class="muted">{{ t('Защитные маски недоступны для этого файла.') }}</p>
         </div>
+        <nav v-if="nativePhotoWorkspace" class="tooltabs native-photo-tools" :aria-label="t('Инструменты фото')">
+          <button v-for="tool in nativeTools" :key="tool.id" type="button"
+            :class="{active:photoTool===tool.id||(tool.id==='draw'&&photoTool==='shape')}"
+            :aria-pressed="photoTool===tool.id||(tool.id==='draw'&&photoTool==='shape')" :disabled="cropBusy" @click="selectPhotoTool(tool.id)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-if="tool.id==='frame'" d="M6 3v15h15M3 6h15v15"/>
+              <template v-else-if="tool.id==='color'"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></template>
+              <path v-else-if="tool.id==='draw'" d="m14 5 5 5M4 20l4-1 12-12a2 2 0 0 0-3-3L5 16z"/>
+              <path v-else-if="tool.id==='text'" d="M4 6V4h16v2M12 4v16m-4 0h8"/>
+              <template v-else><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m4 9 5-5m-5 11L15 4M5 20 20 5m-9 15 10-10"/></template>
+            </svg><span>{{ t(tool.label) }}</span>
+          </button>
+        </nav>
         <p v-if="cropNotice" role="status" data-testid="file-viewer-crop-status">
           {{ t(cropNotice) }}</p>
         <p v-if="cropError" role="alert" data-testid="file-viewer-crop-error">
