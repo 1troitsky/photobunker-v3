@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from './ui/fieldwork/ui-language'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { displayedDock, dockDefinitions } from './ui/fieldwork/dock-preferences'
@@ -204,34 +205,34 @@ const dock = computed(() => displayedDock.value
   <RouterView v-else-if="route.meta?.standalone"/>
   <div v-else class="shell approved-shell">
     <header class="shell-header app-header">
-      <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" aria-label="Назад к заданиям" @click="router.push('/assignments')">‹</button>
+      <button v-if="route.path.startsWith('/assignments/')" type="button" class="back-button" :aria-label="t('Назад к заданиям')" @click="router.push('/assignments')">‹</button>
       <span class="brand-mark" aria-hidden="true">{{ brand.mark }}</span>
       <RouterLink to="/notifications" class="brand-copy brand-state shell-status-link"
         data-testid="shell-status-link" :data-session-state="activeSession?(sessionDisplayedOnline?'online':'offline'):'none'"
-        aria-label="Открыть локальные уведомления" title="Уведомления аккаунта">
+        :aria-label="t('Открыть локальные уведомления')" :title="t('Уведомления аккаунта')">
         <strong>{{ brand.name }}</strong>
         <small><span class="state-led status-dot" :class="{'session-online':sessionDisplayedOnline}"
-          aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?'В работе':'Нет сети'):'Без аккаунта'}}</small>
+          aria-hidden="true"></span>{{activeSession?(sessionDisplayedOnline?t('В работе'):t('Нет сети')):t('Без аккаунта')}}</small>
       </RouterLink>
       <div v-if="route.path==='/assignments'" class="shell-header-actions">
-        <button type="button" aria-label="Поиск" @click="assignmentShellActions?.search()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg></button>
-        <button type="button" aria-label="Настройки заданий" @click="assignmentShellActions?.settings()"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button>
-        <button type="button" aria-label="Новое задание" @click="router.push('/assignments/new')"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+        <button type="button" :aria-label="t('Поиск')" @click="assignmentShellActions?.search()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg></button>
+        <button type="button" :aria-label="t('Настройки заданий')" @click="assignmentShellActions?.settings()"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button>
+        <button type="button" :aria-label="t('Новое задание')" @click="router.push('/assignments/new')"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
       </div>
       <div v-else-if="route.path.startsWith('/assignments/')" class="shell-header-actions">
-        <button type="button" aria-label="О редакторе" title="О редакторе" @click="assignmentHelp?.showModal()">ⓘ</button>
+        <button type="button" :aria-label="t('О редакторе')" :title="t('О редакторе')" @click="assignmentHelp?.showModal()">ⓘ</button>
       </div>
       <div class="shell-header-actions notification-header-actions"
         v-else-if="route.path==='/notifications'" data-testid="notifications-header-actions">
-        <button type="button" aria-label="Прочитать все" title="Прочитать все"
+        <button type="button" :aria-label="t('Прочитать все')" :title="t('Прочитать все')"
           data-testid="notifications-mark-all"
           :disabled="!notificationShellActions?.canMarkAll"
           @click="notificationShellActions?.markAll()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true"><path d="m3 12 5 5 7-8M13 16l3 3 5-7"/></svg>
         </button>
-        <button type="button" aria-label="Настройки уведомлений"
-          title="Настройки уведомлений"
+        <button type="button" :aria-label="t('Настройки уведомлений')"
+          :title="t('Настройки уведомлений')"
           data-testid="notifications-settings" @click="router.push('/notifications/settings')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
@@ -240,15 +241,15 @@ const dock = computed(() => displayedDock.value
       </div>
       <div class="shell-header-actions viewer-header-actions"
         v-else-if="route.name==='browser-viewer'" data-testid="viewer-shell-actions"
-        aria-label="Действия с файлом">
-        <button type="button" disabled aria-label="Избранное"
+        :aria-label="t('Действия с файлом')">
+        <button type="button" disabled :aria-label="t('Избранное')"
           title="Синхронизированная E2EE-коллекция Избранное ещё не реализована">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
             <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/>
           </svg>
         </button>
-        <button type="button" :disabled="!viewerShellActions?.copyPhoto" aria-label="Копировать"
+        <button type="button" :disabled="!viewerShellActions?.copyPhoto" :aria-label="t('Копировать')"
           @click="viewerShellActions?.copyPhoto?.()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
@@ -256,7 +257,7 @@ const dock = computed(() => displayedDock.value
             <path d="M16 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h1"/>
           </svg>
         </button>
-        <button type="button" aria-label="Скачать"
+        <button type="button" :aria-label="t('Скачать')"
           :disabled="!viewerShellActions"
           title="Скачать исходный расшифрованный файл после подтверждения"
           @click="viewerShellActions?.download()">
@@ -265,7 +266,7 @@ const dock = computed(() => displayedDock.value
             <path d="M12 3v13m-5-5 5 5 5-5M4 18v3h16v-3"/>
           </svg>
         </button>
-        <button type="button" disabled aria-label="Удалить"
+        <button type="button" disabled :aria-label="t('Удалить')"
           title="Удаление требует принятой серверной политики архива, TTL и прав">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="1.8" aria-hidden="true">
@@ -275,35 +276,35 @@ const dock = computed(() => displayedDock.value
       </div>
       <div class="shell-header-actions editor-header-actions"
         v-else-if="route.name==='browser-editor'" data-testid="editor-shell-actions"
-        aria-label="Редактор файла">
+        :aria-label="t('Редактор файла')">
         <button type="button" class="editor-shell-cancel" data-testid="editor-shell-cancel"
-          @click="viewerShellActions?.editor?.cancel()">Отмена</button>
+          @click="viewerShellActions?.editor?.cancel()">{{ t('Отмена') }}</button>
         <button class="editor-shell-save" type="button"
           data-testid="editor-shell-save"
           :disabled="!viewerShellActions?.editor?.canSave"
           @click="viewerShellActions?.editor?.save()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h13l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg>
-          Сохранить
+          {{ t('Сохранить') }}
         </button>
       </div>
       <div class="shell-header-actions camera-header-actions"
         v-else-if="route.path==='/camera'" data-testid="camera-shell-actions"
-        aria-label="Действия камеры">
+        :aria-label="t('Действия камеры')">
         <button type="button" data-testid="camera-header-flip"
-          aria-label="Перевернуть камеру" title="Переключить переднюю и заднюю камеры"
+          :aria-label="t('Перевернуть камеру')" :title="t('Переключить переднюю и заднюю камеры')"
           :disabled="!cameraShellActions?.canFlip"
           @click="cameraShellActions?.flip()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg>
         </button>
         <button type="button" data-testid="camera-header-torch"
-          aria-label="Фонарик" title="Фонарик (если поддерживается камерой)"
+          :aria-label="t('Фонарик')" :title="t('Фонарик (если поддерживается камерой)')"
           :aria-pressed="!!cameraShellActions?.torchOn"
           :disabled="!cameraShellActions?.canTorch"
           @click="cameraShellActions?.toggleTorch()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 13h7l-1 9 10-12h-7z"/></svg>
         </button>
         <button type="button" data-testid="camera-header-blind"
-          aria-label="Слепой режим" title="Скрыть предпросмотр"
+          :aria-label="t('Слепой режим')" :title="t('Скрыть предпросмотр')"
           :aria-pressed="!!cameraShellActions?.blind"
           :disabled="!cameraShellActions?.canBlind"
           @click="cameraShellActions?.toggleBlind()">
@@ -312,24 +313,24 @@ const dock = computed(() => displayedDock.value
       </div>
       <div class="shell-header-actions browser-header-actions"
         v-else-if="route.path==='/browser'" data-testid="browser-shell-actions"
-        aria-label="Действия с каталогом">
+        :aria-label="t('Действия с каталогом')">
         <button type="button" data-testid="browser-header-folder"
-          aria-label="Новая папка" title="Новая папка"
+          :aria-label="t('Новая папка')" :title="t('Новая папка')"
           :disabled="!browserShellActions?.canCreateFolder"
           @click="browserShellActions?.createFolder()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
         </button>
         <button type="button" data-testid="browser-header-upload"
-          aria-label="Загрузить файлы" title="Загрузить файлы"
+          :aria-label="t('Загрузить файлы')" :title="t('Загрузить файлы')"
           :disabled="!browserShellActions?.canUpload"
           @click="browserShellActions?.openUpload()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
         </button>
         <button type="button" data-testid="browser-header-select"
-          :aria-label="browserShellActions?.selecting?'Отменить выбор':'Выбрать'"
-          :title="browserShellActions?.selecting?'Отменить выбор':'Выбрать элементы'"
+          :aria-label="browserShellActions?.selecting?t('Отменить выбор'):t('Выбрать')"
+          :title="browserShellActions?.selecting?t('Отменить выбор'):t('Выбрать элементы')"
           :aria-pressed="!!browserShellActions?.selecting"
           :disabled="!browserShellActions?.canSelect"
           @click="browserShellActions?.toggleSelection()">
@@ -338,14 +339,14 @@ const dock = computed(() => displayedDock.value
             <path d="m8 12 3 3 5-6"/></svg>
         </button>
         <button type="button" data-testid="browser-header-search"
-          aria-label="Поиск" title="Поиск"
+          :aria-label="t('Поиск')" :title="t('Поиск')"
           :disabled="!activeSession||!browserShellActions"
           @click="browserShellActions?.focusSearch()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
             aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
         </button>
         <button type="button" data-testid="browser-header-settings"
-          aria-label="Настройки Browser" title="Настройки Browser"
+          :aria-label="t('Настройки Browser')" :title="t('Настройки Browser')"
           :disabled="!activeSession||!browserShellActions"
           @click="browserShellActions?.openSettings()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
@@ -357,7 +358,7 @@ const dock = computed(() => displayedDock.value
           data-testid="verified-plan-link" :title="'Тариф: '+verifiedPlan">
           Тариф: {{verifiedPlan}}
         </RouterLink>
-        <button type="button" aria-label="Поиск по настройкам" title="Поиск по настройкам"
+        <button type="button" :aria-label="t('Поиск по настройкам')" :title="t('Поиск по настройкам')"
           :aria-expanded="route.path==='/settings/search'"
           @click="router.push(route.path==='/settings/search'?'/settings':'/settings/search')">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -384,12 +385,12 @@ const dock = computed(() => displayedDock.value
       aria-labelledby="assignment-help-title" @click.self="assignmentHelp?.close()">
       <form method="dialog">
         <div class="dialog-heading">
-          <strong id="assignment-help-title">Редактор задания</strong>
-          <button type="submit" aria-label="Закрыть">✕</button>
+          <strong id="assignment-help-title">{{ t('Редактор задания') }}</strong>
+          <button type="submit" :aria-label="t('Закрыть')">✕</button>
         </div>
         <div class="dialog-content">
-          <div class="dialog-note">Настройте сроки, разрешённые типы файлов, участников и правила.</div>
-          <button type="submit" class="submit">Готово</button>
+          <div class="dialog-note">{{ t('Настройте сроки, разрешённые типы файлов, участников и правила.') }}</div>
+          <button type="submit" class="submit">{{ t('Готово') }}</button>
         </div>
       </form>
     </dialog>
@@ -405,7 +406,7 @@ const dock = computed(() => displayedDock.value
       </RouterView>
     </main>
 
-    <nav v-show="!route.path.startsWith('/assignments/')" class="shell-dock app-dock" aria-label="Главная навигация"
+    <nav v-show="!route.path.startsWith('/assignments/')" class="shell-dock app-dock" :aria-label="t('Главная навигация')"
       :style="{gridTemplateColumns:'repeat('+dock.length+',minmax(0,1fr))'}">
       <RouterLink v-for="item in dock" :key="item.to"
         :to="item.to==='/browser'&&route.path==='/camera'&&typeof route.query.assignmentId==='string'
@@ -413,7 +414,7 @@ const dock = computed(() => displayedDock.value
         custom v-slot="{ href, navigate }">
         <a :href="href" :class="{ active: isActive(item.to) }"
           :aria-current="isActive(item.to) ? 'page' : undefined"
-          :aria-label="item.to==='/settings'?'Профиль / Настройки':item.name"
+          :aria-label="item.to==='/settings'?t('Профиль / Настройки'):t(item.name)"
           @click="onDockClick($event,item.to,navigate)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -425,7 +426,7 @@ const dock = computed(() => displayedDock.value
           <template v-else-if="item.icon === 'message'"><path d="M4 5h16v12H9l-5 4zM8 10h8M8 13h5"/></template>
           <template v-else><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></template>
         </svg>
-        <small>{{ item.name }}</small>
+        <small>{{ t(item.name) }}</small>
         </a>
       </RouterLink>
     </nav>
