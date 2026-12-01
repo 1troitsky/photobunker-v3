@@ -10,7 +10,7 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   await page.getByRole('button',{name:'Завершить регистрацию'}).click()
   await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
   await page.goto('/browser')
-  await expect(page.getByTestId('browser-header-folder')).toBeEnabled()
+  await expect(page.getByTestId('browser-header-add')).toBeEnabled()
 
   await browserHeader(page,'folder')
   await page.getByTestId('browser-folder-name').fill('Encrypted covers')
@@ -114,7 +114,7 @@ test('Browser v3: real offline E2EE folder thumbnail has no persistent plaintext
   // then prove that the original local E2EE bytes are still intact.
   await context.setOffline(false)
   await page.goto('/browser')
-  await expect(page.getByTestId('browser-header-folder')).toBeEnabled()
+  await expect(page.getByTestId('browser-header-add')).toBeEnabled()
   const recovered=await page.evaluate(async mediaId=>{
     const m=await import('/src/features/media/application/media-outbox.ts')
     const media=await m.readLocalMedia(mediaId)
