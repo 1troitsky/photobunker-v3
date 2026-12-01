@@ -1278,7 +1278,8 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Контакт недоступен или не подтверждён.": "Contact unavailable or not verified.",
   "Черновик зашифрован на этом устройстве": "Draft encrypted on this device",
   "Не удалось сохранить зашифрованный черновик. Текст остался в редакторе — повторите попытку.": "Could not save the encrypted draft. The text remains in the editor — retry.",
-  "Переписка с ": "Conversation with "
+  "Переписка с ": "Conversation with ",
+  "Дополнительные действия": "More actions"
 })
 export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
