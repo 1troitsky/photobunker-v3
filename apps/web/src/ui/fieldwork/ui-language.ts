@@ -1284,7 +1284,8 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Защитные маски недоступны для этого файла.": "Privacy masks are unavailable for this file.",
   "Редактирование информации": "Edit information",
   "Сохранить копию": "Save copy",
-  "Отменить": "Undo"
+  "Отменить": "Undo",
+  "Отменить действие": "Undo"
 })
 export function englishText(source:string):string{return Object.prototype.hasOwnProperty.call(english,source)?english[source]!:source}
 export function t(source:string):string{return displayedLanguage.value==='en'?englishText(source):source}
