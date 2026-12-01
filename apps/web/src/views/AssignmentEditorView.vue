@@ -45,7 +45,7 @@ const route=useRoute()
 const assignmentId=computed(()=>String(route.params.assignmentId??''))
 const tabLease=dockTabMemory.lease()
 const suspended=dockTabMemory.take(tabLease,'assignmentEdit')
-let suspendedEdit=suspended?.route===route.fullPath&&suspended.assignmentId===assignmentId.value?suspended:undefined
+let suspendedEdit=suspended&&suspended.route===route.fullPath&&suspended.assignmentId===assignmentId.value?suspended:undefined
 const restoringDraft=ref(!!suspendedEdit)
 function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
 const activeTab=ref<Tab>(suspendedEdit?'main':requestedTab())
