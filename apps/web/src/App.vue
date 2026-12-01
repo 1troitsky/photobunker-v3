@@ -26,10 +26,15 @@ const assignmentHelp=ref<HTMLDialogElement|null>(null)
 const route = useRoute()
 const router = useRouter()
 // Keep navigation memory only during an unlocked authenticated device scope.
+// Retain only views with explicit suspend/resume contracts. Never cache a
+// generic RouterView (camera, media, identity, PIN and recovery stay ephemeral).
+const retainedTabViews=['AssignmentsView','HelpView']
+const tabCacheEpoch=ref(0)
 const tabMemoryAllowed=computed(()=>!!activeSession.value&&identityBootstrapReady.value
   &&!pendingPinUnlock.value&&!identityBootstrapError.value&&!route.meta.standalone&&!route.meta.publicStandalone)
 watch([tabMemoryAllowed,activeSession],([allowed,session],previous)=>{
   if(!allowed||!sameSessionDevice(session,previous?.[1]??null)){
+    if(previous?.[0])tabCacheEpoch.value++
     dockTabMemory.clear();discardBrowserReturnContext()
   }
   dockTabMemory.setEnabled(allowed)
@@ -393,7 +398,11 @@ const dock = computed(() => displayedDock.value
       'shell-main-camera':route.path==='/camera',
     }"
       :id="route.path==='/browser'?'browser-content':'main'">
-      <RouterView />
+      <RouterView v-slot="{Component}">
+        <KeepAlive :key="tabCacheEpoch" :include="tabMemoryAllowed?retainedTabViews:[]" :max="2">
+          <component :is="Component" />
+        </KeepAlive>
+      </RouterView>
     </main>
 
     <nav v-show="!route.path.startsWith('/assignments/')" class="shell-dock app-dock" aria-label="Главная навигация"
