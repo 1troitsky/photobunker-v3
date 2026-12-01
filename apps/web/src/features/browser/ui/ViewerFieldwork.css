@@ -101,3 +101,10 @@
 @media (prefers-reduced-motion:no-preference) {
   .file-viewer-fixed.viewer .action-tiles button { transition:background-color 120ms ease-out; }
 }
+
+/* Leave the editor and fullscreen/media lifecycle untouched. */
+.approved-viewer-sheet { overscroll-behavior:contain; }
+@media (prefers-reduced-motion:no-preference) {
+  .file-viewer-overlay > .approved-viewer-sheet { animation:viewer-polish-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes viewer-polish-sheet-in { from { transform:translateY(16px); } to { transform:translateY(0); } }
+}
