@@ -199,6 +199,18 @@ afterEach(async () => {
 })
 
 describe('Fieldwork 1.2 camera controls preserve authenticated media ownership',()=>{
+  it('opens read-only settings while media access is pending, then enables the live controls',async()=>{
+    await mount()
+    await openCameraPanel('settings')
+    const panel=document.querySelector('[data-testid="camera-settings-panel"]')!
+    expect(panel.querySelector('[role="status"]')?.textContent).toContain('Ожидаем доступ')
+    expect(panel.querySelector('[data-testid="camera-preset-save"]')).toBeNull()
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="camera-open-assignment"]')!.disabled).toBe(true)
+    requests[0]!.resolve(media().stream)
+    await settle()
+    expect(panel.querySelector('[data-testid="camera-preset-save"]')).not.toBeNull()
+  })
+
   it('keeps inactive approved Camera sheets absent from the visible capture screen',async()=>{
     await mount()
     const details=()=>document.querySelector('[data-testid="camera-details"]')

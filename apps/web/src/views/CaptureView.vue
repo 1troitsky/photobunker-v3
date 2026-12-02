@@ -549,7 +549,8 @@ const photoFlashRevision=ref(0)
 const message=ref('')
 const error=ref('')
 const starting=ref(false)
-const captureControlsBusy=computed(()=>busy.value||starting.value||recording.value)
+const captureInProgress=computed(()=>busy.value||recording.value)
+const captureControlsBusy=computed(()=>captureInProgress.value||starting.value)
 const shutterDisabled=computed(()=>busy.value||starting.value||(!recording.value
   &&(!stream.value||cameraZoomBusy.value||torchBusy.value||!canCaptureType.value)))
 const previewMirrored=computed(()=>stream.value?.getVideoTracks?.()[0]?.getSettings?.().facingMode==='user')
@@ -848,7 +849,8 @@ const cameraAssignmentIssue=computed(()=>cameraAssignmentBlockReason(false))
 function openCameraSheet(which:'assignment'|'settings',focusGps=false):void{
   // Match the approved Fieldwork camera: no editing capture/policy metadata
   // while the native recorder owns the stream or a photo is being sealed.
-  if(!activeSession.value||captureControlsBusy.value||blindMode.value)return
+  if(!activeSession.value||captureInProgress.value||blindMode.value)return
+  if(starting.value&&which!=='settings')return
   cameraSheetTrigger=document.activeElement instanceof HTMLElement?document.activeElement:null
   cameraSheet.value=which
   void nextTick().then(()=>{
@@ -1614,7 +1616,7 @@ onUnmounted(()=>{
           :disabled="shutterDisabled" @click="useShutter"><span></span></button>
       </div>
       <button type="button" class="context-action" data-testid="camera-open-settings"
-        :disabled="captureControlsBusy" @click="openCameraSheet('settings')" :aria-label="t('Настройки камеры и пресеты')">
+        :disabled="captureInProgress" @click="openCameraSheet('settings')" :aria-label="t('Настройки камеры и пресеты')">
         <svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><strong>{{ t('Настройки') }}</strong>
       </button>
     </div>
@@ -1638,7 +1640,11 @@ onUnmounted(()=>{
               </svg>
             </button>
           </header>
-          <div class="sheet-body camera-source-body">
+          <div v-if="starting" class="sheet-body camera-source-body">
+            <p role="status" class="sheet-note">{{ t('Ожидаем доступ к камере или микрофону.') }}</p>
+            <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>
+          </div>
+          <div v-else class="sheet-body camera-source-body">
           <section class="sheet-section camera-preset-section" data-testid="camera-presets">
             <span class="section-title">{{ t('Пресеты камеры') }}</span>
             <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>

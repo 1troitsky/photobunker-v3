@@ -1,3 +1,4 @@
+import {clickBrowserHeader} from '../e2e/support/browser-ui'
 import {devices,expect,test} from '@playwright/test'
 test.use({trace:'off',screenshot:'off',video:'off',actionTimeout:8000})
 
@@ -144,23 +145,23 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await expect(page.getByText('Файлы не найдены',{exact:true})).toBeVisible()
   await page.getByTestId('browser-header-search').click()
 
-  await page.getByTestId('browser-header-settings').click()
+  await clickBrowserHeader(page,'settings')
   await expect(browserSettings.locator('.settings-row .setting-toggle')).toHaveCount(4)
   await browserSettings.getByTestId('browser-pref-days-left').check()
   await browserSettings.getByTestId('browser-settings-close').click()
-  await page.getByTestId('browser-header-settings').click()
+  await clickBrowserHeader(page,'settings')
   await expect(browserSettings.getByTestId('browser-pref-days-left')).not.toBeChecked()
   await browserSettings.getByTestId('browser-pref-days-left').check()
   await browserSettings.getByRole('button',{name:'Применить',exact:true}).click()
   await expect(browserSettings).toBeHidden()
-  await page.getByTestId('browser-header-settings').click()
+  await clickBrowserHeader(page,'settings')
   await expect(browserSettings.getByTestId('browser-pref-days-left')).toBeChecked()
   await browserSettings.getByTestId('browser-settings-close').click()
 
   await page.setViewportSize({width:390,height:844})
   await page.getByTestId('browser-tab-active').click()
   await page.getByTestId('browser-view-list').click()
-  await page.getByTestId('browser-header-folder').click()
+  await clickBrowserHeader(page,'folder')
   const createFolder=page.getByRole('dialog',{name:'Новая папка'})
   await createFolder.getByRole('textbox',{name:'Название'}).fill('Папка для импорта')
   await createFolder.getByRole('button',{name:'Создать папку'}).click()
@@ -205,7 +206,7 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await move.getByRole('combobox',{name:'Папка назначения'}).selectOption({label:renamedFolder})
   await move.getByRole('button',{name:'Переместить',exact:true}).click()
   await expect(page.getByTestId('browser-current-folder')).toHaveText(renamedFolder)
-  await page.getByTestId('browser-header-folder').click()
+  await clickBrowserHeader(page,'folder')
   await createFolder.getByRole('textbox',{name:'Название'}).fill('Подпапка')
   await createFolder.getByRole('button',{name:'Создать папку'}).click()
   await imported.getByTestId('browser-file-menu-toggle').click()
@@ -256,14 +257,14 @@ test('MVP: assignment photo capture, encrypted sync and Browser folder rename',a
   await expect(imported).toHaveCount(0)
 
   // Disabling Archive makes folder deletion permanently delete its contents.
-  await page.getByTestId('browser-header-settings').click()
+  await clickBrowserHeader(page,'settings')
   await browserSettings.getByTestId('browser-pref-use-archive').uncheck()
   const preferencesSaved=page.waitForResponse(response=>response.url().endsWith('/browser/v1/archive/preferences')
     &&response.request().method()==='POST')
   await browserSettings.getByRole('button',{name:'Применить',exact:true}).click()
   expect((await preferencesSaved).ok()).toBeTruthy()
   await expect(page.getByTestId('browser-tab-archive')).toHaveCount(0)
-  await page.getByTestId('browser-header-folder').click()
+  await clickBrowserHeader(page,'folder')
   await createFolder.getByRole('textbox',{name:'Название'}).fill('Для удаления')
   await createFolder.getByRole('button',{name:'Создать папку'}).click()
   await expect(createFolder).toBeHidden()
@@ -300,7 +301,7 @@ test('Browser folder submit stays tappable while the overlay keyboard closes',as
     await page.getByTestId('welcome-finish').click()
     await expect(page).toHaveURL(/assignments$/)
     await page.getByRole('link',{name:'Browser',exact:true}).click()
-    await page.getByTestId('browser-header-folder').click()
+    await clickBrowserHeader(page,'folder')
     const folderName=page.getByTestId('browser-folder-name')
     await folderName.fill('Папка с открытой клавиатурой')
     await folderName.evaluate(field=>{

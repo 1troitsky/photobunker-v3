@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import {afterEach,describe,it,expect} from 'vitest'
+import {afterEach,describe,it,expect,vi} from 'vitest'
 import {activeSession} from '../../identity/application/session'
 import type {Session} from '../../identity/application/session'
 import {freshPackage,newSigning,importSigner,sign} from '../../identity/infrastructure/crypto'
@@ -62,6 +62,31 @@ describe('P1-10 offline media outbox security',()=>{
     })).rejects.toThrow('identity.account_changed')
     activeSession.value=before
     expect(await listLocalMedia()).toHaveLength(0)
+  })
+  it('recovers the same encrypted chunks when IndexedDB rejects Blob storage',async()=>{
+    await identity()
+    const write=IDBObjectStore.prototype.put
+    let binaryChunks=0
+    const storage=vi.spyOn(IDBObjectStore.prototype,'put').mockImplementation(function(this:IDBObjectStore,value,key){
+      if(this.name==='files'){
+        const chunks=value.chunks as {blob:Blob|ArrayBuffer}[]
+        if(chunks.some(chunk=>chunk.blob instanceof Blob))
+          throw new DOMException('Error preparing Blob/File data to be stored in object store','UnknownError')
+        binaryChunks=chunks.filter(chunk=>chunk.blob instanceof ArrayBuffer).length
+      }
+      return write.call(this,value,key)
+    })
+    try{
+      const plain=new Uint8Array(2048).fill(74)
+      const id=await enqueueEncryptedMedia(new File([plain],'private.wav',{type:'audio/wav'}))
+      const [row]=await listLocalMedia()
+      expect(binaryChunks).toBe(2)
+      for(const chunk of row!.chunks)
+        expect(await sha(new Uint8Array(await chunk.blob.arrayBuffer()))).toBe(chunk.sha256)
+      const opened=await readLocalMedia(id)
+      expect(new Uint8Array(await opened.blob.arrayBuffer())).toEqual(plain)
+      expect((await readLocalMediaMetadata(id)).fileName).toBe('private.wav')
+    }finally{storage.mockRestore()}
   })
   it('durably persists ONLY ciphertext for selected audio, while offline; decrypts by account key',async()=>{
     const accountId=await identity()

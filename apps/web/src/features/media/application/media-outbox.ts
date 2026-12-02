@@ -52,8 +52,16 @@ export type MediaReceipt={
   chunks:Array<{chunkId:string;index:number;sha256:string;bytes:number}>
   receiptHash:string
 }
+// Some WebKit data stores reject Blob/File values even when IndexedDB can
+// persist binary records. Both representations contain identical ciphertext.
+type DiskChunk=Omit<StoredMediaChunk,'blob'>&{blob:Blob|ArrayBuffer}
+type DiskMedia=Omit<StoredMedia,'chunks'>&{chunks:DiskChunk[]}
+function chunkBlob(chunk:DiskChunk):Blob{
+  return chunk.blob instanceof ArrayBuffer
+    ?new Blob([chunk.blob],{type:'application/octet-stream'}):chunk.blob
+}
 class MediaDb extends Dexie{
-  files!:Table<StoredMedia,string>
+  files!:Table<DiskMedia,string>
   constructor(){
     super('pb3-encrypted-media-outbox-v1')
     this.version(1).stores({
@@ -205,20 +213,30 @@ export async function enqueueEncryptedMedia(
     ...(editProof||importProof||capture?.ownerAccountId===session.accountId?{ownerAssignmentState:'queued' as const}:{}),
   }
   assertCurrent()
-  await db.transaction('rw',db.files,async()=>{
+  const persist=(row:DiskMedia)=>db.transaction('rw',db.files,async()=>{
     assertCurrent()
     same(session)
-    await db.files.put(stored)
+    await db.files.put(row)
     assertCurrent()
     same(session)
   })
+  try{
+    await persist(stored)
+  }catch(error){
+    if(!(error instanceof Error)||error.name!=='UnknownError'||!/blob/i.test(error.message))throw error
+    const binaryChunks=await Promise.all(chunks.map(async chunk=>({
+      ...chunk,blob:await chunk.blob.arrayBuffer(),
+    })))
+    await persist({...stored,chunks:binaryChunks})
+  }
   void flushMediaOutbox()
   return contract.mediaId
 }
 export async function listLocalMedia():Promise<StoredMedia[]>{
   const session=requireSession()
-  return db.files.where('accountId').equals(session.accountId)
+  const rows=await db.files.where('accountId').equals(session.accountId)
     .reverse().sortBy('createdAt')
+  return rows.map(row=>({...row,chunks:row.chunks.map(chunk=>({...chunk,blob:chunkBlob(chunk)}))}))
 }
 /** Call only after an authenticated permanent-delete receipt. */
 export async function forgetDeletedMedia(mediaId:string):Promise<void>{
@@ -353,7 +371,7 @@ export async function readLocalMedia(mediaId:string):Promise<{
   const item=await db.files.get(session.accountId+'/'+mediaId)
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
   const result=await decryptMediaChunks(session.pkg,item.contract,
-    item.chunks.map(c=>c.blob),()=>same(session))
+    item.chunks.map(chunkBlob),()=>same(session))
   if(!await db.files.get(item.key))throw Error('media.not_available')
   same(session)
   return {...result,capture:item.capture,assignmentImport:item.assignmentImport,assignmentEdit:item.assignmentEdit}
@@ -369,7 +387,7 @@ export async function readLocalMediaMetadata(mediaId:string):Promise<MediaMetada
   if(!item||item.expiresAt<=Date.now())throw Error('media.not_available')
   const part=item.chunks.find(x=>x.kind==='metadata')
   if(!part)throw Error('media.metadata_missing')
-  return decryptMediaMetadataOnly(session.pkg,item.contract,part.blob,
+  return decryptMediaMetadataOnly(session.pkg,item.contract,chunkBlob(part),
     ()=>same(session))
 }
 /** Source identity/TTL for an explicitly signed replacement, no new plaintext
@@ -526,7 +544,7 @@ async function flushPass():Promise<void>{
           same(session)
           await putCiphertext(
             apiPath(row.mediaId)+'/chunks/'+encodeURIComponent(part.chunkId),
-            part.blob)
+            chunkBlob(part))
           // A switched/revoked account must not proceed with the next signed
           // chunk or finalize after an in-flight response resolves.
           same(session)

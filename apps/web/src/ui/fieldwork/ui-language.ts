@@ -742,6 +742,7 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Диктофон": "Voice recorder",
   "Только аудио, без видеозаписи": "Audio only, without video",
   "Настройки камеры": "Camera settings",
+  "Ожидаем доступ к камере или микрофону.": "Waiting for camera or microphone access.",
   "Пресеты камеры": "Camera presets",
   "Название пресета": "Preset name",
   "Сохранить пресет": "Save preset",
