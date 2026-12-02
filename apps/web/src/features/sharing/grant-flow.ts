@@ -19,7 +19,7 @@ const revokeDomain='pb3.photo-revoke.v1\n'
 const path='/shares/v1'
 
 export type RecipientPhoto={
-  grantId:string;photoId:string;ownerAccountId:string;expiresAt:number
+  grantId:string;photoId:string;ownerAccountId:string;expiresAt:number;assignmentId?:string
 }
 export type Envelope={
   assetId:string;ephemeralSpki:string;salt:string;iv:string;ciphertext:string
@@ -35,6 +35,7 @@ export type OutgoingGrant={
   id:string;ownerAccountId:string;recipientAccountId:string;photoId:string
   contract:string;signature:string;state:'queued'|'retry'|'sent'|'conflict'
   lastError?:string
+  membershipProof?:import('../assignments/application/assignment-outbox').GrantMembershipProof
 }
 
 class GrantOutbox extends Dexie {
@@ -72,6 +73,7 @@ export async function queueRecipientGrant(
   if(s.accountId===recipientAccountId)throw new Error('share.cannot_share_self')
   // Only explicitly, independently fingerprint-confirmed peers may receive keys.
   const peer=await pinnedPeer(recipientAccountId)
+  const membership=assignmentId?await (await import('../assignments/application/assignment-outbox')).prepareGrantMembership(assignmentId,recipientAccountId):undefined
   const row=(await listLocalPhotos()).find(r=>r.photoId===photoId)
   if(!row || row.state!=='synced'||row.expiresAt<=Date.now()){
     throw new Error('share.photo_must_be_synced')
@@ -113,10 +115,11 @@ export async function queueRecipientGrant(
   const json=JSON.stringify(contract)
   const signature=await sign(await importSigner(s.pkg.accountPkcs8),
     (assignmentId?scopedGrantDomain:grantDomain)+json)
+  const membershipProof=await membership?.(grantId,json)
   still(s)
   const draft:OutgoingGrant={
     id:grantId,ownerAccountId:s.accountId,recipientAccountId,photoId,
-    contract:json,signature,state:'queued',
+    contract:json,signature,state:'queued',...(membershipProof?{membershipProof}:{}),
   }
   await db.transaction('rw',db.grants,async()=>{await db.grants.put(draft)})
   void flushRecipientGrants()
@@ -147,7 +150,7 @@ async function flushOnce():Promise<void> {
   for(const d of drafts.filter(x=>x.state==='queued'||x.state==='retry')){
     if(activeSession.value!==s)return
     try{
-      await jsonApi(path+'/grants','POST',{contract:d.contract,signature:d.signature})
+      await jsonApi(path+'/grants','POST',{contract:d.contract,signature:d.signature,...(d.membershipProof??{})})
       still(s)
       await db.grants.update(d.id,{state:'sent',lastError:undefined})
     }catch(error){
@@ -167,12 +170,15 @@ export function attachShareLifecycle():()=>void {
   return()=>{window.removeEventListener('online',run);document.removeEventListener('visibilitychange',run)}
 }
 
-export async function listReceivedGrants():Promise<RecipientPhoto[]> {
+export async function listReceivedPhotoGrantPage(after?:string):Promise<{items:RecipientPhoto[];nextCursor:string|null}> {
   const s=requireSession()
-  if(!s.online)throw new Error('share.online_acl_required')
-  const response=await jsonApi<{items:RecipientPhoto[];nextCursor:string|null}>(path+'/received')
+  if(!s.online||!navigator.onLine)throw new Error('share.online_acl_required')
+  const response=await jsonApi<{items:RecipientPhoto[];nextCursor:string|null}>(path+'/received'+(after?'?after='+encodeURIComponent(after):''))
   still(s)
-  return response.items
+  return response
+}
+export async function listReceivedGrants():Promise<RecipientPhoto[]> {
+  return (await listReceivedPhotoGrantPage()).items
 }
 
 type ReceivedAsset={
@@ -184,7 +190,7 @@ type ReceivedDetail={
   expiresAt:number;contract:string;signature:string;assets:ReceivedAsset[]
 }
 
-async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promise<Blob> {
+async function readReceivedAsset(grantId:string,kind:'master'|'metadata',expected?:RecipientPhoto):Promise<Blob> {
   const s=requireSession()
   if(!s.online)throw new Error('share.online_acl_required')
   const detail=await jsonApi<ReceivedDetail>(path+'/grants/'+encodeURIComponent(grantId))
@@ -206,6 +212,9 @@ async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promis
     ||contract.expiresAt!==detail.expiresAt||contract.expiresAt<=Date.now()){
     throw new Error('share.invalid_signed_scope')
   }
+  if(expected&&(expected.grantId!==grantId||expected.photoId!==contract.photoId
+    ||expected.ownerAccountId!==contract.ownerAccountId||expected.expiresAt!==contract.expiresAt
+    ||expected.assignmentId!==contract.assignmentId))throw Error('share.invalid_signed_scope')
   const peer=await pinnedPeer(contract.ownerAccountId)
   // Signed identity directory pinned to a fingerprint; no silent TOFU.
   if(peer.accountSpki!==detail.ownerAccountSpki
@@ -264,12 +273,12 @@ async function readReceivedAsset(grantId:string,kind:'master'|'metadata'):Promis
 }
 
 /** Photo grants already carry independent envelopes for master AND metadata. */
-export async function readReceivedPhoto(grantId:string):Promise<Blob>{
-  const blob=await readReceivedAsset(grantId,'master')
+export async function readReceivedPhoto(grantId:string,expected?:RecipientPhoto):Promise<Blob>{
+  const blob=await readReceivedAsset(grantId,'master',expected)
   return new Blob([await blob.arrayBuffer()],{type:'image/jpeg'})
 }
-export async function readReceivedPhotoMetadata(grantId:string):Promise<PhotoMetadata>{
-  const blob=await readReceivedAsset(grantId,'metadata')
+export async function readReceivedPhotoMetadata(grantId:string,expected?:RecipientPhoto):Promise<PhotoMetadata>{
+  const blob=await readReceivedAsset(grantId,'metadata',expected)
   return parsePhotoMetadata(JSON.parse(await blob.text()) as unknown)
 }
 

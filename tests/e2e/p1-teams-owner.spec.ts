@@ -15,7 +15,7 @@ test('P1-27: owner-signed encrypted Team → durable local queue → server ACL 
     await enroll(A)
     await enroll(B)
     await A.goto('/contacts')
-    await A.getByRole('button',{name:/^Команды \(/}).click()
+    await A.getByRole('tab',{name:/^Команды \(/}).click()
     await A.getByRole('button',{name:'Создать команду'}).click()
     await A.getByTestId('team-name').fill('ENCRYPTED TEAM NAME')
     await A.getByLabel('Описание').first().fill('Private E2EE team description')
@@ -23,10 +23,12 @@ test('P1-27: owner-signed encrypted Team → durable local queue → server ACL 
 
     // A newly queued team must not be reported as remotely persisted
     // before its matching signed server ACK. The final status is authoritative.
-    await expect(A.getByTestId(/^team-row-/).getByText('ENCRYPTED TEAM NAME'))
-      .toBeVisible({timeout:20000})
-    await expect(A.getByText('В облаке',{exact:false}))
-      .toBeVisible({timeout:20000})
+    await expect(A.getByTestId('team-profile-name'))
+      .toHaveText('ENCRYPTED TEAM NAME',{timeout:20000})
+    await expect.poll(()=>A.evaluate(async()=>{
+      const teams=await import('/src/features/people/application/team-book.ts')
+      return (await teams.listLocalTeams())[0]?.delivery
+    }),{timeout:20000}).toBe('synced')
 
     const rows=await A.evaluate(async()=>{
       return new Promise<{count:number;raw:string}>((resolve,reject)=>{
@@ -50,13 +52,11 @@ test('P1-27: owner-signed encrypted Team → durable local queue → server ACL 
     expect(rows.raw).not.toContain('ownerAccountId')
 
     await B.goto('/contacts')
-    await B.getByRole('button',{name:/^Команды \(/}).click()
-    await expect(B.getByText('Команд пока нет.')).toBeVisible()
+    await B.getByRole('tab',{name:/^Команды \(/}).click()
+    await expect(B.getByText('Команд пока нет')).toBeVisible()
 
     await ctxA.setOffline(true)
-    await A.getByRole('button',{name:'Обновить',exact:true}).first().click()
-    await expect(A.getByTestId(/^team-row-/).getByText('ENCRYPTED TEAM NAME')).toBeVisible()
-    await expect(A.getByText('В облаке',{exact:false})).toBeVisible()
+    await expect(A.getByTestId('team-profile-name')).toHaveText('ENCRYPTED TEAM NAME')
   }finally{
     await ctxA.close();await ctxB.close()
   }

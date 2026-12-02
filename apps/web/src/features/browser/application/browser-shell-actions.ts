@@ -11,6 +11,7 @@ import {shallowRef} from 'vue'
 export interface BrowserShellActions {
   readonly owner:object
   readonly canCreateFolder:boolean
+  readonly canUpload:boolean
   readonly canSelect:boolean
   readonly selecting:boolean
   readonly selectedCount:number

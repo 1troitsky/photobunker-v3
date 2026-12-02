@@ -37,7 +37,7 @@ test('P2 #206 genuine Chromium microphone denial requires explicit retry, withou
   await expect(page.getByRole('alert'))
     .toContainText('camera.microphone_permission_denied',{timeout:20_000})
   await expect(page.getByRole('alert')).not.toContainText('PRIVATE-PLATFORM-MIC-DENIAL')
-  await expect(page.getByTestId('camera-start-recording')).toBeDisabled()
+  await expect(page.getByRole('button',{name:'Начать запись',exact:true})).toBeDisabled()
   expect(await countLocalMedia(page)).toBe(0)
   // A rejected getUserMedia must not cause any automatic retries.
   // Fieldwork 1.2 removed the separate below-viewfinder permission action.
@@ -45,7 +45,7 @@ test('P2 #206 genuine Chromium microphone denial requires explicit retry, withou
   await page.getByTestId('camera-open-settings').click()
   await page.getByTestId('camera-permission-microphone').click()
   await page.getByTestId('camera-sheet-close').click()
-  await expect(page.getByTestId('camera-start-recording')).toBeEnabled({timeout:20_000})
+  await expect(page.getByRole('button',{name:'Начать запись',exact:true})).toBeEnabled({timeout:20_000})
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await countLocalMedia(page)).toBe(0)
 })
@@ -68,9 +68,9 @@ test('P2 #206 native MediaStreamTrack ended aborts an otherwise long enough real
     .toBeEnabled({timeout:20_000})
   await page.getByTestId('camera-mode-tab-audio').click()
   await expect(page.getByTestId('camera-mode-tab-audio')).toHaveAttribute('aria-pressed','true')
-  await expect(page.getByTestId('camera-start-recording')).toBeEnabled({timeout:20_000})
-  await page.getByTestId('camera-start-recording').click()
-  await expect(page.getByTestId('camera-recording-status')).toBeVisible({timeout:15_000})
+  await expect(page.getByRole('button',{name:'Начать запись',exact:true})).toBeEnabled({timeout:20_000})
+  await page.getByRole('button',{name:'Начать запись',exact:true}).click()
+  await expect(page.locator('#audio-elapsed')).toBeVisible({timeout:15_000})
   // Real microphone and native MediaRecorder, no fake capture or virtual clock.
   // >5s ensures this interruption isn't merely the minimum-duration rejection.
   await page.waitForTimeout(5_200)
@@ -136,6 +136,7 @@ test('P2 #206 native MediaStreamTrack ended aborts an otherwise long enough real
 
   // Preview is strictly opt-in after reload, remains a volatile same-tab
   // object URL and never converts interrupted scratch into a MediaFile.
+  await page.getByTestId('camera-open-settings').click()
   await expect(page.getByTestId('camera-encrypted-draft-recovery'))
     .toBeVisible({timeout:30_000})
   const card=page.getByTestId('camera-encrypted-draft-'+pending!.recordingId)
@@ -172,10 +173,10 @@ test('P2 #206 true native audio timeslices are ciphertext before Stop and GC aft
     .toBeEnabled({timeout:20_000})
   await page.getByTestId('camera-mode-tab-audio').click()
   await expect(page.getByTestId('camera-mode-tab-audio')).toHaveAttribute('aria-pressed','true')
-  await expect(page.getByTestId('camera-start-recording'))
+  await expect(page.getByRole('button',{name:'Начать запись',exact:true}))
     .toBeEnabled({timeout:20_000})
-  await page.getByTestId('camera-start-recording').click()
-  await expect(page.getByTestId('camera-recording-status')).toBeVisible()
+  await page.getByRole('button',{name:'Начать запись',exact:true}).click()
+  await expect(page.locator('#audio-elapsed')).toBeVisible()
   const encrypted=await expect.poll(()=>page.evaluate(async()=>{
     const journal=await import('/src/features/media/application/recording-encrypted-journal.ts')
     return (await journal.listEncryptedRecordingDrafts())[0]?.chunkCount??0
@@ -209,7 +210,7 @@ test('P2 #206 true native audio timeslices are ciphertext before Stop and GC aft
   }
   // A true 5+ second microphone capture must still satisfy the native gate.
   await page.waitForTimeout(5_200)
-  await page.getByTestId('camera-stop-recording').click()
+  await page.getByRole('button',{name:'Остановить запись',exact:true}).click()
   await expect(page.getByText(/Запись зашифрована и сохранена локально/))
     .toBeVisible({timeout:40_000})
   expect(await countLocalMedia(page)).toBe(1)
@@ -243,10 +244,10 @@ test('P2 #206 separate live tab cannot steal recording, closed writer permits ex
     .toBeEnabled({timeout:20_000})
   await page.getByTestId('camera-mode-tab-audio').click()
   await expect(page.getByTestId('camera-mode-tab-audio')).toHaveAttribute('aria-pressed','true')
-  await expect(page.getByTestId('camera-start-recording'))
+  await expect(page.getByRole('button',{name:'Начать запись',exact:true}))
     .toBeEnabled({timeout:20_000})
-  await page.getByTestId('camera-start-recording').click()
-  await expect(page.getByTestId('camera-recording-status')).toBeVisible()
+  await page.getByRole('button',{name:'Начать запись',exact:true}).click()
+  await expect(page.locator('#audio-elapsed')).toBeVisible()
   const draftId=await expect.poll(()=>page.evaluate(async()=>{
     const m=await import('/src/features/media/application/recording-encrypted-journal.ts')
     const d=(await m.listEncryptedRecordingDrafts())[0]
@@ -263,6 +264,7 @@ test('P2 #206 separate live tab cannot steal recording, closed writer permits ex
     await peer.goto('/camera')
     await expect(peer.getByRole('button',{name:'Сделать снимок'}))
       .toBeEnabled({timeout:30_000})
+    await peer.getByTestId('camera-open-settings').click()
     const card=peer.getByTestId('camera-encrypted-draft-'+id)
     await expect(card).toBeVisible({timeout:20_000})
     await expect(card).toContainText('Возможна незавершённая запись')

@@ -17,12 +17,16 @@ export type BrowserReturnContext={
   filter:CatalogFilter
   sort:CatalogSort
   view:CatalogView
+  treeExpanded?:readonly string[]
   search:string
+  searchOpen?:boolean
   searchFolderScope:'current'|'selected'|'all'
   // Volatile folder reference for the explicit searched folder, never an ACL.
   searchSelectedFolder?:string|null
   archiveTab:'all'|'archive'
   primarySection?:'all'|'personal'|'assignments'
+  // Opaque assignment ID used only to restore the already-authorized visual filter.
+  assignmentId?:string
   // Order of already-visible, authorized opaque catalog keys, not decrypted data.
   fileKeys:string[]
 }
@@ -36,10 +40,12 @@ export function captureBrowserReturnContext(context:BrowserReturnContext):void{
   if(keys.length>10000||new Set(keys).size!==keys.length
     ||!keys.includes(context.fileKey)||names.length>300
     ||names.some(name=>typeof name!=='string'||name.length<1
-      ||name.length>80||/[\\/\u0000-\u001f\u007f]/.test(name))){
+      ||name.length>(context.assignmentId?120:80)
+      ||(context.assignmentId?/[\u0000-\u001f\u007f]/:/[\\/\u0000-\u001f\u007f]/).test(name))){
     source=null;armed=false;return
   }
   source={...context,fileKeys:[...keys],
+    ...(context.treeExpanded?{treeExpanded:[...context.treeExpanded]}:{}),
     ...(context.folderNames?{folderNames:[...context.folderNames]}:{})}
   armed=false
 }
@@ -74,6 +80,16 @@ export function peekOriginPager(
     next:parseNeighbor(source.fileKeys[index+1]),
     position:index+1,total:source.fileKeys.length,
   }
+}
+/** Bounded thumbnail window of the exact same pager. No authorization is
+ * implied; the Viewer resolves each candidate with its normal readers. */
+export function peekOriginWindow(accountId:string,deviceId:string,currentKey:string):OriginNeighbor[]|null{
+  if(!source||source.accountId!==accountId||source.deviceId!==deviceId)return null
+  const index=source.fileKeys.indexOf(currentKey)
+  if(index<0)return null
+  const start=Math.max(0,Math.min(index-3,source.fileKeys.length-7))
+  return source.fileKeys.slice(start,start+7).map(parseNeighbor)
+    .filter((row):row is OriginNeighbor=>row!==null)
 }
 /** Browser v3 → File Viewer 1.0 shows the actual locally decrypted
  * folder path. No private string is returned for other identities or files

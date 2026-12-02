@@ -3,6 +3,7 @@ import {activeSession,requireSession,reauthenticate} from '../../identity/applic
 import {jsonApi} from '../../identity/infrastructure/api'
 import {importSigner,importSpki,sign,verify} from '../../identity/infrastructure/crypto'
 import {sha} from '../../local-storage/infrastructure/cipher'
+import {assignmentEditScopes,requireAssignmentEditing} from '../../assignments/application/assignment-edit-guard'
 import {listLocalMedia} from './media-outbox'
 
 const enc=new TextEncoder()
@@ -193,6 +194,7 @@ export async function queueMediaRevision(
     ||newMediaId===rootMediaId||newMediaId===history.headMediaId
     ||versions.some(x=>x.mediaId===newMediaId))
     throw Error('media_revision.unsuitable_media')
+  await requireAssignmentEditing(assignmentEditScopes(root,head,next))
   const [rootHash,headHash,nextHash]=await Promise.all([
     hash(JSON.stringify(root.contract)),
     hash(JSON.stringify(head.contract)),

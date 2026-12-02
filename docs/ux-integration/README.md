@@ -18,9 +18,12 @@ This directory maps the **original, unmodified PB2 PR #56 UX specifications now 
 
 ## Source precedence
 
+**Current visual entry point:** [UX source status](UX-SOURCE-STATUS.md) → [Native UI 2026-12-01](NATIVE-UI-20261201.md) → [six exact prototypes](native-20261201/). Historical catalog and shell must not override them. 
+
 - Latest *explicit* owner decision; source reference must be recorded before overriding a document.
 - [PB3 requirements](../../ts.md), for product scope, security and phase gates.
-- [PB2 #56 accepted UX catalog](../ux/README.md), each screen's `README.md`, and [unified Shell](../ux/UI-SHELL-CONTRACT.md) for approved visual behavior.
+- [Native UI 2026-12-01](NATIVE-UI-20261201.md) and its exact prototypes govern approved replacement screens and shared visual primitives.
+- [PB2 #56 historical catalog](../ux/README.md), each screen's `README.md`, and [historical Shell](../ux/UI-SHELL-CONTRACT.md) preserve functional contracts and visual evidence for screens not superseded; see the current status registry.
 - Corresponding **accepted standalone** and source `index.html`/`style.css`/`app.js` for observable prototype details. A demo action never certifies runtime behavior.
 - PB3 runtime at the pinned parent revision for **implementation facts only**, not for deciding what the design should have been.
 
@@ -43,3 +46,9 @@ A future implementation PR must cite at least one edge ID (e.g. N-07) and journe
 - For security-related flows verify *real* ACL, tokens, Local-First persistence and failed/expired/revoked states; do not accept screenshots or demo fixtures as proof.
 
 **Scope of this PR:** investigation, traceability and future test contracts only. No backend/frontend changes, source reformatting, merge to main, or claims of a completed visual/browser/device audit.
+
+## Owner-approved visual revision — 2026-12-01
+
+[Native UI](NATIVE-UI-20261201.md) supersedes the historical visual rules for the six approved screens. The exact PB2 source tree remains immutable; functional, security and local-first contracts are retained.
+
+Результаты проверки кода, ограничения по ролям и актуальные снимки экранов собраны в [приёмке Native UX от 02.12.2026](../audits/PB3-FINAL-INTEGRATION-ACCEPTANCE-20261202.md).

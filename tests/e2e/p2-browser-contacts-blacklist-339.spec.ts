@@ -1,5 +1,4 @@
 import {exchangeReady} from './support/browser-ui'
-import {browserControl} from './support/browser-ui'
 import { test, expect } from '@playwright/test'
 
 test('P2 #339: two real trusted peers, encrypted local block, refilter after alias and Team picker',async({browser})=>{
@@ -20,7 +19,8 @@ test('P2 #339: two real trusted peers, encrypted local block, refilter after ali
   }
   async function confirmAndAdd(id:string,alias:string):Promise<void>{
     await A.getByTestId('contacts-lookup-id').fill(id)
-    await A.getByRole('button',{name:'Проверить ключ'}).click()
+    await A.getByRole('button',{name:'Найти контакт'}).click()
+    await A.getByRole('button',{name:'Добавить в контакты'}).click()
     await expect(A.getByTestId('contacts-fingerprint')).toBeVisible({timeout:20000})
     await A.getByTestId('contacts-fingerprint-ack').check()
     await A.getByRole('button',{name:'Подтвердить отпечаток'}).click()
@@ -36,7 +36,7 @@ test('P2 #339: two real trusted peers, encrypted local block, refilter after ali
     await C.goto('/browser')
     await exchangeReady(B)
     await exchangeReady(C)
-    await A.goto('/contacts')
+    await A.goto('/contacts?tab=contacts')
     await expect(A.getByTestId('contacts-blacklist-toggle')).toBeEnabled()
     await expect(A.locator('.shell-header').getByTestId('contacts-blacklist-toggle')).toBeVisible()
     await expect(A.getByTestId('contacts-blacklist-toggle')).toHaveCount(1)
@@ -44,14 +44,12 @@ test('P2 #339: two real trusted peers, encrypted local block, refilter after ali
     await confirmAndAdd(idC,'Allowed recipient')
 
     // Local-only block; it MUST NOT pretend an existing signed server grant is revoked.
-    await A.getByTestId('contacts-row-'+idB).getByRole('button',{name:'Карточка'}).click()
-    A.once('dialog',dialog=>void dialog.accept())
+    await A.getByTestId('contacts-row-'+idB).click()
     await A.getByTestId('contacts-local-block').click()
+    await A.getByRole('button',{name:'Заблокировать',exact:true}).click()
     await expect(A.getByTestId('contacts-row-'+idB)).toHaveCount(0)
     await expect(A.getByTestId('contacts-row-'+idC)).toBeVisible()
     await A.getByTestId('contacts-blacklist-toggle').click()
-    await expect(A.getByTestId('contacts-local-blacklist'))
-      .toContainText('Ранее выданные серверные разрешения')
     await expect(A.getByTestId('blocked-row-'+idB)).toBeVisible()
 
     const encrypted=await A.evaluate(async()=>{
@@ -76,7 +74,8 @@ test('P2 #339: two real trusted peers, encrypted local block, refilter after ali
 
     // Regression in original #304: this save used to reload the full unfiltered
     // contacts list, resurrecting the blocked recipient and invite option.
-    await A.getByTestId('contacts-row-'+idC).getByRole('button',{name:'Карточка'}).click()
+    await A.getByRole('button',{name:'Назад к контактам'}).click()
+    await A.getByTestId('contacts-row-'+idC).click()
     await A.getByLabel('Локальное имя').last().fill('Allowed after refresh')
     await A.getByRole('button',{name:'Сохранить имя'}).click()
     await expect(A.getByTestId('contacts-row-'+idC)).toContainText('Allowed after refresh')
@@ -104,27 +103,23 @@ test('P2 #339: two real trusted peers, encrypted local block, refilter after ali
     await expect(A.getByTestId('messages-picker-'+idB)).toHaveCount(0)
 
     await A.goto('/contacts')
-    await A.getByRole('button',{name:/^Команды \(/}).click()
+    await A.getByRole('tab',{name:/^Команды \(/}).click()
     await A.getByRole('button',{name:'Создать команду'}).click()
     await A.getByTestId('team-name').fill('P2 339 safe invite choice')
     await A.getByLabel('Описание').first().fill('Private team; block must not invite')
     await A.getByTestId('team-create-submit').click()
-    await expect(A.getByText('В облаке',{exact:false}))
-      .toBeVisible({timeout:30000})
-    await A.getByTestId('team-member-selector')
-      .selectOption({label:'P2 339 safe invite choice'})
+    await expect(A.getByTestId('team-profile')).toBeVisible()
     await A.getByRole('button',{name:'Добавить участника'}).click()
     const choices=await A.getByTestId('team-invite-contact')
-      .locator('option').allTextContents()
+      .getByRole('button').allTextContents()
     expect(choices.join('|')).toContain('Allowed after refresh')
     expect(choices.join('|')).not.toContain('Blocked recipient')
 
     // Reload and offline refresh preserve only the unblocked local view.
-    await A.goto('/contacts')
+    await A.goto('/contacts?tab=contacts')
     await expect(A.getByTestId('contacts-row-'+idB)).toHaveCount(0)
     await expect(A.getByTestId('contacts-row-'+idC)).toContainText('Allowed after refresh')
     await ctxA.setOffline(true)
-    await browserControl(A,'Обновить')
     await expect(A.getByTestId('contacts-row-'+idB)).toHaveCount(0)
     await expect(A.getByTestId('contacts-row-'+idC)).toBeVisible()
   }finally{

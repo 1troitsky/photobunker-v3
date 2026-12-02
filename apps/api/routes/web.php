@@ -27,10 +27,18 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/api/healthz', static fn()=>response()->json(['status'=>'ok']));
-// Distinct safe, encrypted personal-photo publication, not original media grants.
+// Authenticated metadata feed; encrypted local persistence precedes device ACK.
+Route::prefix('notifications/v1')->middleware('throttle:pb3-notifications')->group(function(){
+    Route::get('/events',[\App\Http\Controllers\NotificationEventsController::class,'index']);
+    Route::get('/events/{eventId}/target',[\App\Http\Controllers\NotificationEventsController::class,'target'])->whereUuid('eventId');
+    Route::post('/ack',[\App\Http\Controllers\NotificationEventsController::class,'acknowledge']);
+});
+// Safe encrypted photo publication with signed field policies and explicit grants.
 Route::prefix('public-cards/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::post('/reserve',[\App\Http\Controllers\PublicCardController::class,'reserve']);
     Route::get('/source/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'sourceInfo'])->whereUuid('id');
+    Route::get('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'showPolicy'])->whereUuid('id');
+    Route::post('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'savePolicy'])->whereUuid('id');
     Route::get('/owned/{id}',[\App\Http\Controllers\PublicCardController::class,'showOwned'])->whereUuid('id');
     Route::put('/owned/{id}/payload',[\App\Http\Controllers\PublicCardController::class,'upload'])->whereUuid('id');
     Route::post('/owned/{id}/revoke',[\App\Http\Controllers\PublicCardController::class,'revoke'])->whereUuid('id');
@@ -66,6 +74,7 @@ Route::prefix('identity/v2')->middleware('throttle:pb3-identity')->group(functio
 });
 
 Route::prefix('photos/v1')->middleware('throttle:pb3-photos')->group(function(){
+    Route::match(['GET','POST'],'/{id}/details',[\App\Http\Controllers\PrivateContentRevisionController::class,'photo'])->whereUuid('id');
     Route::get('/',[PhotoSyncController::class,'index']);
     Route::post('/reserve',[PhotoSyncController::class,'reserve']);
     Route::put('/{photoId}/objects/{assetId}',[PhotoSyncController::class,'upload'])
@@ -87,6 +96,7 @@ Route::prefix('media/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::get('/',[MediaV1Controller::class,'index']);
     Route::post('/reserve',[MediaV1Controller::class,'reserve']);
     Route::post('/revisions',[MediaRevisionController::class,'create']);
+    Route::post('/replacement-receipts',[AssignmentMediaSubmissionController::class,'replacementReceipts']);
     Route::get('/{rootMediaId}/revisions',[MediaRevisionController::class,'index'])
         ->whereUuid('rootMediaId');
     Route::put('/{mediaId}/chunks/{chunkId}',[MediaV1Controller::class,'upload'])
@@ -128,6 +138,8 @@ Route::prefix('media-shares/v1')->middleware('throttle:pb3-media')->group(functi
         ->whereUuid('grantId');
     Route::get('/grants/{grantId}/chunks/{chunkId}',[MediaGrantController::class,'read'])
         ->whereUuid('grantId')->whereUuid('chunkId');
+    Route::get('/grants/{grantId}/review',[MediaGrantController::class,'showReview'])->whereUuid('grantId');
+    Route::post('/grants/{grantId}/review',[MediaGrantController::class,'review'])->whereUuid('grantId');
     Route::post('/grants/{grantId}/revoke',[MediaGrantController::class,'revoke'])
         ->whereUuid('grantId');
 });
@@ -159,7 +171,10 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
 
 Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(function(){
     Route::get('/',[AssignmentV1Controller::class,'index']);
+    Route::get('/{assignmentId}/editor',[AssignmentV1Controller::class,'editor'])
+        ->whereUuid('assignmentId')->name('assignments.editor');
     Route::get('/usage',[AssignmentV1Controller::class,'usage']);
+    Route::get('/capabilities',[AssignmentV1Controller::class,'capabilities']);
     Route::post('/',[AssignmentV1Controller::class,'create']);
     Route::get('/invites/received',[AssignmentV1Controller::class,'inbox']);
     Route::post('/{assignmentId}/state',[AssignmentV1Controller::class,'changeState'])->whereUuid('assignmentId');
@@ -173,22 +188,30 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
     Route::post('/{assignmentId}/private',[AssignmentV1Controller::class,'changePrivateText'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/private-history',[AssignmentV1Controller::class,'privateTextHistory'])->whereUuid('assignmentId');
     Route::get('/invites/removals',[AssignmentV1Controller::class,'removalNotices']);
+    Route::get('/{assignmentId}/grant-membership',[AssignmentV1Controller::class,'grantMembership'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/participants',[AssignmentV1Controller::class,'participants'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/invites',[AssignmentV1Controller::class,'invite'])->whereUuid('assignmentId');
+    Route::post('/{assignmentId}/invites/{oldInviteId}/reinvite',[AssignmentV1Controller::class,'reinvite'])->whereUuid('assignmentId')->whereUuid('oldInviteId');
+    Route::post('/{assignmentId}/invites/{inviteId}/role',[AssignmentV1Controller::class,'changeMemberRole'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/accept',
         [AssignmentV1Controller::class,'accept'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/remove',
         [AssignmentV1Controller::class,'removeMember'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/submissions',[AssignmentV1Controller::class,'submit'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/submissions',[AssignmentV1Controller::class,'submissions'])->whereUuid('assignmentId');
+    Route::post('/{assignmentId}/owned-media',
+        [AssignmentMediaSubmissionController::class,'registerOwnedCapture'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'create'])->whereUuid('assignmentId');
+    Route::get('/{assignmentId}/report-source/{mediaId}',[AssignmentMediaSubmissionController::class,'reportSource'])->whereUuid('assignmentId')->whereUuid('mediaId');
+    Route::get('/{assignmentId}/media-submissions/{submissionId}/reviews',[AssignmentMediaSubmissionController::class,'reviews'])->whereUuid('assignmentId')->whereUuid('submissionId');
     Route::get('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'index'])->whereUuid('assignmentId');
 });
 
 // P1-27: account-signed, encrypted team create/owner list. No implicit DEK grants.
-Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(function(){
+Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
+    Route::match(['GET','POST'],'/{id}/profile-revision',[\App\Http\Controllers\PrivateContentRevisionController::class,'team'])->whereUuid('id');
     Route::get('/',[TeamV1Controller::class,'index']);
     Route::post('/',[TeamV1Controller::class,'create']);
     Route::get('/{teamId}',[TeamV1Controller::class,'show'])->whereUuid('teamId');
@@ -196,7 +219,7 @@ Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(functio
 
 // P1-28: team DEK invitation and independent recipient-signed consent.
 // New members have zero implied assignment/file rights.
-Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(function(){
+Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
     Route::get('/invites/received',[TeamInvitationController::class,'inbox']);
     Route::post('/{teamId}/invites',[TeamInvitationController::class,'invite'])
         ->whereUuid('teamId');
@@ -210,14 +233,14 @@ Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(functio
 });
 
 // P1-29A: serialized signed membership changes and fail-closed key-epoch quarantine.
-Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(function(){
+Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
     Route::get('/{teamId}/membership-status',[TeamMembershipController::class,'status'])->whereUuid('teamId');
     Route::get('/{teamId}/membership-history',[TeamMembershipController::class,'history'])->whereUuid('teamId');
     Route::post('/{teamId}/membership',[TeamMembershipController::class,'mutate'])->whereUuid('teamId');
 });
 
 // P1-29B: owner-authenticated, signed and atomically roster-bound Team key epochs.
-Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(function(){
+Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
     Route::get('/{teamId}/epoch/owner',[TeamKeyEpochController::class,'owner'])
         ->whereUuid('teamId');
     Route::get('/{teamId}/epoch/member',[TeamKeyEpochController::class,'recipient'])
@@ -229,7 +252,7 @@ Route::prefix('teams/v1')->middleware('throttle:pb3-assignments')->group(functio
 });
 
 // P1-29C: epoch-bound E2EE Team invitation and independent recipient consent.
-Route::prefix('teams/v2')->middleware('throttle:pb3-assignments')->group(function(){
+Route::prefix('teams/v2')->middleware('throttle:pb3-teams')->group(function(){
     Route::get('/invites/received',[TeamEpochInvitationController::class,'inbox']);
     Route::post('/{teamId}/invites',[TeamEpochInvitationController::class,'create'])
         ->whereUuid('teamId');
@@ -259,6 +282,10 @@ Route::prefix('browser/v1/archive')->middleware('throttle:pb3-media')->group(fun
     Route::get('/',[BrowserArchiveController::class,'index']);
     Route::post('/actions',[BrowserArchiveController::class,'mutate']);
     Route::post('/inspect',[BrowserArchiveController::class,'inspect']);
+    Route::get('/target/{kind}/{assetId}',[BrowserArchiveController::class,'target'])
+        ->whereIn('kind',['photo','media'])->whereUuid('assetId');
+    Route::post('/{entryId}/cleanup',[BrowserArchiveController::class,'retryCleanup'])
+        ->whereUuid('entryId');
     Route::get('/preferences',[BrowserArchivePreferencesController::class,'show']);
     Route::post('/preferences',[BrowserArchivePreferencesController::class,'update']);
 });

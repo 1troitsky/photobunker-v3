@@ -36,6 +36,14 @@ test('P2 V55: >4096px / >16.8MP encrypted JPEG preserves native pixels; low-memo
       return {id,size:blob.size,hash:[...new Uint8Array(hash)]}
     })
     await context.setOffline(false)
+    await page.evaluate(async()=>{
+      const media=await import('/src/features/media/application/media-outbox.ts')
+      await media.synchronizeMedia()
+    })
+    await expect.poll(()=>page.evaluate(async id=>{
+      const media=await import('/src/features/media/application/media-outbox.ts')
+      return (await media.listLocalMedia()).find(row=>row.mediaId===id)?.state
+    },original.id),{timeout:30000}).toBe('synced')
     await page.goto('/browser/file/media/'+original.id)
     await page.getByTestId('viewer-action-edit').click()
     const image=page.getByTestId('file-viewer-image')
@@ -52,7 +60,7 @@ test('P2 V55: >4096px / >16.8MP encrypted JPEG preserves native pixels; low-memo
     await page.evaluate(()=>Object.defineProperty(navigator,'deviceMemory',{
       configurable:true,value:2,
     }))
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Рисовать',exact:true}).click()
     await expect(page.getByTestId('file-viewer-crop-error'))
       .toContainText('не будет уменьшено автоматически',{timeout:15000})
     await expect(page.getByTestId('file-viewer-crop-preview')).toHaveCount(0)
@@ -67,21 +75,21 @@ test('P2 V55: >4096px / >16.8MP encrypted JPEG preserves native pixels; low-memo
     await page.evaluate(()=>Object.defineProperty(navigator,'deviceMemory',{
       configurable:true,value:8,
     }))
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Рисовать',exact:true}).click()
     const raster=page.getByTestId('file-viewer-crop-preview')
     await expect(raster).toBeVisible({timeout:90000})
     await expect.poll(()=>raster.evaluate((img:HTMLImageElement)=>({
       width:img.naturalWidth,height:img.naturalHeight,
     })),{timeout:90000}).toEqual({width:5200,height:3400})
 
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Маски',exact:true}).click()
     await page.getByTestId('file-viewer-add-blackout').click()
     await page.getByTestId('file-viewer-blackout-width').fill('50')
     await page.getByTestId('file-viewer-blackout-height').fill('50')
     await expect(page.locator('.file-viewer-photo-blackout-layer'))
       .toHaveCount(1)
-    await page.getByTestId('file-viewer-save-crop').click()
-    await expect(page.getByTestId('file-viewer-crop-status'))
-      .toContainText('зашифрована в очереди Browser',{timeout:90000})
+    await page.getByTestId('editor-shell-save').click()
+    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+original.id+'$'),{timeout:90000})
 
     // This is decrypted ciphertext from the genuine Local-First AES-GCM
     // pipeline, not a screenshot or an untrusted filename/DOM assertion.

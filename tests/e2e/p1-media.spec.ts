@@ -1,19 +1,5 @@
-import {openMediaExchange} from './helpers/browser-import'
-import {openImportTools} from './helpers/browser-import'
-import {openImportPanel,sendImportedMedia} from './helpers/browser-import'
-import {browserHeader} from './support/browser-ui'
-import {test,expect,type Page} from '@playwright/test'
-
-// Browser v3 keeps the Local-First encrypted uploader and E2EE receiver
-// mounted inside its approved Header-triggered bottom sheet. The old
-// always-visible form was deliberately removed. Tests must exercise the real
-// user entry point without weakening any encrypted server/recipient checks.
-async function openImportSheet(page:Page){
-  await browserHeader(page,'upload')
-  const sheet=page.getByTestId('browser-import-sheet')
-  await expect(sheet).toBeVisible()
-  return sheet
-}
+import {chooseEncryptedFile,openImportPanel,openImportSheet,openImportTools,openMediaExchange,sendImportedMedia} from './helpers/browser-import'
+import {test,expect} from '@playwright/test'
 
 test('P1-10: offline E2EE video/audio import → 1 MiB Garage chunks → independent recovered owner decrypt',async({browser})=>{
   test.setTimeout(140000)
@@ -38,13 +24,12 @@ test('P1-10: offline E2EE video/audio import → 1 MiB Garage chunks → indepen
     // BEFORE any media data is read, encrypted or added to IndexedDB.
     await primary.setOffline(true)
     const length=1024*1024+317
-    await openImportSheet(panel.getByTestId('media-import-file').page())
-await panel.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(panel.getByTestId('media-import-file'),{
       name:'SECRET-CLOUD-ONLY-VIDEO.webm',mimeType:'video/webm',
       buffer:Buffer.alloc(length,0x43),
     })
-    await expect(panel.getByText(/Файл зашифрован и сохранён/)).toBeVisible()
-    await expect(panel.locator('.photo-row').first()).toContainText('queued')
+    await A.getByTestId('browser-tab-personal').click()
+    await expect(A.getByTestId(/^browser-row-media:/)).toHaveAttribute('data-sync-state','queued')
     const local=await A.evaluate(async()=>{
       const m=await import('/src/features/media/application/media-outbox.ts')
       const [r]=await m.listLocalMedia()
@@ -138,8 +123,7 @@ await panel.getByTestId('media-import-file').setInputFiles({
     // camera permissions or auto-writing the OS gallery.
     await A.goto('/browser')
     const again=await openImportPanel(A)
-    await openImportSheet(again.getByTestId('media-import-file').page())
-await again.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(again.getByTestId('media-import-file'),{
       name:'SENSITIVE-VOICE.wav',mimeType:'audio/wav',
       buffer:Buffer.alloc(4096,0x5a),
     })
@@ -188,8 +172,7 @@ test('P1-11: two independently verified accounts exchange 1-key E2EE audio grant
     })
     await owner.goto('/browser')
     const ownerPanel=await openImportPanel(owner)
-    await openImportSheet(ownerPanel.getByTestId('media-import-file').page())
-await ownerPanel.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(ownerPanel.getByTestId('media-import-file'),{
       name:'SENSITIVE-RECIPIENT-AUDIO.wav',mimeType:'audio/wav',
       buffer:Buffer.alloc(16427,0x5e),
     })

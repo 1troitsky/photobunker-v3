@@ -5,7 +5,7 @@ export type ScheduleEditorDraft={
   startsAt:string;endsAt:string
   blockBeforeStart:boolean;blockAfterEnd:boolean
 }
-function localDatetime(value:number):string{
+export function localDatetime(value:number):string{
   const d=new Date(value)
   const pad=(n:number)=>String(n).padStart(2,'0')
   return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())

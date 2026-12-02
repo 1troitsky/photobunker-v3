@@ -1,0 +1,54 @@
+{
+  "runtime": "local production build, Chromium headless, one new test account, performance.now() around visible UI actions",
+  "timings": {
+    "welcome": 134
+  },
+  "samples": [
+    {
+      "assignments": 114,
+      "browser": 41
+    },
+    {
+      "assignments": 207,
+      "browser": 43
+    },
+    {
+      "assignments": 212,
+      "browser": 38
+    },
+    {
+      "assignments": 207,
+      "browser": 44
+    },
+    {
+      "assignments": 208,
+      "browser": 39
+    }
+  ],
+  "widths": [
+    {
+      "width": 320,
+      "content": 320
+    },
+    {
+      "width": 375,
+      "content": 375
+    },
+    {
+      "width": 390,
+      "content": 390
+    },
+    {
+      "width": 430,
+      "content": 430
+    },
+    {
+      "width": 768,
+      "content": 768
+    },
+    {
+      "width": 1280,
+      "content": 1280
+    }
+  ]
+}

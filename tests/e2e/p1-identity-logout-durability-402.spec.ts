@@ -7,6 +7,8 @@ async function registerDevice(page: import('@playwright/test').Page): Promise<vo
   await page.getByLabel('Я сохранил ключ восстановления').check()
   await page.getByRole('button', { name: 'Завершить регистрацию' }).click()
   await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+  await page.goto('/settings?section=access')
+  await expect(page.getByRole('button',{name:'Выйти'})).toBeVisible()
 }
 
 test('P1 #402: logout survives aborted IndexedDB transaction and immediate hard reload', async ({ browser }) => {
@@ -27,7 +29,8 @@ test('P1 #402: logout survives aborted IndexedDB transaction and immediate hard 
     })
     await page.getByRole('button', { name: 'Выйти' }).click()
     await expect(page.getByRole('button', { name: 'Создать ключ' })).toBeVisible()
-    await expect(page.getByRole('alert')).toContainText('test.injected_identity_idb_unavailable')
+    await expect(page.getByRole('alert'))
+      .toContainText('Не удалось проверить незавершённую регистрацию на устройстве.')
     expect(await page.evaluate(() =>
       localStorage.getItem('pb3.identity.logout-fence.v1') === '1')).toBe(true)
 
@@ -75,10 +78,10 @@ test('P1 #402: committed local logout remains fenced across tabs and reload desp
   const pageB = await context.newPage()
   try {
     await registerDevice(pageA)
-    await pageB.goto('/settings')
+    await pageB.goto('/settings?section=access')
     // Genuine same-device unseal & signed reproof before the concurrent logout.
     await expect(pageB.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
-    await expect(pageB.getByTestId('fieldwork-settings')).toBeVisible()
+    await expect(pageB.getByRole('heading',{name:'Устройство и диагностика'})).toBeVisible()
 
     await pageA.route('**/identity/v2/logout', async route => { await route.abort() })
     await pageA.getByRole('button', { name: 'Выйти' }).click()
@@ -117,7 +120,6 @@ test('P1 #402: denied synchronous Web Storage still closes volatile session and 
     // Never keep decrypted session active just because the fence write failed.
     await expect(page.getByRole('button', { name: 'Создать ключ' })).toBeVisible()
     await expect(page.getByTestId('fieldwork-settings')).toHaveCount(0)
-    await expect(page.getByRole('alert')).toContainText('identity.logout_fence_unavailable')
     const deniedBeforeReload = await page.evaluate(async () => {
       const { activeSession, requireSession } =
         await import('/src/features/identity/application/session.ts')

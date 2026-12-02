@@ -6,7 +6,8 @@ import type { LaunchPage, AppearanceStorage } from './appearance-preferences'
 export type Theme = 'dark' | 'light' | 'system'
 export type Accent = 'green' | 'gray' | 'amber' | 'coral'
 export type TextSize = 'small' | 'normal' | 'large'
-export type Language = 'ru' | 'en'
+export type Language = 'auto' | 'ru' | 'en'
+export type ResolvedLanguage='ru'|'en'
 
 export interface VisualPreferences {
   readonly theme: Theme
@@ -16,7 +17,7 @@ export interface VisualPreferences {
 }
 
 export const defaultVisual: VisualPreferences = Object.freeze({
-  theme:'dark',accent:'green',size:'normal',language:'ru',
+  theme:'system',accent:'green',size:'normal',language:'auto',
 })
 export const accentColors: Readonly<Record<Accent,string>> = {
   green:'#1ed760', gray:'#a2aba3', amber:'#e7bb65', coral:'#ef9381',
@@ -25,7 +26,7 @@ export const visualChoices = {
   theme:['dark','light','system'],
   accent:['green','gray','amber','coral'],
   size:['small','normal','large'],
-  language:['ru','en'],
+  language:['auto','en','ru'],
 } as const
 
 function deviceStorage():AppearanceStorage|null{
@@ -59,6 +60,14 @@ export function readVisual(storage:AppearanceStorage|null=deviceStorage()):Visua
 export const savedVisual = shallowRef<VisualPreferences>(readVisual())
 export const displayedVisual = shallowRef<VisualPreferences>({...savedVisual.value})
 
+export function resolveLanguage(language:Language,languages:readonly string[]=typeof navigator==='undefined'?[]:(navigator.languages?.length?navigator.languages:[navigator.language])):ResolvedLanguage{
+  if(language!=='auto')return language
+  // Respect the ordered system language preferences. English is the fallback.
+  for(const value of languages){const code=value.toLowerCase().split(/[-_]/)[0];if(code==='en'||code==='ru')return code}
+  return 'en'
+}
+export const displayedLanguage=shallowRef<ResolvedLanguage>(resolveLanguage(displayedVisual.value.language))
+
 function resolveScheme(v:VisualPreferences):'dark'|'light' {
   if(v.theme!=='system')return v.theme
   try{return window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}
@@ -69,15 +78,14 @@ function apply(v:VisualPreferences):void{
   const root=document.documentElement
   const scheme=resolveScheme(v)
   root.dataset.uiScheme=scheme
-  root.lang=v.language
-  root.style.setProperty('--accent',accentColors[v.accent])
+  const language=resolveLanguage(v.language)
+  displayedLanguage.value=language
+  root.lang=language
+  root.dataset.uiAccent=v.accent
   root.style.setProperty('--ui-text-scale',v.size==='small'?'0.92':v.size==='large'?'1.12':'1')
-  // System colors are only design tokens: never invert/alter real camera or ciphertext media.
-  root.style.setProperty('--background',scheme==='light'?'#f5f6f4':'#121212')
-  root.style.setProperty('--header',scheme==='light'?'#eaeeeb':'#181818')
-  root.style.setProperty('--surface',scheme==='light'?'#ffffff':'#202020')
-  root.style.setProperty('--outline',scheme==='light'?'#ced6d0':'#303030')
-  root.style.color=scheme==='light'?'#1a231b':'#f3f3f3'
+  // All UI colors come from semantic CSS tokens, not per-screen inline
+  // styles. Never use image inversion, filters or pixel transforms.
+
 }
 export function previewVisual(raw:unknown):boolean{
   const next=validateVisual(raw)
@@ -95,6 +103,7 @@ export function initializeVisualAppearance():void{
   restoreVisual()
   if(initialized||typeof window==='undefined'||!window.matchMedia)return
   initialized=true
+  window.addEventListener('languagechange',()=>{if(displayedVisual.value.language==='auto')apply(displayedVisual.value)})
   window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',()=>{
     if(displayedVisual.value.theme==='system')apply(displayedVisual.value)
   })

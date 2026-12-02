@@ -1,3 +1,4 @@
+import {signedImportAllowed} from '../domain/assignment-import-policy'
 import { activeSession,requireSession } from '../../identity/application/session'
 import { digest,hex,importSpki,verify } from '../../identity/infrastructure/crypto'
 import { readLocalMedia,listLocalMedia } from '../../media/application/media-outbox'
@@ -48,6 +49,7 @@ export async function preflightAssignmentMediaGrant(
     ||!['photo','video','audio'].includes(media.mediaType)
     ||!signedAllowedAssignmentMedia(policy).includes(media.mediaType))
     throw Error('assignment.media_not_allowed')
+  if(!media.capture&&!signedImportAllowed(policy))throw Error('assignment.import_disabled')
   const {metadata}=await readLocalMedia(mediaId)
   if(activeSession.value!==session)throw Error('identity.changed')
   const fields=prepareMediaPrivateFields(metadata,metadata.createdAt)

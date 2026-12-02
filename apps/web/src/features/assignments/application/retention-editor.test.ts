@@ -28,7 +28,7 @@ describe('P1-21 signed logical retention; contributor originals remain independe
     })
     expect(retentionDraftFromListing(root)).toEqual({
       filesEnabled:false,filesDate:'',
-      assignmentEnabled:false,assignmentDate:'',
+      assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
     })
     expect(assignmentFilesOpenAt(root,Date.now())).toBe(true)
     expect(validAssignmentRetention({
@@ -53,6 +53,10 @@ describe('P1-21 signed logical retention; contributor originals remain independe
     const draft=retentionDraftFromListing(row)
     expect(buildEditorRetention(draft,signedAssignmentRetention(row),null,now))
       .toEqual(value)
+    expect(buildEditorRetention({...draft,deleteOriginals:true},value,null,now))
+      .toEqual({...value,deleteOriginals:true})
+    expect(()=>buildEditorRetention({...draft,assignmentEnabled:false,deleteOriginals:true},value,null,now))
+      .toThrow('assignment.retention_invalid_deadline')
     expect(assignmentFilesOpenAt(row,value.filesAccessUntil!-1)).toBe(true)
     expect(assignmentFilesOpenAt(row,value.filesAccessUntil!)).toBe(false)
     expect(assignmentOpenAt(row,value.filesAccessUntil!)).toBe(true)

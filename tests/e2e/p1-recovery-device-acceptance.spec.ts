@@ -43,7 +43,6 @@ test('P1 #199: Recovery Key A→B trusted device, real ciphertext, reload and of
       key=a.key
       await A.goto('/browser')
       const picker=A.getByTestId('media-import-file')
-      await expect(picker).toBeEnabled({timeout:30000})
       await chooseEncryptedFile(picker,{
         name:filename,mimeType:'audio/wav',buffer:Buffer.alloc(expectedLen,expectedByte),
       })

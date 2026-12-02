@@ -61,19 +61,24 @@ export function attachMediaRetryCoordinator(): () => void {
       // genuine retry state and racing signed fault boundaries. Yield there;
       // Camera and all other routes have no MediaImportPanel owner.
       const path = typeof window === 'undefined' ? '' : window.location?.pathname ?? ''
-      if (path === '/browser' || path.startsWith('/browser/')) {
-        consecutivePending = 0
+      const browserRoot=path==='/browser'
+      const viewer=path.startsWith('/browser/file/')
+      if(browserRoot||(path.startsWith('/browser/')&&!viewer)){
+        consecutivePending=0
         return
       }
-      const before = await listLocalMedia()
-      if (disposed || activeSession.value !== session) return
-      if (before.some(row => row.state === 'queued' || row.state === 'retry')) {
-        await flushMediaOutbox()
-      }
+      const before=await listLocalMedia()
+      if(disposed||activeSession.value!==session)return
+      // The dedicated Viewer does not mount the Browser import panel.
+      // A signed edit may still need association ACK after ciphertext upload.
+      const pending=(row:typeof before[number])=>row.state!=='conflict'
+        &&(row.state==='queued'||row.state==='retry'||row.ownerAssignmentState==='queued'||row.ownerAssignmentState==='retry')
+        &&(!viewer||!!row.assignmentEdit)
+      if(before.some(pending))await flushMediaOutbox()
       if (disposed || activeSession.value !== session) return
       const after = await listLocalMedia()
       if (disposed || activeSession.value !== session) return
-      if (after.some(row => row.state === 'queued' || row.state === 'retry')) {
+      if(after.some(pending)){
         consecutivePending += 1
         schedule(mediaRetryDelayMs(consecutivePending))
       } else {

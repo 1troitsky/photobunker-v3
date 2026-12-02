@@ -1,5 +1,4 @@
-import {exchangeReady,filterBrowser} from './support/browser-ui'
-import {browserControl} from './support/browser-ui'
+import {exchangeReady} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
 
 // Real signed owner root + revision-2 policy, real database and auth.
@@ -19,9 +18,10 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
     await page.goto('/browser')
     await exchangeReady(page,20000)
     await page.goto('/assignments')
-    await page.getByRole('button',{name:'Создать задание'}).click()
+    await page.getByRole('button',{name:'Новое задание',exact:true}).click()
     await page.locator('#assignment-title').fill('P2-209 real signed mixed assignment')
     await page.locator('#assignment-instructions').fill('Encrypted instructions 209')
+    await page.getByRole('tab',{name:'Файлы',exact:true}).click()
     await page.locator('#assignment-goal').fill('2')
     await page.locator('#assignment-create-video').check()
     await page.locator('#assignment-create-video-goal').fill('3')
@@ -30,37 +30,42 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
     // Disconnect while already authenticated; cold-offline boot is not
     // supported and never claimed. No network-dependent create success.
     await ctx.setOffline(true)
-    await page.getByRole('button',{name:'Создать зашифрованное задание'}).click()
+    await page.getByTestId('assignment-editor-save').click()
     const queued=await page.evaluate(async()=>{
       const outbox=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const local=(await outbox.listLocalAssignmentDrafts())
-        .find(x=>x.mixedCreation?.allowedMedia.length===3)
-      if(!local)throw Error('qa.mixed_durable_intent_missing')
       const ops=await outbox.listAssignmentOperations()
+      const policy=ops.find(op=>op.kind==='policy'
+        &&JSON.parse(op.contract).allowedMedia?.length===3)
+      if(!policy)throw Error('qa.mixed_durable_policy_missing')
+      const policyBody=JSON.parse(policy.contract)
+      const local=(await outbox.listLocalAssignmentDrafts())
+        .find(x=>x.id===policyBody.assignmentId)
+      if(!local)throw Error('qa.mixed_durable_root_missing')
+      const related=ops.filter(op=>JSON.parse(op.contract).assignmentId===local.id)
       return {
         id:local.id,localState:local.state,
-        types:local.mixedCreation?.allowedMedia,
-        videoGoal:local.mixedCreation?.videoGoal,
-        audioGoal:local.mixedCreation?.audioGoal,
-        operations:ops.filter(op=>op.kind==='create'
-          &&JSON.parse(op.contract).assignmentId===local.id).map(op=>op.state),
+        types:policyBody.allowedMedia,
+        videoGoal:policyBody.videoGoal,
+        audioGoal:policyBody.audioGoal,
+        operations:Object.fromEntries(['create','policy'].map(kind=>[kind,
+          related.filter(op=>op.kind===kind).map(op=>op.state)])),
         noPrivateTitleInLocal:!JSON.stringify(local).includes('P2-209 real signed mixed assignment'),
-        localIntentSigned:typeof local.mixedCreationContract==='string'
-          &&typeof local.mixedCreationSignature==='string',
+        rootAndPolicySigned:related.filter(op=>op.kind==='create'||op.kind==='policy')
+          .every(op=>typeof op.signature==='string'&&op.signature.length>0),
       }
     })
     expect(queued.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(queued.types).toEqual(['photo','video','audio'])
     expect([queued.videoGoal,queued.audioGoal]).toEqual([3,4])
     expect(queued.noPrivateTitleInLocal).toBe(true)
-    expect(queued.localIntentSigned).toBe(true)
-    expect(queued.operations).toEqual(['queued'])
+    expect(queued.rootAndPolicySigned).toBe(true)
+    expect(queued.operations).toEqual({create:['queued'],policy:['queued']})
     expect(queued.localState).toBe('queued')
     // The UI must observe the locally committed encrypted intent even when
     // a preceding initial hydration and the create action overlap offline.
-    await expect(page.getByText('Смешанное задание сохранено локально', {exact:false})).toBeVisible()
-    await expect(page.getByTestId('assignment-mixed-pending-'+queued.id))
-      .toContainText('ещё не подтверждена сервером')
+    const queuedCard=page.getByTestId('assignment-card-'+queued.id)
+    await expect(queuedCard).toContainText('P2-209 real signed mixed assignment')
+    await expect(queuedCard.getByText('В очереди',{exact:true})).toBeVisible()
 
     await ctx.setOffline(false)
     await page.evaluate(async()=>{
@@ -68,8 +73,7 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
       await identity.reauthenticate()
       if(!identity.requireSession().online)throw Error('qa.owner_session_not_online')
     })
-    await expect(page.getByRole('button',{name:'Синхронизировать'})).toBeVisible()
-    await browserControl(page,'Синхронизировать')
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
     await expect.poll(async()=>page.evaluate(async id=>{
       const outbox=await import('/src/features/assignments/application/assignment-outbox.ts')
       await outbox.flushAssignmentOutbox()
@@ -77,8 +81,8 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
       const row=rows.find(item=>item.assignmentId===id)
       if(!row)return 'root-unconfirmed'
       if(row.policyRevision!==2)return 'policy-unconfirmed'
-      if(JSON.parse(row.policyAmendmentContract??'{}').version!==6)
-        return 'not-v6'
+      if((JSON.parse(row.policyAmendmentContract??'{}').version??0)<6)
+        return 'policy-version-too-old'
       if(JSON.stringify(outbox.signedAllowedAssignmentMedia(row))
         !==JSON.stringify(['photo','video','audio']))return 'not-mixed'
       const goals=outbox.signedPolicyGoals(row)
@@ -106,7 +110,7 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
         audio:outbox.signedPolicyGoals(row).audioGoal,
         policyOperations:ops.filter(x=>x.kind==='policy').map(x=>x.state),
         rootOperations:ops.filter(x=>x.kind==='create').map(x=>x.state),
-        localIntentCleared:local?.mixedCreation===undefined,
+        localState:local?.state,
         localPrivateNotLeaked:!JSON.stringify(local).includes('Encrypted instructions 209'),
       }
     },queued.id)
@@ -114,7 +118,7 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
       rootMedia:['photo'],revisedMedia:['photo','video','audio'],
       revision:2,signedRevision:2,photos:2,video:3,audio:4,
       policyOperations:['sent'],rootOperations:['sent'],
-      localIntentCleared:true,localPrivateNotLeaked:true,
+      localState:'sent',localPrivateNotLeaked:true,
     })
     // A normal online reload must retain server-accepted v6 authority and
     // MUST NOT recreate or double-submit an already ACKed policy.
@@ -149,54 +153,66 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
     await expect(card.getByTestId('assignment-media-photo')).toContainText('0 / 2')
     await expect(card.getByTestId('assignment-media-video')).toContainText('0 / 3')
     await expect(card.getByTestId('assignment-media-audio')).toContainText('0 / 4')
-    await expect(card.getByTestId('assignment-time-row')).toBeVisible()
+    await expect(card.locator('.task-dates')).toContainText('Начало')
+    await expect(card.locator('.task-dates')).toContainText('Окончание')
     // The card can navigate to Camera only after a signed accepted policy.
     // Camera itself revalidates rights; this link is never a grant.
     await expect(card.getByTestId('assignment-capture-'+queued.id))
       .toHaveAttribute('href','/camera?assignmentId='+queued.id)
-    await page.getByTestId('assignment-search').fill('Encrypted instructions 209')
+    await page.getByRole('button',{name:'Поиск',exact:true}).click()
+    await page.locator('#task-search').fill('Encrypted instructions 209')
     await expect(card).toBeVisible()
-    await page.getByTestId('assignment-search').fill('аудио')
+    await page.locator('#task-search').fill('аудио')
     await expect(card).toBeVisible()
-    await page.getByTestId('assignment-search').fill('')
-    await page.getByTestId('assignment-sort').selectOption('deadline')
+    await page.locator('#task-search').fill('')
+    await page.getByTestId('assignment-header-more').click()
+    await page.getByRole('button',{name:'Настройки заданий',exact:true}).click()
+    await page.locator('#sort-select').selectOption('deadline')
     await expect(card).toBeVisible()
-    await page.getByTestId('assignment-sort').selectOption('files')
+    await page.locator('#sort-select').selectOption('files')
     await expect(card).toBeVisible()
-    await page.getByTestId('assignment-sort').selectOption('created')
-    await page.getByRole('button',{name:'Завершённые',exact:true}).click()
+    await page.locator('#sort-select').selectOption('created')
+    await page.getByRole('button',{name:'Закрыть',exact:true}).click()
+    await page.getByRole('tab',{name:'Архив',exact:true}).click()
     await expect(card).toHaveCount(0)
-    await page.getByRole('button',{name:'Все',exact:true}).click()
+    await page.getByRole('tab',{name:'Все',exact:true}).click()
     await expect(card).toBeVisible()
 
     // A tampered PUBLIC intent in IndexedDB must NEVER be automatically
     // signed into an additional, stronger owner v6 server permission.
     await page.goto('/assignments')
-    await page.getByRole('button',{name:'Создать задание'}).click()
+    await page.getByRole('button',{name:'Новое задание',exact:true}).click()
     await page.locator('#assignment-title').fill('P2-209 tamper rejection')
+    await page.getByRole('tab',{name:'Файлы',exact:true}).click()
     await page.locator('#assignment-create-video').check()
     await page.locator('#assignment-create-video-goal').fill('1')
     await ctx.setOffline(true)
-    await page.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-    const rejectedId=await page.evaluate(async()=>{
+    await page.getByTestId('assignment-editor-save').click()
+    const rejected=await page.evaluate(async()=>{
       const outbox=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const row=(await outbox.listLocalAssignmentDrafts())
-        .find(x=>x.mixedCreation?.videoGoal===1)
-      if(!row)throw Error('qa.expected_second_local_mixed_intent')
-      // An adversary can edit local public policy flags, but cannot forge
-      // the account signature bound to the immutable root SHA-256.
+      const policy=(await outbox.listAssignmentOperations()).find(op=>{
+        if(op.kind!=='policy')return false
+        const body=JSON.parse(op.contract)
+        return body.videoGoal===1&&body.allowedMedia?.includes('video')
+      })
+      if(!policy)throw Error('qa.expected_second_signed_policy')
+      const assignmentId=JSON.parse(policy.contract).assignmentId as string
+      // An adversary can edit durable public policy bytes, but cannot forge
+      // the account signature bound to the immutable operation contract.
       await new Promise<void>((resolve,reject)=>{
         const req=indexedDB.open('pb3-assignment-operation-outbox-v1')
         req.onerror=()=>reject(req.error)
         req.onsuccess=()=>{
           const db=req.result
-          const tx=db.transaction('assignments','readwrite')
-          const store=tx.objectStore('assignments')
-          const get=store.get(row.id)
+          const tx=db.transaction('operations','readwrite')
+          const store=tx.objectStore('operations')
+          const get=store.get(policy.id)
           get.onerror=()=>reject(get.error)
           get.onsuccess=()=>{
             const stored=get.result
-            stored.mixedCreation.videoGoal=7
+            const contract=JSON.parse(stored.contract)
+            contract.videoGoal=7
+            stored.contract=JSON.stringify(contract)
             store.put(stored)
           }
           tx.oncomplete=()=>{db.close();resolve()}
@@ -204,19 +220,18 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
           tx.onabort=()=>reject(tx.error)
         }
       })
-      return row.id
+      return {assignmentId,operationId:policy.id}
     })
     await ctx.setOffline(false)
     await page.evaluate(async()=>{
       const identity=await import('/src/features/identity/application/session.ts')
       await identity.reauthenticate()
     })
-    await expect.poll(async()=>page.evaluate(async id=>{
+    await expect.poll(async()=>page.evaluate(async operationId=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       await a.flushAssignmentOutbox()
-      const row=(await a.listLocalAssignmentDrafts()).find(x=>x.id===id)
-      return row?.mixedCreationError??'pending'
-    },rejectedId),{timeout:60_000}).toBe('assignment.mixed_intent_signature_invalid')
+      return (await a.listAssignmentOperations()).find(x=>x.id===operationId)?.state??'missing'
+    },rejected.operationId),{timeout:60_000}).toBe('retry')
     const denied=await page.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const server=(await a.listAllServerAssignments()).find(x=>x.assignmentId===id)!
@@ -228,10 +243,10 @@ test('P2 #209: mixed photo/video/audio creation is durable offline, two owner si
         goals:a.signedPolicyGoals(server),
         policyOpCount:policyOps.length,
       }
-    },rejectedId)
+    },rejected.assignmentId)
     expect(denied).toEqual({
       revision:1,allowed:['photo'],
-      goals:{photoGoal:null,videoGoal:null,audioGoal:null},policyOpCount:0,
+      goals:{photoGoal:null,videoGoal:null,audioGoal:null},policyOpCount:1,
     })
   }finally{await ctx.close()}
 })

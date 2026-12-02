@@ -19,7 +19,12 @@ final class Finalization
         // S3 independent readback is mandatory; HEAD/size alone is insufficient.
         foreach($objects as $o)
             abort_unless($this->sync->verify($o->id,(int)$o->bytes,$o->sha256),503);
-        return DB::transaction(function()use($account,$photoId,$objects){
+        $contract=json_decode($p->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $capture=($contract['version']??null)===2?($contract['capture']??null):null;
+        $assignmentId=($capture['ownerAccountId']??null)===$account->id?($capture['assignmentId']??null):null;
+        return DB::transaction(function()use($account,$photoId,$objects,$assignmentId){
+            $assignment=is_string($assignmentId)?DB::table('assignment_records_v1')->where('id',$assignmentId)
+                ->where('owner_account_id',$account->id)->lockForUpdate()->first():null;
             $p=DB::table('photo_records')->where('id',$photoId)->lockForUpdate()->first();
             abort_unless($p&&$p->account_id===$account->id,404);
             abort_if($p->state==='deleting'||$p->expires_at<=PhotoSync::nowMs(),410);
@@ -30,6 +35,7 @@ final class Finalization
             DB::table('photo_records')->where('id',$photoId)->update([
                 'state'=>'active','receipt'=>json_encode($receipt,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),
                 'updated_at'=>now(),
+                ...($assignment?['file_number'=>\App\Assignments\AssignmentFileNumber::allocate($assignment->id)]:[]),
             ]);
             DB::table('photo_objects')->where('photo_id',$photoId)->update(['state'=>'active','updated_at'=>now()]);
             DB::table('storage_locations')->whereIn('asset_id',$current->pluck('id')->all())->update(['state'=>'active','updated_at'=>now()]);

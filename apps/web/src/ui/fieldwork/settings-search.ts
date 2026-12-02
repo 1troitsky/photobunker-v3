@@ -1,3 +1,5 @@
+import {englishText} from './ui-language'
+
 /**
  * Search index for the approved Fieldwork Settings UX.
  *
@@ -221,7 +223,9 @@ export function searchSettings(input: string): SettingsSearchEntry[] {
   if (input.length > 200) return []
   return settingsSearchEntries.filter(entry => {
     const corpus = [
-      entry.label, entry.group, entry.description, ...entry.keywords,
+      entry.label, entry.group, entry.description,
+      englishText(entry.label), englishText(entry.group), englishText(entry.description),
+      ...entry.keywords,
     ].join(' ').toLocaleLowerCase()
     return tokens.every(token => corpus.includes(token))
   })

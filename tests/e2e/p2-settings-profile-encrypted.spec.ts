@@ -19,7 +19,7 @@ test('P2 profile: real Key-Only identity, AES-GCM local profile, reload and no p
   await expect(page).toHaveURL(/\/settings\/profile$/)
   await expect(page.locator('.profile-top-clean')).toBeVisible()
   await expect(page.locator('.profile-content-block.about-block')).toBeVisible()
-  await expect(page.getByText('PRIVATE PROFILE ALIAS')).toBeVisible()
+  await expect(page.getByText('@alias-123')).toBeVisible()
   await expect(page.getByText('SECRET_PROFILE_ABOUT_TEST')).toBeVisible()
   const record=await page.evaluate(async()=>{
     return new Promise<string>((resolve,reject)=>{
@@ -36,7 +36,7 @@ test('P2 profile: real Key-Only identity, AES-GCM local profile, reload and no p
   for(const plaintext of ['PRIVATE PROFILE ALIAS','SECRET_PROFILE_ABOUT_TEST','alias-123','cardVisibility'])
     expect(record).not.toContain(plaintext)
   await page.reload()
-  await expect(page.getByText('PRIVATE PROFILE ALIAS')).toBeVisible({timeout:30000})
+  await expect(page.getByText('@alias-123')).toBeVisible({timeout:30000})
   await page.goto('/settings')
   await page.getByTestId('settings-own-profile').click()
   await expect(page.getByText('SECRET_PROFILE_ABOUT_TEST')).toBeVisible()

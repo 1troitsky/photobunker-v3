@@ -131,6 +131,11 @@ test('P2 Data & Storage: real encrypted offline queue, server usage and logout p
 
     await page.getByRole('navigation', { name: 'Главная навигация' })
       .getByRole('link', { name: 'Настройки' }).click()
+    await page.goto('/settings?section=access')
+    // The deliberate reserve failure above correctly marks the session
+    // offline. Reconnect through the real UI before asserting remote logout.
+    await page.getByRole('button', { name: 'Проверить сессию' }).click()
+    await expect(page.getByText('Подтверждённая сессия')).toBeVisible()
     const signedOut=page.waitForResponse(r=>r.url().endsWith('/identity/v2/logout')&&r.request().method()==='POST')
     await page.getByRole('button', { name: 'Выйти' }).click()
     expect((await signedOut).status()).toBe(200)

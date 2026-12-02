@@ -1,0 +1,36 @@
+/* Shared UI palette. Status colors and photographic pixels are independent
+ * from the chosen accent. All surfaces inherit these tokens, including portals. */
+:root{
+  color-scheme:dark;
+  --ui-bg:#121212;--ui-header:#181818;--ui-surface:#202020;--ui-control:#292929;
+  --ui-raised:#333;--ui-hover:#3b3b3b;--ui-border:#373737;--ui-border-strong:#555;
+  --ui-text:#f3f3f3;--ui-secondary:#d0d0d0;--ui-muted:#a5a5a5;--ui-subtle:#858585;
+  --ui-accent-fill:#1ed760;--ui-accent-text:#48e17b;--ui-accent-on:#101810;
+  --ui-success:#55d980;--ui-warning:#e7bb65;--ui-danger:#ef9381;
+  --ui-media-bg:#090909;--ui-media-ink:#fff;
+}
+:root[data-ui-scheme="light"]{
+  color-scheme:light;
+  --ui-bg:#f5f5f5;--ui-header:#fafafa;--ui-surface:#fff;--ui-control:#eee;
+  --ui-raised:#e7e7e7;--ui-hover:#dcdcdc;--ui-border:#d5d5d5;--ui-border-strong:#a3a3a3;
+  --ui-text:#202020;--ui-secondary:#393939;--ui-muted:#5e5e5e;--ui-subtle:#717171;
+  --ui-accent-fill:#1ed760;--ui-accent-text:#087835;--ui-accent-on:#101810;
+  --ui-success:#087835;--ui-warning:#845800;--ui-danger:#ae302b;
+}
+:root[data-ui-accent="gray"]{--ui-accent-fill:#a2aba3;--ui-accent-text:#c0c8c1}
+:root[data-ui-accent="amber"]{--ui-accent-fill:#e7bb65;--ui-accent-text:#edc77f}
+:root[data-ui-accent="coral"]{--ui-accent-fill:#ef9381;--ui-accent-text:#ffaf9f}
+:root[data-ui-scheme="light"][data-ui-accent="gray"]{--ui-accent-text:#4b5550}
+:root[data-ui-scheme="light"][data-ui-accent="amber"]{--ui-accent-text:#855700}
+:root[data-ui-scheme="light"][data-ui-accent="coral"]{--ui-accent-text:#a43528}
+:root{
+  --accent:var(--ui-accent-fill);
+  --background:var(--ui-bg);--header:var(--ui-header);--surface:var(--ui-surface);--outline:var(--ui-border);
+  --ui-accent-soft:color-mix(in srgb,var(--ui-accent-fill) 16%,var(--ui-surface));
+  --ui-accent-border:color-mix(in srgb,var(--ui-accent-fill) 50%,var(--ui-border));
+  --ui-accent-hover:color-mix(in srgb,var(--ui-accent-fill) 23%,var(--ui-surface));
+  --ui-overlay:rgb(0 0 0 / 60%);
+  color:var(--ui-text);background:var(--ui-bg);
+}
+:root input[type="checkbox"],:root input[type="radio"],:root input[type="range"],:root progress{accent-color:var(--ui-accent-fill)}
+:root a:focus-visible{outline-color:var(--ui-accent-text)}

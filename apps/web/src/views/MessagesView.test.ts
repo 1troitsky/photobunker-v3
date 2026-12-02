@@ -9,8 +9,10 @@ const mocks=vi.hoisted(()=>({
   routeGuard:null as null|(()=>Promise<boolean>),
 }))
 vi.mock('vue-router',()=>({
-  useRoute:()=>({query:{}}),
-  onBeforeRouteLeave:(guard:()=>Promise<boolean>)=>{mocks.routeGuard=guard},
+  useRoute:()=>({path:'/messages',fullPath:'/messages',query:{}}),
+  onBeforeRouteLeave:(guard:(to:{path:string;fullPath:string},from:{path:string;fullPath:string})=>Promise<boolean>)=>{
+    mocks.routeGuard=()=>guard({path:'/settings',fullPath:'/settings'},{path:'/messages',fullPath:'/messages'})
+  },
 }))
 vi.mock('../features/people/application/contact-book',()=>({
   listConfirmedContacts:mocks.contacts,

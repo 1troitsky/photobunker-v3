@@ -1,6 +1,6 @@
 import {openImportSheet} from './helpers/browser-import'
 import {sendImportedMedia} from './helpers/browser-import'
-import {browserControl,browserHeader,exchangeReady} from './support/browser-ui'
+import {browserHeader,exchangeReady} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
 
 // P2 integration QA, not a substitute for physical native iOS/Android.
@@ -8,7 +8,7 @@ import {test,expect} from '@playwright/test'
 // MediaFile/DEK grants, PostgreSQL18 and Garage. Never mock server receipts.
 test.use({trace:'off',screenshot:'off',video:'off'})
 
-test('P2 pre-main: mixed creation v6 → signed A/B invitation → AV E2EE grants → server progress',async({browser})=>{
+test('P2 pre-main: mixed creation v8 → signed A/B invitation → AV E2EE grants → server progress',async({browser})=>{
   test.setTimeout(300_000)
   const ownerCtx=await browser.newContext()
   const contributorCtx=await browser.newContext()
@@ -59,7 +59,6 @@ test('P2 pre-main: mixed creation v6 → signed A/B invitation → AV E2EE grant
     await browserHeader(B,'upload')
     await expect(B.getByTestId('browser-import-sheet')).toBeVisible()
     const uploader=B.getByTestId('browser-import-sheet')
-      .locator('.media-import-p1')
     for(const [mime,name,fill] of [
       ['audio/wav','A-B-SIGNED-ASSIGNMENT-209.wav',0x42],
       ['video/webm','A-B-SIGNED-ASSIGNMENT-209.webm',0x58],
@@ -69,10 +68,10 @@ test('P2 pre-main: mixed creation v6 → signed A/B invitation → AV E2EE grant
       // the whole test budget and mask the primary failure in cleanup.
       await test.step('B signed encrypted media upload '+mime,async()=>{
         console.log('PB3_AV_E2E stage=media_upload_start kind='+mime)
+        await openImportSheet(uploader.getByTestId('media-import-file').page())
         await expect(uploader.getByTestId('media-import-file'))
           .toBeEnabled({timeout:30_000})
-        await openImportSheet(uploader.getByTestId('media-import-file').page())
-await uploader.getByTestId('media-import-file').setInputFiles({
+        await uploader.getByTestId('media-import-file').setInputFiles({
           name,mimeType:mime,buffer:Buffer.alloc(2048,fill),
         })
         await sendImportedMedia(uploader.page())
@@ -91,20 +90,28 @@ await uploader.getByTestId('media-import-file').setInputFiles({
 
     await A.goto('/assignments')
     await waitForVerifiedResume(A,owner)
-    await A.getByRole('button',{name:'Создать задание'}).click()
+    await A.getByRole('button',{name:'Новое задание'}).click()
     await A.locator('#assignment-title').fill('P2 integrated signed AV handoff')
     await A.locator('#assignment-instructions').fill('Private encrypted owner briefing')
+    await A.getByRole('tab',{name:'Файлы',exact:true}).click()
     await A.locator('#assignment-create-video').check()
     await A.locator('#assignment-create-video-goal').fill('2')
     await A.locator('#assignment-create-audio').check()
     await A.locator('#assignment-create-audio-goal').fill('1')
-    await A.getByRole('button',{name:'Создать зашифрованное задание'}).click()
+    await A.getByRole('button',{name:'Создать задание'}).click()
     const assignmentId=await A.evaluate(async()=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const row=(await a.listLocalAssignmentDrafts()).find(x=>
-        x.mixedCreation?.videoGoal===2&&x.mixedCreation?.audioGoal===1)
-      if(!row)throw Error('qa.mixed_intent_not_durable')
-      return row.id
+      const policy=(await a.listAssignmentOperations()).find(op=>{
+        if(op.kind!=='policy')return false
+        const contract=JSON.parse(op.contract)
+        return contract.videoGoal===2&&contract.audioGoal===1
+          &&JSON.stringify(contract.allowedMedia)===JSON.stringify(['photo','video','audio'])
+      })
+      if(!policy)throw Error('qa.mixed_policy_not_durable')
+      const id=JSON.parse(policy.contract).assignmentId as string
+      const row=(await a.listLocalAssignmentDrafts()).find(x=>x.id===id)
+      if(!row)throw Error('qa.mixed_root_not_durable')
+      return id
     })
     await expect.poll(()=>A.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
@@ -122,7 +129,7 @@ await uploader.getByTestId('media-import-file').setInputFiles({
       })
     },assignmentId),{timeout:70_000}).toBe(JSON.stringify({
       root:['photo'],policy:['photo','video','audio'],
-      version:6,video:2,audio:1,
+      version:8,video:2,audio:1,
     }))
     console.log('PB3_AV_E2E stage=mixed_assignment_signed')
 
@@ -135,13 +142,15 @@ await uploader.getByTestId('media-import-file').setInputFiles({
     })
     await expect(A.getByTestId('fieldwork-assignment-editor')).toBeVisible()
     await A.getByRole('tab',{name:'Участники'}).click()
-    await A.locator('#editor-recipient-id').fill(recipientId)
-    await A.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
-    await A.getByLabel('Я независимо сверил отпечаток').check()
-    await A.getByRole('button',{name:'Подтвердить ключ'}).click()
+    await A.getByRole('button',{name:/Добавить участника/}).click()
+    const inviteSheet=A.getByRole('dialog',{name:'Добавить участника'})
+    await inviteSheet.locator('#editor-recipient-id').fill(recipientId)
+    await inviteSheet.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
+    await inviteSheet.getByLabel('Я независимо сверил отпечаток').check()
+    await inviteSheet.getByRole('button',{name:'Подтвердить ключ'}).click()
     await expect(A.getByText('Отпечаток независимо подтверждён на этом устройстве.'))
       .toBeVisible()
-    await A.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
+    await inviteSheet.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
     await expect(A.getByText(/Подписанное приглашение в очереди:/))
       .toBeVisible({timeout:20_000})
     await A.evaluate(async()=>{
@@ -156,7 +165,6 @@ await uploader.getByTestId('media-import-file').setInputFiles({
       const identity=await import('/src/features/identity/application/session.ts')
       await identity.reauthenticate()
     })
-    await browserControl(B,'Обновить')
     await expect(B.getByText('Приглашения',{exact:true})).toBeVisible()
     await B.getByRole('button',{name:'Ключ владельца'}).click()
     await B.getByLabel('Я сверил отпечаток владельца').check()
@@ -177,7 +185,6 @@ await uploader.getByTestId('media-import-file').setInputFiles({
       return matches.at(-1)?.state??'not-queued'
     },assignmentId),{timeout:45_000}).toBe('sent')
     console.log('PB3_AV_E2E stage=contributor_accept_sent')
-    await browserControl(B,'Обновить')
     // Recipient B may see only a *fresh* independently verified owner
     // policy once the acceptance is actually acknowledged by the server.
     await expect.poll(()=>B.evaluate(async({id,owner})=>{
@@ -195,7 +202,9 @@ await uploader.getByTestId('media-import-file').setInputFiles({
     })
     console.log('PB3_AV_E2E stage=contributor_policy_verified')
 
-    await B.getByRole('button',{name:'Открыть',exact:true}).first().click()
+    await B.getByTestId('assignment-card-'+assignmentId).locator('.task-title').click()
+    await B.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await B.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     await B.getByRole('button',{name:'Проверить ключ владельца'}).click()
     await expect(B.getByText('Владелец подтверждён')).toBeVisible()
     B.on('dialog',d=>d.accept())

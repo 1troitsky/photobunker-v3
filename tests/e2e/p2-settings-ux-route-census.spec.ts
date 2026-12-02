@@ -19,7 +19,7 @@ test('Accepted Fieldwork routes: one real account, one Shell, no missing pages',
   await page.goto('/settings')
 
   const routes=[
-    ['/assignments','assignment-monthly-usage'],
+    ['/assignments','assignments-page'],
     ['/browser','browser-v3'],
     ['/camera','camera-mode-tabs'],
     ['/contacts','contacts-teams'],
@@ -41,10 +41,7 @@ test('Accepted Fieldwork routes: one real account, one Shell, no missing pages',
     await page.goto(path)
     await expect(page.locator('.shell-header'),path).toHaveCount(1)
     await expect(page.locator('.shell-dock'),path).toHaveCount(1)
-    // The assignments landing page renders before the authenticated monthly
-    // quota reply; route smoke must not mistake network latency for missing UI.
-    const pageSurface=path==='/assignments'
-      ?page.locator('.assignments-p1'):page.getByTestId(testId)
+    const pageSurface=page.getByTestId(testId)
     await expect(pageSurface,path).toBeVisible({timeout:30000})
     await expect(page.locator('body'),path).not.toContainText('Internal Server Error')
     expect(page.url(),path).toContain(path.split('?')[0]!)
@@ -69,14 +66,14 @@ test('Mobile Fieldwork Shell has one header and dock across primary sections',as
 })
 
 
-test('Owner-approved header icons never grow into framed cards or overflow the 64px Shell',async({page})=>{
+test('Owner-approved Native header controls keep their 50px geometry without overflow',async({page})=>{
   test.setTimeout(90000)
   for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
     await page.setViewportSize(viewport)
     for(const path of ['/notifications','/settings','/contacts']){
       await page.goto(path)
       const header=page.locator('.shell-header')
-      await expect(header,path).toHaveCSS('height','64px')
+      await expect(header,path).toHaveCSS('height','72px')
       const buttons=header.locator('.shell-header-actions button')
       await expect(buttons.first(),path).toBeVisible()
       const sizes=await buttons.evaluateAll(items=>items.map(button=>{
@@ -88,11 +85,11 @@ test('Owner-approved header icons never grow into framed cards or overflow the 6
       }))
       expect(sizes.length,path).toBeGreaterThan(0)
       for(const size of sizes){
-        expect(size.width,path).toBe(36)
-        expect(size.height,path).toBe(36)
-        expect(size.border,path).toBe('0px')
-        expect(size.iconWidth,path).toBe(20)
-        expect(size.iconHeight,path).toBe(20)
+        expect(size.width,path).toBe(50)
+        expect(size.height,path).toBe(50)
+        expect(size.border,path).toBe('1px')
+        expect(size.iconWidth,path).toBe(27)
+        expect(size.iconHeight,path).toBe(27)
       }
       const clipped=await header.evaluate(el=>el.scrollWidth>el.clientWidth)
       expect(clipped,path+' '+viewport.width).toBe(false)

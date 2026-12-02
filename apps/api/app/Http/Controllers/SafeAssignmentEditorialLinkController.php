@@ -283,6 +283,7 @@ final class SafeAssignmentEditorialLinkController extends Controller
             // relabel a submission by a distinct account as "owner editorial".
             $a=$this->ownerAssignment($c['assignmentId'],$owner,true);
             abort_unless($a->state==='active',410);
+            \App\Assignments\AssignmentFileAccess::requireEdit($a);
             [$source,$safe]=$this->mediaFiles($c,$owner,true);
             abort_unless($c['assignmentRootHash']===$a->contract_hash
                 &&$c['expiresAt']<=min($source->expires_at,

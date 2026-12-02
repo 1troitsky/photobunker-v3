@@ -49,6 +49,17 @@ describe('P1-04 assignment envelope and recipient DEK',()=>{
     expect(await openRecipientAssignment(recipient.privateKey,ctx,sealed,envelope))
       .toMatchObject({title:'Photo assignment'})
     await expect(openRecipientAssignment(other.privateKey,ctx,sealed,envelope)).rejects.toThrow()
+    await expect(openRecipientAssignment(recipient.privateKey,{...ctx,role:'viewer'},sealed,envelope)).rejects.toThrow()
+    const viewer=await wrapAssignmentForRecipient(owner,assignmentId,envelope,
+      {...invite,role:'viewer'},await exportECDHPublic(recipient.publicKey))
+    expect(await openRecipientAssignment(recipient.privateKey,{...ctx,role:'viewer'},viewer,envelope))
+      .toMatchObject({title:'Photo assignment'})
+    await expect(openRecipientAssignment(recipient.privateKey,ctx,viewer,envelope)).rejects.toThrow()
+    const curator=await wrapAssignmentForRecipient(owner,assignmentId,envelope,
+      {...invite,role:'curator'},await exportECDHPublic(recipient.publicKey))
+    expect(await openRecipientAssignment(recipient.privateKey,{...ctx,role:'curator'},curator,envelope))
+      .toMatchObject({title:'Photo assignment'})
+    await expect(openRecipientAssignment(recipient.privateKey,{...ctx,role:'viewer'},curator,envelope)).rejects.toThrow()
     await expect(openRecipientAssignment(recipient.privateKey,
       {...ctx,recipientAccountId:ownerId},sealed,envelope)).rejects.toThrow()
     await expect(openRecipientAssignment(recipient.privateKey,
@@ -100,6 +111,26 @@ describe('P1-19 unchanged DEK preserves accepted E2EE recipients across private 
     await expect(openRecipientAssignment(recipient.privateKey,ctx,invite,rotated))
       .rejects.toThrow()
     await expect(openOwnerAssignment(owner,inviteId,original,revised)).rejects.toThrow()
+  })
+})
+
+describe('Encrypted portable assignment camera presets',()=>{
+  it('preserves the original DEK, validates bounds and keeps settings private',async()=>{
+    const owner=(await freshPackage(ownerId)).pkg
+    const root=await sealAssignment(owner,assignmentId,{version:1,title:'Existing',instructions:''})
+    const data={
+      version:4 as const,title:'Existing',instructions:'',
+      photoInstructions:'',videoInstructions:'',audioInstructions:'',teamId:null,
+      cameraPreset:{name:'Private preset',photoAspect:'16:9' as const,photoQuality:'high' as const,
+        videoQuality:'480p' as const,videoAudioEnabled:false,videoMaxSeconds:30,
+        audioMaxSeconds:60,audioTargetBitrate:128000 as const},
+    }
+    const next=await resealOwnerAssignment(owner,assignmentId,root,data)
+    expect(next.wrappedKey).toEqual(root.wrappedKey)
+    expect(JSON.stringify(next)).not.toContain('Private preset')
+    expect(await openOwnerAssignment(owner,assignmentId,root,next)).toEqual(data)
+    await expect(resealOwnerAssignment(owner,assignmentId,root,{...data,cameraPreset:{...data.cameraPreset,videoMaxSeconds:301}}))
+      .rejects.toThrow('assignment.invalid_camera_preset')
   })
 })
 

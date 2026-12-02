@@ -52,22 +52,21 @@ test('P2 #206 real microphone → A encrypted Garage → recovered B cloud WAV t
       .toBeEnabled({timeout:20_000})
     await A.getByTestId('camera-mode-tab-audio').click()
     await A.getByTestId('camera-open-assignment').click()
-    await A.locator('#camera-category').fill('PRIVATE206-REPORT-AUDIO')
+    await A.locator('#camera-category').selectOption('custom')
+    await A.getByTestId('camera-capture-fields').locator('input[maxlength="64"]').fill('PRIVATE206-REPORT-AUDIO')
     await A.locator('#camera-description').fill('PRIVATE206-NO-DERIVATIVE-LEAK')
-    await A.locator('#camera-tags').fill('PRIVATE206-AUDIO-TAG')
     await A.getByTestId('camera-sheet-close').click()
-    await expect(A.getByTestId('camera-start-recording'))
+    await expect(A.getByRole('button',{name:'Начать запись',exact:true}))
       .toBeEnabled({timeout:20_000})
-    await A.getByTestId('camera-start-recording').click()
-    await expect(A.getByTestId('camera-recording-status'))
-      .toBeVisible({timeout:15_000})
+    await A.getByRole('button',{name:'Начать запись',exact:true}).click()
+    await expect(A.locator('#audio-elapsed')).toBeVisible({timeout:15_000})
     await expect.poll(()=>A.evaluate(async()=>{
       const journal=await import('/src/features/media/application/recording-encrypted-journal.ts')
       const row=(await journal.listEncryptedRecordingDrafts())[0]
       return row?.state==='writing'&&row?.chunkCount>0&&row?.plainBytes>128
     }),{timeout:20_000}).toBe(true)
     await A.waitForTimeout(5_600)
-    await A.getByTestId('camera-stop-recording').click()
+    await A.getByRole('button',{name:'Остановить запись',exact:true}).click()
     await expect(A.getByText(/Запись зашифрована и сохранена локально/))
       .toBeVisible({timeout:35_000})
 
@@ -99,7 +98,7 @@ test('P2 #206 real microphone → A encrypted Garage → recovered B cloud WAV t
     expect(source.capture).toBeNull()
     expect(source.category).toBe('PRIVATE206-REPORT-AUDIO')
     expect(source.description).toBe('PRIVATE206-NO-DERIVATIVE-LEAK')
-    expect(source.tags).toEqual(['PRIVATE206-AUDIO-TAG'])
+    expect(source.tags).toEqual([])
     expect(source.scratch).toBe(0)
     expect(source.digest).toMatch(/^[0-9a-f]{64}$/)
 

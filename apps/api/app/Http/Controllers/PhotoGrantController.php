@@ -62,7 +62,9 @@ final class PhotoGrantController extends Controller
     public function create(Request $request) {
         $this->sync->origin($request);
         [$owner]=$this->sync->actor($request);
-        $body=P::exact($request->json()->all(),['contract','signature']);
+        $input=$request->json()->all();
+        $withEpoch=array_key_exists('membershipContract',$input)||array_key_exists('membershipSignature',$input);
+        $body=P::exact($input,['contract','signature',...($withEpoch?['membershipContract','membershipSignature']:[])]);
         abort_unless(is_string($body['contract'])&&is_string($body['signature']),422);
         $grant=$this->contract($body['contract']);
         abort_unless($grant['ownerAccountId']===$owner->id,403);
@@ -107,9 +109,12 @@ final class PhotoGrantController extends Controller
                 return $this->sync->json(['grantId'=>$previous->id,'state'=>'active','unchanged'=>true]);
             }
             if($grant['version']===2){
-                AScope::creation($grant['assignmentId'],$owner->id,
-                    $recipient->id,$grant['expiresAt']);
+                $assignment=AScope::creation($grant['assignmentId'],$owner->id,
+                    $recipient->id,$grant['expiresAt'],'photo');
+                AScope::requirePhotoCapture($assignment,$photo);
             }
+            if($grant['version']===1)\App\Assignments\AssignmentFileAccess::requireUnscopedPhotoSharing($photo);
+            AScope::requireGrantEpoch($grant,$body,$owner);
             DB::table('photo_access_grants')->insert([
                 'id'=>$grant['grantId'],'photo_id'=>$photo->id,'owner_account_id'=>$owner->id,
                 'recipient_account_id'=>$recipient->id,'recipient_key_digest'=>$directory->descriptor_hash,
@@ -178,6 +183,7 @@ final class PhotoGrantController extends Controller
                 'grantId'=>$g->id,'photoId'=>$g->photo_id,
                 'ownerAccountId'=>$g->owner_account_id,
                 'expiresAt'=>(int)$g->expires_at,
+                ...($g->assignment_id===null?[]:['assignmentId'=>$g->assignment_id]),
             ];
         }
         return $this->sync->json([

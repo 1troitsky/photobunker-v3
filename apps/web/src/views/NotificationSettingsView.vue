@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {icons} from '../ui/approved/notifications-icons'
+import {brand} from '../config/brand'
 import { activeSession } from '../features/identity/application/session'
 import {
   defaultNotificationPreferences, readNotificationPreferences,
@@ -44,6 +47,7 @@ const error=ref('')
 const status=ref('')
 type DeliveryCheck=Readonly<{internal:string;system:string;permission:string}>
 const deliveryCheck=ref<DeliveryCheck|null>(null)
+const deliveryDialog=ref<HTMLDialogElement|null>(null)
 const dirty=computed(()=>JSON.stringify(draft.value)!==JSON.stringify(saved.value))
 let version=0
 const choices=[
@@ -85,12 +89,21 @@ function checkDelivery():void{
     permission,
   }
 }
+function openDeliveryCheck():void{
+  if(!activeSession.value)return
+  checkDelivery()
+  deliveryDialog.value?.showModal()
+}
+function closeDeliveryCheck():void{
+  if(deliveryDialog.value?.open)deliveryDialog.value.close()
+}
 function owner():string{
   const s=activeSession.value
   return s?[s.accountId,s.deviceId,s.pkg.akek,s.pkg.revision].join('|'):''
 }
 async function initialize():Promise<void>{
   const token=++version,scope=owner()
+  closeDeliveryCheck()
   error.value='';status.value='';deliveryCheck.value=null;loading.value=true
   // An old account's pending write must not keep the next account's form
   // locked. The old write's finally is fenced by its captured token.
@@ -154,117 +167,61 @@ function cancel():void{
 // same device simply finishes an online proof or loses connectivity.
 watch(owner,()=>{void initialize()})
 watch([()=>route.query.field,loading],()=>{void focusRequestedNotificationField()})
-onMounted(()=>{void initialize()})
+onMounted(()=>{void initialize();checkDelivery()})
 </script>
 
 <template>
-  <section ref="root" class="foundation-content notification-settings"
-    data-testid="notification-settings-page">
-    <header class="settings-heading">
-      <h1>Настройки уведомлений</h1>
-      <p>Какие уведомления показывать в списке на этом устройстве.</p>
-    </header>
-    <div v-if="!activeSession" class="foundation-card">
-      <p>Войдите в аккаунт, чтобы изменить настройки.</p>
+<section ref="root" class="approved-notifications app" data-testid="notification-settings-page"><main class="app-main"><div class="content"><div class="page-wrap"><div class="section-heading"><button class="back-link" type="button" :aria-label="t('Назад')" @click="router.push('/notifications')"><svg viewBox="0 0 24 24" v-html="icons.back"></svg></button><div><h1>{{ t('Настройки уведомлений') }}</h1><p>{{ t('Доставка, категории событий и конфиденциальность') }}</p></div></div><div v-if="!activeSession" class="inbox-empty">{{ t('Войдите в аккаунт, чтобы изменить настройки.') }}</div><div v-else class="settings-stack">
+<section class="group block-wide" id="setting-field-systemPush" tabindex="-1"><h2>{{ t('Доставка уведомлений') }}</h2><div class="panel panel-pad"><div class="notification-check"><div class="notification-check-row"><span>{{ t('В приложении') }}</span><strong>{{ t('Доступны') }}</strong></div><div class="notification-check-row"><span>{{ t('Системные push') }}</span><strong>{{ t('Не подключены') }}</strong></div><div class="notification-check-row"><span>{{ t('Разрешение устройства') }}</span><strong>{{deliveryCheck?.permission?t(deliveryCheck.permission):t('Не проверено')}}</strong></div></div><p>{{ t('Внутренние уведомления работают без системного разрешения.') }}</p><div class="actions-inline"><button class="plain-action" type="button" data-testid="notification-check-delivery" @click="openDeliveryCheck">{{ t('Подробности проверки') }}</button></div></div></section>
+<section v-for="group in [{name:'Задания и команды',ids:['invitations','deadlines']},{name:'Файлы и материалы',ids:['newFiles','reviews','expiry']},{name:'Аккаунт и безопасность',ids:['backups','subscription']}]" :key="group.name" class="group"><h2>{{ t(group.name) }}</h2><div class="panel"><div v-for="choice in choices.filter(c=>group.ids.some(id=>id===c.id))" :key="choice.id" class="notify-row" :id="'setting-field-'+choice.id" tabindex="-1"><span class="notify-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons[group.name==='Задания и команды'?'users':group.name==='Файлы и материалы'?'file':'shield']"></svg></span><div class="notify-copy"><div class="notify-title">{{ t(choice.title) }}</div><div class="notify-subtitle">{{ t(choice.hint) }}</div></div><label class="switch" :aria-label="choice.title"><input type="checkbox" :checked="draft[choice.id]" :data-testid="'notification-setting-'+choice.id" :disabled="saving||loading" @change="update(choice.id,($event.target as HTMLInputElement).checked)"><span class="track"></span></label></div>
+  <div v-if="group.name==='Аккаунт и безопасность'" class="notify-row">
+    <span class="notify-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.shield"></svg></span>
+    <div class="notify-copy"><div class="notify-title">{{ t('События безопасности') }}</div><div class="notify-subtitle">{{ t('Новое устройство или изменение прав доступа') }}</div></div>
+    <small>{{ t('Всегда включены') }}</small>
+  </div>
+</div></section>
+<section class="group"><h2>{{ t('Значок приложения') }}</h2><div class="panel"><div class="notify-row"><span class="notify-icon"><svg viewBox="0 0 24 24" v-html="icons.bell"></svg></span><div class="notify-copy"><div class="notify-title">{{ t('Счётчик новых событий') }}</div><div class="notify-subtitle">{{ t('Внутри приложения') }}</div></div><label class="switch" :aria-label="t('Счётчик новых событий')"><input type="checkbox" :checked="draft.badges" :disabled="saving" data-testid="notification-setting-badges" @change="update('badges',($event.target as HTMLInputElement).checked)"><span class="track"></span></label></div></div><p class="explanation">{{ t('Системный значок зависит от возможностей устройства.') }}</p></section>
+<section class="group"><h2>{{ t('Тихие часы') }}</h2><div class="panel"><div class="notify-row"><span class="notify-icon"><svg viewBox="0 0 24 24" v-html="icons.moon"></svg></span><div class="notify-copy"><div class="notify-title">{{ t('Не показывать обычные индикаторы') }}</div><div class="notify-subtitle">{{ t('Уведомления остаются в приложении') }}</div></div><label class="switch" :aria-label="t('Тихие часы')"><input type="checkbox" :checked="draft.quietEnabled" :disabled="saving" data-testid="notification-setting-quiet-enabled" @change="update('quietEnabled',($event.target as HTMLInputElement).checked)"><span class="track"></span></label></div><div class="time-grid" :class="{disabled:!draft.quietEnabled}"><label>{{ t('С') }} <input type="time" data-testid="notification-setting-quiet-start" :value="clockValue(draft.quietStart)" :disabled="saving||!draft.quietEnabled" @change="changeQuietClock('quietStart',($event.target as HTMLInputElement).value)"></label><label>{{ t('До') }} <input type="time" data-testid="notification-setting-quiet-end" :value="clockValue(draft.quietEnd)" :disabled="saving||!draft.quietEnabled" @change="changeQuietClock('quietEnd',($event.target as HTMLInputElement).value)"></label></div></div><p class="explanation">{{ t('Важные события остаются в приложении.') }}</p></section>
+<section class="group block-wide"><h2>{{ t('Конфиденциальность') }}</h2><div class="policy"><svg viewBox="0 0 24 24" v-html="icons.lock"></svg><div><strong>{{ t('Безопасные тексты системных уведомлений') }}</strong><p>{{ t('Фото, координаты, имена заданий и ключи не передаются в системные уведомления') }} {{brand.name}}.</p></div></div><p class="explanation">{{ t('Системные push пока недоступны.') }}</p><input type="checkbox" disabled hidden data-testid="notification-setting-push"></section>
+</div><p v-if="status" role="status">{{ t(status) }}</p><p v-if="error" role="alert">{{ t(error) }}</p></div></div></main><div class="appearance-actions-fixed"><div class="appearance-actions-inner"><button class="action-button" type="button" @click="cancel">{{ t('Отмена') }}</button><button class="action-button save" type="button" :disabled="saving||loading||!dirty" data-testid="notification-settings-save" @click="save">{{ t('Сохранить') }}</button></div></div>
+<dialog ref="deliveryDialog" class="notification-delivery-dialog" aria-labelledby="notification-delivery-title"
+  @click.self="closeDeliveryCheck">
+  <section class="sheet">
+    <div class="sheet-head">
+      <strong id="notification-delivery-title">{{ t('Поддержка на этом устройстве') }}</strong>
+      <button type="button" :aria-label="t('Закрыть')" autofocus @click="closeDeliveryCheck">✕</button>
     </div>
-    <template v-else>
-      <p v-if="loading" role="status">Открываем зашифрованные настройки…</p>
-      <div v-else class="settings-options">
-        <label v-for="choice in choices" :key="choice.id" class="setting-option">
-          <span><strong>{{choice.title}}</strong><small>{{choice.hint}}</small></span>
-          <input type="checkbox" :checked="draft[choice.id]"
-            :data-testid="'notification-setting-'+choice.id"
-            :disabled="saving" @change="update(choice.id,($event.target as HTMLInputElement).checked)">
-        </label>
-        <div class="setting-option fixed">
-          <span><strong>Изменения заданий</strong><small>Уведомления появятся после подключения подтверждённых событий изменений</small></span>
-          <span>Пока недоступно</span>
-        </div>
-        <label class="setting-option">
-          <span><strong>Тихие часы</strong><small>Скрывать обычные индикаторы на этом устройстве, не скрывая уведомления</small></span>
-          <input type="checkbox" :checked="draft.quietEnabled"
-            data-testid="notification-setting-quiet-enabled" :disabled="saving"
-            @change="update('quietEnabled',($event.target as HTMLInputElement).checked)">
-        </label>
-        <div class="setting-option quiet-hours">
-          <label>
-            <span>Начало</span>
-            <input type="time" data-testid="notification-setting-quiet-start"
-              :value="clockValue(draft.quietStart)" :disabled="saving||!draft.quietEnabled"
-              @change="changeQuietClock('quietStart',($event.target as HTMLInputElement).value)">
-          </label>
-          <label>
-            <span>Окончание</span>
-            <input type="time" data-testid="notification-setting-quiet-end"
-              :value="clockValue(draft.quietEnd)" :disabled="saving||!draft.quietEnabled"
-              @change="changeQuietClock('quietEnd',($event.target as HTMLInputElement).value)">
-          </label>
-        </div>
-        <div class="setting-option fixed">
-          <span><strong>Уведомления безопасности</strong><small>Отзыв устройств и важные изменения доступа всегда видны</small></span>
-          <span>Всегда включены</span>
-        </div>
-        <div class="setting-option fixed">
-          <span><strong>Push-уведомления</strong><small>Подключение push появится после отдельной проверки приватности и доставки</small></span>
-          <input type="checkbox" disabled data-testid="notification-setting-push">
-        </div>
-      </div>
-      <section v-if="!loading" class="notification-delivery-check"
-        aria-label="Проверка доставки" data-testid="notification-delivery-check">
-        <h2>Доставка и разрешения</h2>
-        <button type="button" data-testid="notification-check-delivery"
-          @click="checkDelivery">Проверить доступность</button>
-        <div v-if="deliveryCheck" role="status" data-testid="notification-delivery-status">
-          <p data-testid="notification-internal-status"><strong>Внутренние события.</strong> {{deliveryCheck.internal}}</p>
-          <p data-testid="notification-system-status"><strong>Системные push.</strong> {{deliveryCheck.system}}</p>
-          <p data-testid="notification-permission-status"><strong>Разрешение устройства.</strong> {{deliveryCheck.permission}}</p>
-        </div>
-      </section>
-      <p class="settings-hint">Настройки категорий скрывают записи только в локальном списке. Тихие часы скрывают лишь обычные индикаторы; события безопасности видны всегда. Это не управление OS push. Серверные события продолжают сохраняться; просмотр и доступ к файлам проверяются отдельно. Настройки не синхронизируются между устройствами.</p>
-      <p v-if="status" role="status">{{status}}</p>
-      <p v-if="error" role="alert">{{error}}</p>
-      <div class="settings-actions">
-        <button type="button" @click="cancel">Отмена</button>
-        <button type="button" :disabled="saving||loading||!dirty"
-          data-testid="notification-settings-save" @click="save">Сохранить</button>
-      </div>
-    </template>
+    <div v-if="deliveryCheck" class="sheet-text" data-testid="notification-delivery-status">
+      <p data-testid="notification-internal-status">{{ t(deliveryCheck.internal) }}</p>
+      <p data-testid="notification-system-status">{{ t(deliveryCheck.system) }}</p>
+      <p data-testid="notification-permission-status">{{ t(deliveryCheck.permission) }}</p>
+    </div>
   </section>
+</dialog>
+</section>
 </template>
+<style scoped src="../ui/approved/notifications.css"></style>
 <style scoped>
-/* Keep the accepted Save/Cancel bar attached immediately above the
-   shared Dock while the Shell main (not a nested settings list) scrolls. */
-.notification-settings{max-width:800px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;padding-bottom:0}
-.settings-heading h1{font-size:26px;margin:0}
-.settings-heading p,.settings-hint{color:#aab2aa;font-size:12px;line-height:1.55}
-.settings-options{margin-top:24px;background:var(--surface);border-radius:12px;overflow:hidden}
-.setting-option{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:15px 18px;border-bottom:1px solid var(--outline)}
-.setting-option:last-child{border:0}
-.setting-option span:first-child{display:flex;flex-direction:column;gap:5px}
-.setting-option strong{font-size:13px}
-.setting-option small{color:#aab2aa;font-size:11px}
-.setting-option input{width:18px;height:18px;accent-color:var(--accent)}
-.setting-option.fixed{color:#aab2aa}
-.setting-option.fixed>span:last-child{font-size:11px;white-space:nowrap}
-.quiet-hours{justify-content:flex-start;gap:24px}
-.quiet-hours label{display:flex;align-items:center;gap:10px;font-size:12px}
-.quiet-hours input{width:auto;height:auto;color:inherit;background:transparent;border:1px solid var(--outline);border-radius:5px;padding:5px}
-.notification-delivery-check{margin-top:18px;padding:14px 16px;border:1px solid var(--outline);border-radius:10px}
-.notification-delivery-check h2{font-size:14px;margin:0 0 12px}
-.notification-delivery-check button{min-height:42px;padding:8px 14px;border-radius:8px}
-.notification-delivery-check [role="status"]{font-size:12px;line-height:1.6;color:#c8d1c9}
-.notification-delivery-check [role="status"] p{margin:8px 0}
-.settings-hint{margin:20px 0}
-.settings-actions{
-  position:sticky;bottom:0;z-index:3;flex:0 0 auto;
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
-  margin:24px -16px 0;padding:11px 16px 12px;
-  background:var(--header);border-top:1px solid #373737;
+.notification-delivery-dialog {
+  inset: auto 0 0;
+  width: 100%;
+  max-width: min(100%, 540px);
+  max-height: 73dvh;
+  margin: 0 auto;
+  padding: 0;
+  border:0;
+  border-radius: 12px 12px 0 0;
+  background:transparent;
+  color:inherit;
 }
-.settings-actions button{min-height:42px;border-radius:8px;font-weight:690;font-size:12px}
-.settings-actions button:last-child{background:var(--accent);border-color:var(--accent);color:#102719}
-.settings-actions button:last-child:disabled{background:#334737;color:#87998d;border-color:#334737}
-.settings-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:480px){.setting-option{padding:12px}.setting-option.fixed>span:last-child{white-space:normal;text-align:right}}
-</style>
+.notification-delivery-dialog::backdrop { background:#000b; }
+.notification-delivery-dialog .sheet { max-height: 73dvh; }
 
+.approved-notifications .section-heading h1{font-size:24px}
+.approved-notifications .section-heading p,.approved-notifications .group p,.approved-notifications .notification-check-row{font-size:15px;color:var(--ui-muted)}
+.approved-notifications .group h2{font-size:20px;color:var(--ui-text)}
+.approved-notifications .panel{background:transparent;border-radius:0;border-bottom:1px solid var(--ui-border)}
+.approved-notifications .plain-action{min-height:48px;font-size:16px;border-radius:24px}
+.approved-notifications .back-link{width:44px;height:44px}
+.notification-delivery-dialog{border-radius:30px 30px 0 0}
+</style>

@@ -100,10 +100,10 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseCount('assignment_records_v1',$expectedTotal);
     }
 
-    private function invite():string
+    private function invite(string $role='contributor',string $who='recipient'):string
     {
         $this->as('owner');
-        $recipient=$this->people['recipient'];
+        $recipient=$this->people[$who];
         $directoryHash=str_repeat('a',64);
         DB::table('account_exchange_keys')->insertOrIgnore([
             'account_id'=>$recipient['account'],
@@ -116,7 +116,7 @@ final class AssignmentV1Test extends TestCase
             'version'=>1,'inviteId'=>$id,'assignmentId'=>$this->assignmentId,
             'ownerAccountId'=>$this->people['owner']['account'],
             'recipientAccountId'=>$recipient['account'],
-            'recipientKeyDigest'=>$directoryHash,'role'=>'contributor',
+            'recipientKeyDigest'=>$directoryHash,'role'=>$role,
             'expiresAt'=>now()->addDay()->getTimestampMs(),
             'envelope'=>[
                 'ephemeralSpki'=>$this->people['owner']['spki'],
@@ -133,19 +133,50 @@ final class AssignmentV1Test extends TestCase
         return $id;
     }
 
-    private function accept(string $inviteId):void
+    private function accept(string $inviteId,string $who='recipient'):void
     {
-        $this->as('recipient');
+        $this->as($who);
         $payload=[
             'version'=>1,'action'=>'accept','inviteId'=>$inviteId,
             'assignmentId'=>$this->assignmentId,
-            'recipientAccountId'=>$this->people['recipient']['account'],
+            'recipientAccountId'=>$this->people[$who]['account'],
             'operationId'=>(string)Str::uuid(),
         ];
-        $input=$this->signed('recipient','pb3.assignment-accept.v1',$payload);
+        $input=$this->signed($who,'pb3.assignment-accept.v1',$payload);
         $url='/assignments/v1/'.$this->assignmentId.'/invites/'.$inviteId.'/accept';
         $this->postJson($url,$input)->assertOk()->assertJsonPath('state','accepted');
         $this->postJson($url,$input)->assertOk()->assertJsonPath('unchanged',true);
+    }
+
+    public function test_role_change_requires_new_consent_and_rejects_stale_acceptance():void
+    {
+        $this->createAssignment();$id=$this->invite();$this->accept($id);
+        $i=DB::table('assignment_invites_v1')->where('id',$id)->first();
+        $next=json_decode($i->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $next['role']='viewer';$next['envelope']['iv']=P::encode(random_bytes(12));
+        $signed=$this->signed('owner','pb3.assignment-invite.v1',$next);
+        $change=$this->signed('owner','pb3.assignment-member-role.v1',[
+            'version'=>1,'operationId'=>(string)Str::uuid(),'assignmentId'=>$this->assignmentId,
+            'inviteId'=>$id,'previousInviteHash'=>$i->contract_hash,
+            'inviteContract'=>$signed['contract'],'inviteSignature'=>$signed['signature'],
+        ]);
+        $url='/assignments/v1/'.$this->assignmentId.'/invites/'.$id;
+        $this->as('recipient');$this->postJson($url.'/role',$change)->assertUnauthorized();
+        $this->as('owner');
+        $this->postJson($url.'/role',$change)->assertOk()->assertJsonPath('state','pending');
+        $this->postJson($url.'/role',$change)->assertOk()->assertJsonPath('unchanged',true);
+        $this->as('recipient');
+        $this->postJson($url.'/accept',['contract'=>$i->accepted_contract,'signature'=>$i->accepted_signature])->assertConflict();
+        $consent=$this->signed('recipient','pb3.assignment-accept.v2',[
+            'version'=>2,'action'=>'accept','inviteId'=>$id,'assignmentId'=>$this->assignmentId,
+            'recipientAccountId'=>$i->recipient_account_id,'operationId'=>(string)Str::uuid(),
+            'inviteContractHash'=>hash('sha256',$signed['contract']),
+        ]);
+        $this->postJson($url.'/accept',$consent)->assertOk()->assertJsonPath('state','accepted');
+        $this->postJson($url.'/accept',$consent)->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role','viewer');
+        $asset=$this->mediaAndGrant('photo');
+        $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',$this->signedP2PhotoSubmit($asset))->assertForbidden();
     }
 
     public function test_p2_owner_signed_member_removal_is_immutable_replayable_and_closes_live_membership():void
@@ -236,6 +267,76 @@ final class AssignmentV1Test extends TestCase
             [...$payload,'operationId'=>(string)Str::uuid()]);
         $this->postJson($url,$fork)->assertConflict();
         $this->assertDatabaseCount('assignment_member_removals_v1',1);
+    }
+
+    public function test_reinvitation_requires_fresh_consent_and_closes_old_scoped_grants():void
+    {
+        $this->createAssignment();$oldId=$this->invite();$this->accept($oldId);
+        $a='/assignments/v1/'.$this->assignmentId;
+        $old=DB::table('assignment_invites_v1')->where('id',$oldId)->first();
+        $scoped=$this->signedP2PhotoGrantFixture();
+        $independent=$this->mediaAndGrant('photo');
+        $this->as('owner');
+        $remove=$this->signed('owner','pb3.assignment-member-remove.v1',[
+            'version'=>1,'action'=>'remove','operationId'=>(string)Str::uuid(),
+            'assignmentId'=>$this->assignmentId,'inviteId'=>$oldId,
+            'ownerAccountId'=>$old->owner_account_id,'recipientAccountId'=>$old->recipient_account_id,
+        ]);
+        $this->postJson($a.'/invites/'.$oldId.'/remove',$remove)->assertOk();
+        $new=json_decode($old->contract_json,true);$newId=(string)Str::uuid();
+        $new['inviteId']=$newId;$new['role']='contributor';$new['envelope']['iv']=P::encode(random_bytes(12));
+        $invite=$this->signed('owner','pb3.assignment-invite.v1',$new);
+        $payload=['version'=>1,'operationId'=>(string)Str::uuid(),'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$old->owner_account_id,'recipientAccountId'=>$old->recipient_account_id,
+            'previousInviteId'=>$oldId,'previousRemovalHash'=>hash('sha256',$remove['contract']),
+            'newInviteId'=>$newId,'inviteContract'=>$invite['contract'],'inviteSignature'=>$invite['signature']];
+        $proof=$this->signed('owner','pb3.assignment-reinvite.v1',$payload);
+        $url=$a.'/invites/'.$oldId.'/reinvite';
+        $this->postJson($a.'/invites',$invite)->assertConflict();
+        $this->postJson($url,$this->signed('owner','pb3.assignment-reinvite.v1',[...$payload,'previousRemovalHash'=>str_repeat('f',64)]))->assertConflict();
+        $this->as('recipient');$this->postJson($url,$proof)->assertUnauthorized();
+        $this->as('owner');$this->postJson($url,$proof)->assertCreated()->assertJsonPath('inviteId',$newId);
+        $this->postJson($url,$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$scoped['grantId'],'state'=>'revoked']);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$independent['grantId'],'state'=>'active']);
+        $this->as('recipient');
+        $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
+        $this->getJson('/assignments/v1/invites/received')->assertJsonPath('items.0.inviteId',$newId)
+            ->assertJsonPath('items.0.reinviteChain.0.contract',$proof['contract']);
+        $this->postJson($a.'/invites/'.$oldId.'/accept',['contract'=>$old->accepted_contract,'signature'=>$old->accepted_signature])->assertConflict();
+        $consent=['version'=>1,'action'=>'accept','inviteId'=>$newId,'assignmentId'=>$this->assignmentId,
+            'recipientAccountId'=>$old->recipient_account_id,'operationId'=>(string)Str::uuid()];
+        $this->postJson($a.'/invites/'.$newId.'/accept',$this->signed('recipient','pb3.assignment-accept.v1',$consent))->assertConflict();
+        $consent['version']=2;$consent['inviteContractHash']=hash('sha256',$invite['contract']);
+        $this->postJson($a.'/invites/'.$newId.'/accept',$this->signed('recipient','pb3.assignment-accept.v2',$consent))->assertOk();
+        $this->getJson('/assignments/v1')->assertJsonCount(1,'items');
+        $this->getJson('/assignments/v1/invites/removals')->assertJsonPath('items.0.inviteId',$oldId);
+        $this->as('owner');$this->postJson($a.'/invites/'.$oldId.'/remove',$remove)->assertOk();
+        $this->assertDatabaseHas('assignment_invites_v1',['id'=>$newId,'state'=>'accepted']);
+        $this->assertDatabaseHas('assignment_invites_v1',['id'=>$oldId,'state'=>'removed']);
+        $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$scoped['grantId'],'state'=>'revoked']);
+        // A signed grant never admitted during the old epoch must NOT
+        // become valid merely because the same contributor has rejoined.
+        $this->as('recipient');
+        $oldGrant=DB::table('media_recipient_grants_v1')->where('id',$scoped['grantId'])->first();
+        $g=json_decode($oldGrant->contract_json,true);$g['grantId']=(string)Str::uuid();
+        $grant=$this->signed('recipient','pb3.media-grant.v2',$g);
+        $grantUrl='/media-shares/v1/grants';
+        DB::table('account_exchange_keys')->insertOrIgnore([
+            'account_id'=>$old->owner_account_id,'descriptor'=>'fixture','account_signature'=>'fixture',
+            'sealed_private'=>'{}','descriptor_hash'=>$g['recipientKeyDigest'],'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->postJson($grantUrl,$grant)->assertConflict();
+        $bind=['version'=>1,'assignmentId'=>$this->assignmentId,'grantId'=>$g['grantId'],
+            'grantHash'=>hash('sha256',$grant['contract']),'ownerAccountId'=>$g['ownerAccountId'],
+            'recipientAccountId'=>$g['recipientAccountId'],
+            'members'=>[['accountId'=>$old->recipient_account_id,'inviteId'=>$oldId,'inviteHash'=>$old->contract_hash]]];
+        $stale=$this->signed('recipient','pb3.assignment-grant-membership.v1',$bind);
+        $this->postJson($grantUrl,[...$grant,'membershipContract'=>$stale['contract'],'membershipSignature'=>$stale['signature']])->assertConflict();
+        $bind['members'][0]['inviteId']=$newId;
+        $bind['members'][0]['inviteHash']=hash('sha256',$invite['contract']);
+        $current=$this->signed('recipient','pb3.assignment-grant-membership.v1',$bind);
+        $this->postJson($grantUrl,[...$grant,'membershipContract'=>$current['contract'],'membershipSignature'=>$current['signature']])->assertCreated();
     }
 
     public function test_p2_pending_invitation_can_be_cancelled_with_signed_removal():void
@@ -560,6 +661,101 @@ final class AssignmentV1Test extends TestCase
             hash('sha256',$event->contract_json)))->assertGone();
         $this->assertDatabaseCount('assignment_preview_ceiling_events_v1',1);
         $this->assertDatabaseCount('media_recipient_grants_v1',0);
+    }
+
+    public function test_owner_retention_v2_marks_only_eligible_owned_assets_after_deadline():void
+    {
+        $this->createAssignment();$this->accept($this->invite());$this->as('owner');
+        $base='/assignments/v1/'.$this->assignmentId;
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $file=function()use($owner,$a,$base){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $claim=['version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,
+                'source'=>'import','policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
+                'mediaId'=>$m['id'],'mediaContractHash'=>$m['hash'],'mediaType'=>'photo'];
+            $this->postJson($base.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$claim))->assertCreated();
+            return $m;
+        };
+        $eligible=$file();$protected=$file();
+        $participant=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->insert([
+            'id'=>(string)Str::uuid(),'media_id'=>$protected['id'],'owner_account_id'=>$owner,
+            'recipient_account_id'=>$this->people['recipient']['account'],'recipient_key_digest'=>str_repeat('a',64),
+            'media_contract_hash'=>$protected['hash'],'expires_at'=>now()->addDay()->getTimestampMs(),
+            'state'=>'active','contract_hash'=>str_repeat('c',64),'contract_json'=>'{}','account_signature'=>'fixture',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $deadline=\App\Photo\PhotoSync::nowMs()+7200000;
+        $p=json_decode($this->signedRetention(1,null,$deadline,true)['contract'],true);
+        $p['version']=2;$signed=$this->signed('owner','pb3.assignment-retention.v2',$p);
+        $this->postJson($base.'/retention',$signed)->assertConflict();
+        config()->set('assignment_retention.enabled',true);
+        config()->set('assignment_retention.owner_delete_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $this->postJson($base.'/retention',$signed)->assertOk();
+        $this->postJson($base.'/retention',$signed)->assertOk()->assertJsonPath('unchanged',true);
+        $lifecycle=app(\App\Assignments\AssignmentOwnedRetentionDeletion::class);
+        $this->assertSame([],$lifecycle->dueIds(100));
+        $this->travelTo(now()->addHours(2)->addSeconds(1));
+        $this->as('owner');
+        $this->assertContains($eligible['id'],$lifecycle->dueIds(100));
+        $this->assertNotContains($participant['id'],$lifecycle->dueIds(100));
+        $this->assertSame('marked',$lifecycle->mark($eligible['id']));
+        $this->assertSame('preserved_dependencies',$lifecycle->mark($protected['id']));
+        $this->assertSame('absent',$lifecycle->mark($eligible['id']));
+        $this->assertDatabaseHas('media_files_v1',['id'=>$eligible['id'],'state'=>'deleting']);
+        $this->assertDatabaseHas('media_tombstones_v1',['media_id'=>$eligible['id']]);
+        foreach([$protected,$participant] as $m){
+            $this->assertDatabaseHas('media_files_v1',['id'=>$m['id'],'state'=>'active']);
+            $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$m['id']]);
+        }
+        $this->assertSame([],$lifecycle->dueIds(100));
+        $this->getJson($base.'/retention-status')->assertOk()
+            ->assertJsonPath('physicalDeletionConfirmed',false)
+            ->assertJsonPath('ownerDeletion.marked',1)
+            ->assertJsonPath('ownerDeletion.preservedDependencies',1);
+    }
+
+    public function test_owner_retention_cancelled_intent_cannot_be_restored_by_projection_rollback():void
+    {
+        $this->createAssignment();$this->as('owner');
+        config()->set('assignment_retention.enabled',true);
+        config()->set('assignment_retention.owner_delete_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $base='/assignments/v1/'.$this->assignmentId;
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $m=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$m['id'])->update([
+            'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+        ]);
+        $this->postJson($base.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
+            'policyRevision'=>1,'policyHash'=>hash('sha256',$a->contract_json),
+            'mediaId'=>$m['id'],'mediaContractHash'=>$m['hash'],'mediaType'=>'photo',
+        ]))->assertCreated();
+        $deadline=\App\Photo\PhotoSync::nowMs()+7200000;
+        $p=json_decode($this->signedRetention(1,null,$deadline,true)['contract'],true);
+        $p['version']=2;$signed=$this->signed('owner','pb3.assignment-retention.v2',$p);
+        $this->postJson($base.'/retention',$signed)->assertOk();
+        $this->postJson($base.'/retention',$this->signedRetention(2,null,$deadline))->assertOk();
+        $this->travelTo(now()->addHours(2)->addSeconds(1));
+        $lifecycle=app(\App\Assignments\AssignmentOwnedRetentionDeletion::class);
+        $this->assertSame([],$lifecycle->dueIds(100));
+        // Simulate rollback of only the mutable projection, not signed history.
+        DB::table('assignment_records_v1')->where('id',$a->id)->update([
+            'retention_revision'=>2,'latest_retention_contract'=>$signed['contract'],
+            'latest_retention_signature'=>$signed['signature'],
+        ]);
+        $this->assertSame('unauthenticated',$lifecycle->mark($m['id']));
+        $this->assertDatabaseHas('media_files_v1',['id'=>$m['id'],'state'=>'active']);
+        $this->assertDatabaseMissing('media_tombstones_v1',['media_id'=>$m['id']]);
     }
 
     public function test_p1_21_retention_is_signed_and_replay_safe():void
@@ -950,6 +1146,13 @@ final class AssignmentV1Test extends TestCase
         $this->as('owner');
         for($n=0;$n<3;$n++)$this->getJson('/assignments/v1/usage')->assertOk();
         $this->getJson('/assignments/v1/usage')->assertStatus(429);
+        $this->createAssignment(); // A saturated read budget still allows a signed write and replay.
+        $this->postJson('/assignments/v1',[])->assertStatus(422);
+        $this->postJson('/assignments/v1',[])->assertStatus(429);
+        // A completed assignment journey must not block unrelated team setup.
+        config()->set('operational_limits.teams.requests_per_minute_per_account',3);
+        for($n=0;$n<3;$n++)$this->getJson('/teams/v1')->assertOk();
+        $this->getJson('/teams/v1')->assertStatus(429);
 
         // Two legitimate accounts behind the same IP must have independent
         // technical quotas. No owner id may be accepted from request data.
@@ -1046,6 +1249,8 @@ final class AssignmentV1Test extends TestCase
 
     public function test_verified_go_allows_paid_creations_and_deleted_items_do_not_refund_month():void
     {
+        // The grace transition below must remain within the same UTC quota month.
+        $this->travelTo(now('UTC')->startOfMonth()->addDays(10));
         $owner=$this->people['owner']['account'];
         $ledger=app(\App\Billing\EntitlementLedger::class);
         $ledger->current($owner);
@@ -1507,11 +1712,17 @@ final class AssignmentV1Test extends TestCase
             ->assertJsonPath('items.0.policyContract',$record->contract_json)
             ->assertJsonPath('items.0.policySignature',$record->owner_signature)
             ->assertJsonPath('items.0.ownerAccountSpki',$this->people['owner']['spki']);
+        $editor='/assignments/v1/'.$this->assignmentId.'/editor';
+        $this->getJson($editor)->assertOk()
+            ->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.assignmentId',$this->assignmentId)
+            ->assertJsonPath('items.0.policyContract',$record->contract_json);
         // The client can independently authenticate the immutable signed
         // capture policy instead of relying on unsigned server flags.
         $this->assertTrue(P::verify($this->people['owner']['spki'],
             'pb3.assignment.v1'."\n".$record->contract_json,$record->owner_signature));
         $this->as('outsider');
+        $this->getJson($editor)->assertNotFound();
         $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
         $this->postJson('/assignments/v1',[
             'contract'=>'{}','signature'=>P::encode(random_bytes(64)),
@@ -1531,6 +1742,7 @@ final class AssignmentV1Test extends TestCase
             ->assertJsonPath('items.0.inviteId',$invite);
         $this->getJson('/assignments/v1')->assertJsonPath('items',[]);
         $this->accept($invite);
+        $this->getJson('/assignments/v1/'.$this->assignmentId.'/editor')->assertNotFound();
         $this->getJson('/assignments/v1')
             ->assertJsonPath('items.0.assignmentId',$this->assignmentId)
             ->assertJsonPath('items.0.ownerAccountSpki',$this->people['owner']['spki'])
@@ -1931,7 +2143,7 @@ final class AssignmentV1Test extends TestCase
             'rootPolicyHash'=>hash('sha256',$row->contract_json),
             'previousPolicyHash'=>hash('sha256',$row->latest_policy_contract??$row->contract_json),
             'fromPolicyRevision'=>$from,'toPolicyRevision'=>$from+1,
-            'photoGoal'=>30,'allowedMedia'=>$allowed,
+            'photoGoal'=>in_array('photo',$allowed,true)?30:null,'allowedMedia'=>$allowed,
             'requiredCategory'=>false,'descriptionMinLength'=>0,
             'requiredGps'=>false,'videoGoal'=>in_array('video',$allowed,true)?2:null,
             'audioGoal'=>in_array('audio',$allowed,true)?1:null,
@@ -1939,6 +2151,684 @@ final class AssignmentV1Test extends TestCase
             'photoAdvanced'=>$photoAdvanced,'videoAdvanced'=>$videoAdvanced,
             'audioAdvanced'=>$audioAdvanced,
         ]);
+    }
+
+    private function signedImportPolicy(mixed $allow,int $from=1):array
+    {
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $v6=$this->signedAdvancedPolicyV6(['photo','video','audio'],$empty,$empty,$empty,$from);
+        $body=json_decode($v6['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=7;
+        $body['allowImport']=$allow;
+        return $this->signed('owner','pb3.assignment-policy.v7',$body);
+    }
+
+    private function signedNumberPolicy(bool $number,int $from=1):array
+    {
+        $v7=$this->signedImportPolicy(true,$from);
+        $body=json_decode($v7['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=8;$body['numberFiles']=$number;
+        return $this->signed('owner','pb3.assignment-policy.v8',$body);
+    }
+
+    private function signedEditPolicy(mixed $allow,int $from=1):array
+    {
+        $v8=$this->signedNumberPolicy(true,$from);
+        $body=json_decode($v8['contract'],true,32,JSON_THROW_ON_ERROR);
+        $body['version']=9;$body['allowEdit']=$allow;
+        return $this->signed('owner','pb3.assignment-policy.v9',$body);
+    }
+
+    public function test_v9_editing_policy_denies_owned_and_submitted_version_links_without_mutating_originals():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedEditPolicy('false'))->assertUnprocessable();
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $media=function(string $role){
+            $m=$this->mediaAndGrant('video');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$this->people[$role]['account'],'device_id'=>$this->people[$role]['device'],
+            ]);
+            return $m;
+        };
+        $root=$media('owner');$next=$media('owner');$third=$media('owner');
+        $personal=$media('owner');$personalNext=$media('owner');
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>2,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$root['id'],'mediaContractHash'=>$root['hash'],'mediaType'=>'video'];
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$claim))->assertCreated();
+        $revision=function(string $role,array $root,array $head,array $next,int $from=1){
+            return $this->signed($role,'pb3.media-revision.v1',[
+                'version'=>1,'linkId'=>(string)Str::uuid(),'operationId'=>(string)Str::uuid(),
+                'accountId'=>$this->people[$role]['account'],'rootMediaId'=>$root['id'],
+                'previousMediaId'=>$head['id'],'newMediaId'=>$next['id'],
+                'rootContractHash'=>$root['hash'],'previousContractHash'=>$head['hash'],
+                'newContractHash'=>$next['hash'],'fromRevision'=>$from,'toRevision'=>$from+1,
+            ]);
+        };
+        $blocked=$revision('owner',$root,$root,$next);
+        $this->postJson('/media/v1/revisions',$blocked)->assertConflict();
+        $this->postJson('/media/v1/revisions',$revision('owner',$personal,$personal,$personalNext))->assertCreated();
+        $this->as('recipient');
+        $submitted=$this->signedP2PhotoGrantFixture();
+        $this->postJson($url.'/media-submissions',$this->signedP2PhotoSubmit($submitted))->assertCreated();
+        $newPhoto=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$newPhoto['grantId'])->delete();
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$submitted,$newPhoto))->assertConflict();
+        $this->as('owner');
+        $this->assertDatabaseCount('media_revision_links_v1',1);
+        $this->postJson($url.'/policy',$this->signedEditPolicy(true,2))->assertOk();
+        $record=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        DB::table('assignment_records_v1')->where('id',$this->assignmentId)->update(['latest_policy_signature'=>$record->owner_signature]);
+        $this->postJson('/media/v1/revisions',$blocked)->assertConflict();
+        DB::table('assignment_records_v1')->where('id',$this->assignmentId)->update(['latest_policy_signature'=>$record->latest_policy_signature]);
+        $this->postJson('/media/v1/revisions',$blocked)->assertCreated();
+        $this->as('recipient');
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$submitted,$newPhoto))->assertCreated();
+        $extra=$media('recipient');
+        DB::table('assignment_invites_v1')->where('assignment_id',$this->assignmentId)->where('recipient_account_id',$this->people['recipient']['account'])->update(['state'=>'pending']);
+        $this->postJson('/media/v1/revisions',$revision('recipient',$submitted,$newPhoto,$extra,2))->assertConflict();
+        $this->as('owner');
+        // An accepted version shares the assignment's restrictions but not
+        // its grants. Generic archive must not silently remove either version.
+        config()->set('browser_archive.write_enabled',true);
+        foreach([$root,$next] as $file){
+            $archive=$this->signed('owner','pb3.browser-archive.v1',[
+                'version'=>1,'accountId'=>$owner,
+                'writerDeviceId'=>$this->people['owner']['device'],
+                'operationId'=>(string)Str::uuid(),'kind'=>'media',
+                'assetId'=>$file['id'],'action'=>'archive','expectedRevision'=>0,
+            ]);
+            $this->postJson('/browser/v1/archive/actions',[
+                'command'=>$archive['contract'],'signature'=>$archive['signature'],
+            ])->assertConflict();
+            $this->assertDatabaseMissing('browser_archive_entries_v1',['asset_id'=>$file['id']]);
+        }
+        $this->assertSame([$this->assignmentId],
+            \App\Assignments\AssignmentFileAccess::mediaScopeIds($owner,[$next['id']]));
+        $this->assertSame([],\App\Assignments\AssignmentFileAccess::mediaScopeIds($owner,[$personalNext['id']]));
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false,3))->assertOk();
+        $this->postJson('/media/v1/revisions',$blocked)->assertOk()->assertJsonPath('unchanged',true);
+        $this->postJson('/media/v1/revisions',$revision('owner',$root,$next,$third,2))->assertConflict();
+        // The restriction must also hold for a mutator given only the new ID.
+        try{
+            \App\Assignments\AssignmentFileAccess::requireMediaEdit($owner,[$next['id']]);
+            $this->fail('linked version must not bypass current assignment policy');
+        }catch(\Symfony\Component\HttpKernel\Exception\HttpException $error){
+            $this->assertSame(409,$error->getStatusCode());
+        }
+        $this->assertDatabaseCount('media_revision_links_v1',3);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$root['id'],'state'=>'active','contract_hash'=>$root['hash']]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$submitted['id'],'state'=>'active','contract_hash'=>$submitted['hash']]);
+    }
+
+    public function test_owner_edit_retains_original_and_assignment_scope_without_duplicate_progress():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $file=function()use($owner){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            return $m;
+        };
+        $source=$file();$copy=$file();$other=$file();$blocked=$file();
+        $proof=function(array $media,string $sourceKind,?string $sourceId=null)use($owner){
+            $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+            $c=['version'=>1,'assignmentId'=>$this->assignmentId,'ownerAccountId'=>$owner,
+                'source'=>$sourceKind,'policyRevision'=>(int)$a->policy_revision,
+                'policyHash'=>hash('sha256',$a->latest_policy_contract??$a->contract_json),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>'photo'];
+            if($sourceId!==null)$c['sourceMediaId']=$sourceId;
+            return $this->signed('owner','pb3.assignment-owned-'.$sourceKind.'.v1',$c);
+        };
+        $this->postJson($url.'/owned-media',$proof($source,'import'))->assertCreated();
+        $this->postJson($url.'/owned-media',$proof($copy,'edit',$other['id']))->assertConflict();
+        $policy=json_decode($this->signedNumberPolicy(true,2)['contract'],true,32,JSON_THROW_ON_ERROR);
+        $policy['allowImport']=false;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v8',$policy))->assertOk();
+        $this->postJson($url.'/owned-media',$proof($copy,'edit',$copy['id']))->assertUnprocessable();
+        $edit=$proof($copy,'edit',$source['id']);
+        $this->postJson($url.'/owned-media',$edit)->assertCreated();
+        $this->postJson($url.'/owned-media',$edit)->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson($url.'/editor')->assertJsonPath('items.0.confirmedPhotoCount',1);
+        $this->assertDatabaseHas('assignment_owned_media_v1',[
+            'media_id'=>$copy['id'],'edited_from_media_id'=>$source['id'],'file_number'=>2,
+        ]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'active']);
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        $items=collect($this->getJson('/media/v1')->assertOk()->json('items'))->keyBy('mediaId');
+        $this->assertSame($this->assignmentId,$items[$copy['id']]['assignmentId']);
+        $this->assertSame(2,$items[$copy['id']]['assignmentFileNumber']);
+        $this->postJson($url.'/policy',$this->signedEditPolicy(false,3))->assertOk();
+        $this->postJson($url.'/owned-media',$proof($blocked,'edit',$copy['id']))->assertConflict();
+        $this->assertDatabaseMissing('assignment_owned_media_v1',['media_id'=>$blocked['id']]);
+    }
+
+    public function test_explicit_owner_replacement_moves_progress_and_number_only_after_durable_receipt():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $expiry=now()->addHours(12)->getTimestampMs();
+        $file=function()use($owner,$expiry){
+            $m=$this->mediaAndGrant('photo');
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],'expires_at'=>$expiry,
+            ]);
+            return $m;
+        };
+        $source=$file();$next=$file();$fork=$file();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $base=['version'=>1,'assignmentId'=>$this->assignmentId,'ownerAccountId'=>$owner,
+            'source'=>'import','policyRevision'=>(int)$a->policy_revision,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>'photo'];
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',$base))->assertCreated();
+        $replace=function(array $file,array $original)use($base){
+            $current=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+            return $this->signed('owner','pb3.assignment-owned-replace.v1',[
+                ...$base,'source'=>'replace','mediaId'=>$file['id'],'mediaContractHash'=>$file['hash'],
+                'policyRevision'=>(int)$current->policy_revision,'policyHash'=>hash('sha256',$current->latest_policy_contract),
+                'sourceMediaId'=>$original['id'],'sourceContractHash'=>$original['hash'],
+            ]);
+        };
+        $proof=$replace($next,$source);
+        $this->getJson('/assignments/v1/capabilities')->assertOk()->assertJsonPath('ownerPhotoReplacement',false);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // operator default off
+        $policy=json_decode($this->signedEditPolicy(true,2)['contract'],true,32,JSON_THROW_ON_ERROR);
+        $policy['version']=10;$policy['replaceOriginal']=true;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$policy))->assertConflict();
+        config()->set('media_sync.assignment_replacement_enabled',true);
+        config()->set('media_sync.cleanup_enabled',true);
+        $this->getJson('/assignments/v1/capabilities')->assertOk()->assertJsonPath('ownerPhotoReplacement',true);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // old policy keeps originals
+        $bad=$policy;$bad['allowEdit']=false;
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$bad))->assertUnprocessable();
+        $this->postJson($url.'/policy',$this->signed('owner','pb3.assignment-policy.v10',$policy))->assertOk();
+        $proof=$replace($next,$source);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict(); // no durable receipt
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'active']);
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        // Fixture of the exact durable activation receipt and active placements.
+        $chunks=[];
+        foreach(['metadata','data'] as $i=>$kind){
+            $id=(string)Str::uuid();$digest=hash('sha256',$kind);
+            DB::table('media_chunks_v1')->insert([
+                'id'=>$id,'media_id'=>$next['id'],'chunk_index'=>$i,'kind'=>$kind,
+                'plain_bytes'=>32,'bytes'=>48,'sha256'=>$digest,'iv'=>str_repeat('a',16),
+                'state'=>'active','created_at'=>now(),'updated_at'=>now(),
+            ]);
+            DB::table('media_chunk_locations_v1')->insert([
+                'id'=>(string)Str::uuid(),'chunk_id'=>$id,'provider'=>'fixture',
+                'object_key'=>'fixture/'.$id,'sha256'=>$digest,'bytes'=>48,'state'=>'active',
+                'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            $chunks[]=['chunkId'=>$id,'index'=>$i,'sha256'=>$digest,'bytes'=>48];
+        }
+        $nextRow=DB::table('media_files_v1')->where('id',$next['id'])->first();
+        $receipt=['mediaId'=>$next['id'],'operationId'=>$nextRow->operation_id,
+            'mediaType'=>'photo','expiresAt'=>$expiry,'chunks'=>$chunks];
+        $receipt['receiptHash']=hash('sha256',json_encode($receipt,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['receipt'=>json_encode($receipt)]);
+        $wrong=$source;$wrong['hash']=str_repeat('f',64);
+        $this->postJson($url.'/owned-media',$replace($next,$wrong))->assertConflict();
+        $this->as('outsider');
+        $this->postJson($url.'/owned-media',$proof)->assertUnauthorized();
+        $this->as('owner');
+        // A source with an independently signed publication policy is not
+        // eligible for implicit deletion, even with a valid new receipt.
+        DB::table('public_card_policies_v1')->insert([
+            'kind'=>'media','subject_id'=>$source['id'],'account_id'=>$owner,
+            'revision'=>1,'contract_hash'=>str_repeat('c',64),'contract_json'=>'{}','signature'=>'fixture',
+        ]);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $this->assertDatabaseCount('media_tombstones_v1',0);
+        DB::table('public_card_policies_v1')->where('kind','media')->where('subject_id',$source['id'])->delete();
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['expires_at'=>$expiry+1]);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        DB::table('media_files_v1')->where('id',$next['id'])->update(['expires_at'=>$expiry]);
+        $this->postJson($url.'/owned-media',$proof)->assertCreated()
+            ->assertJsonPath('fileNumber',1)->assertJsonPath('originalLogicallyDeleted',true)
+            ->assertJsonPath('sourceMediaId',$source['id']);
+        $this->getJson($url.'/editor')->assertJsonPath('items.0.confirmedPhotoCount',1);
+        $catalog=collect($this->getJson('/media/v1')->assertOk()
+            ->assertJsonMissing(['mediaId'=>$source['id']])->json('items'))->keyBy('mediaId');
+        $this->assertSame($this->assignmentId,$catalog[$next['id']]['assignmentId']);
+        $this->assertSame(1,$catalog[$next['id']]['assignmentFileNumber']);
+        $this->assertArrayNotHasKey('assignmentId',$catalog[$fork['id']]);
+        $this->assertDatabaseHas('assignment_owned_media_v1',[
+            'media_id'=>$next['id'],'file_number'=>1,'edited_from_media_id'=>null,
+        ]);
+        $this->assertDatabaseMissing('assignment_owned_media_v1',['media_id'=>$source['id']]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$source['id'],'state'=>'deleting']);
+        $this->assertDatabaseHas('media_tombstones_v1',['media_id'=>$source['id'],'account_id'=>$owner]);
+        $this->assertDatabaseHas('media_files_v1',['id'=>$next['id'],'state'=>'active']);
+        $this->getJson('/media/v1/'.$source['id'].'/manifests')->assertGone();
+        $this->postJson($url.'/owned-media',$replace($fork,$source))->assertConflict();
+        // Replay remains exact after physical cleanup and when operator disables writes.
+        DB::table('media_files_v1')->where('id',$source['id'])->delete();
+        config()->set('media_sync.assignment_replacement_enabled',false);
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_replacements_v1',1);
+        $this->assertDatabaseCount('media_tombstones_v1',1);
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id'],$fork['id']]])
+            ->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.contract',$proof['contract'])
+            ->assertJsonPath('items.0.signature',$proof['signature'])
+            ->assertJsonPath('items.0.originalLogicallyDeleted',true);
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id'],$source['id']]])
+            ->assertUnprocessable();
+        $this->as('outsider');
+        $this->postJson('/media/v1/replacement-receipts',['mediaIds'=>[$source['id']]])
+            ->assertOk()->assertJsonCount(0,'items');
+    }
+
+    public function test_owner_assignment_preview_grant_is_source_bound_and_never_exposes_original():void
+    {
+        $this->assertAssignmentStillPreview('photo');
+    }
+
+    public function test_owner_assignment_video_still_grant_never_exposes_video_or_audio():void
+    {
+        $this->assertAssignmentStillPreview('video');
+    }
+
+    public function test_owner_assignment_audio_type_tile_grant_never_exposes_recording():void
+    {
+        $this->assertAssignmentStillPreview('audio');
+    }
+
+    public function test_viewer_can_receive_explicit_preview_but_cannot_submit():void
+    {
+        $this->assertAssignmentStillPreview('photo','viewer');
+    }
+
+    public function test_curator_can_review_explicit_grant_without_submission_authority():void
+    {
+        $this->assertAssignmentStillPreview('photo','curator');
+    }
+
+    private function assertAssignmentStillPreview(string $sourceKind,string $role='contributor'):void
+    {
+        $this->createAssignment();$invite=$this->invite($role);$this->accept($invite);
+        if($role!=='contributor'){
+            $this->as('recipient');
+            $this->getJson('/assignments/v1')->assertOk()->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+            $this->getJson('/assignments/v1/invites/received')->assertOk()->assertJsonPath('items.0.role',$role);
+            $asset=$this->mediaAndGrant('photo');
+            $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',
+                $this->signedP2PhotoSubmit($asset))->assertForbidden();
+        }
+        $this->as('owner');
+        $owner=$this->people['owner']['account'];
+        $recipient=$this->people['recipient']['account'];
+        $file=function(string $kind='photo')use($owner){
+            $m=$this->mediaAndGrant($kind);
+            DB::table('media_recipient_grants_v1')->where('id',$m['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$m['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            return $m;
+        };
+        $source=$file($sourceKind);$preview=$file();$other=$file();
+        if($sourceKind!=='photo')$this->postJson('/assignments/v1/'.$this->assignmentId.'/policy',
+            $this->signedNumberPolicy(true))->assertOk();
+        $sourceExpiry=(int)DB::table('media_files_v1')->where('id',$source['id'])->value('expires_at');
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $this->postJson('/assignments/v1/'.$a->id.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            'version'=>1,'assignmentId'=>$a->id,'ownerAccountId'=>$owner,'source'=>'import',
+            'policyRevision'=>(int)$a->policy_revision,'policyHash'=>hash('sha256',$a->latest_policy_contract??$a->contract_json),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'mediaType'=>$sourceKind,
+        ]))->assertCreated();
+        $grant=[
+            'version'=>4,'grantId'=>(string)Str::uuid(),'mediaId'=>$preview['id'],
+            'ownerAccountId'=>$owner,'recipientAccountId'=>$recipient,'assignmentId'=>$a->id,
+            'sourceMediaId'=>$source['id'],'sourceContractHash'=>$source['hash'],
+            'recipientKeyDigest'=>str_repeat('a',64),'mediaContractHash'=>$preview['hash'],
+            'scope'=>'preview_read','expiresAt'=>now()->addMinutes(10)->getTimestampMs(),
+            'envelope'=>['ephemeralSpki'=>$this->people['owner']['spki'],'salt'=>P::encode(random_bytes(16)),
+                'iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(48))],
+        ];
+        $url='/media-shares/v1/grants';
+        $send=fn(array $g)=>$this->postJson($url,$this->signed('owner','pb3.media-grant.v4',$g));
+        $send([...$grant,'scope'=>'read'])->assertUnprocessable();
+        $send([...$grant,'sourceMediaId'=>$preview['id'],'sourceContractHash'=>$preview['hash']])->assertUnprocessable();
+        $send([...$grant,'sourceMediaId'=>$other['id'],'sourceContractHash'=>$other['hash']])->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>65537]);
+        $send($grant)->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['plain_bytes'=>256,'expires_at'=>$sourceExpiry+1]);
+        $send($grant)->assertConflict();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['expires_at'=>$sourceExpiry]);
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['media_type'=>'audio']);
+        $send($grant)->assertUnprocessable();
+        DB::table('media_files_v1')->where('id',$preview['id'])->update(['media_type'=>'photo']);
+        $send($grant)->assertCreated();
+        $send($grant)->assertOk()->assertJsonPath('unchanged',true);
+        $this->as('recipient');
+        $reviewUrl=$url.'/'.$grant['grantId'].'/review';
+        $decision=[
+            'version'=>1,'grantId'=>$grant['grantId'],'assignmentId'=>$a->id,
+            'reviewerAccountId'=>$recipient,
+            'grantContractHash'=>hash('sha256',$this->signed('owner','pb3.media-grant.v4',$grant)['contract']),
+            'decision'=>'approved',
+        ];
+        $review=$this->signed('recipient','pb3.assignment-media-review.v1',$decision);
+        if($role==='curator'){
+            $this->postJson($reviewUrl,$review)->assertCreated();
+            $this->postJson($reviewUrl,$review)->assertOk();
+            $this->postJson($reviewUrl,$this->signed('recipient','pb3.assignment-media-review.v1',
+                [...$decision,'decision'=>'changes_requested']))->assertConflict();
+            $this->as('owner');
+            $this->getJson($reviewUrl)->assertOk()->assertJsonPath('contract',$review['contract']);
+            $this->as('outsider');$this->getJson($reviewUrl)->assertNotFound();
+            $this->as('recipient');
+        }else{$this->postJson($reviewUrl,$review)->assertForbidden();}
+
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.scope','preview_read')->assertJsonPath('items.0.mediaId',$preview['id']);
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk()->assertJsonPath('mediaId',$preview['id']);
+        $this->getJson('/media/v1/'.$source['id'].'/manifests')->assertNotFound();
+        $sourceChunk=(string)Str::uuid();
+        DB::table('media_chunks_v1')->insert([
+            'id'=>$sourceChunk,'media_id'=>$source['id'],'chunk_index'=>0,'kind'=>'metadata',
+            'plain_bytes'=>32,'bytes'=>48,'sha256'=>str_repeat('a',64),'iv'=>str_repeat('a',16),
+            'state'=>'active','created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->getJson($url.'/'.$grant['grantId'].'/chunks/'.$sourceChunk)->assertNotFound();
+        $this->as('outsider');
+        $this->getJson($url.'/'.$grant['grantId'])->assertNotFound();
+        $this->as('owner');
+        $full=[...$grant,'version'=>5,'grantId'=>(string)Str::uuid(),
+            'mediaId'=>$source['id'],'mediaContractHash'=>$source['hash'],'scope'=>'read'];
+        unset($full['sourceMediaId'],$full['sourceContractHash']);
+        $sendFull=fn(array $g)=>$this->postJson($url,$this->signed('owner','pb3.media-grant.v5',$g));
+        $sendFull($full)->assertCreated();
+        $policy=function(mixed $mode,int $from){
+            $v9=json_decode($this->signedEditPolicy(true,$from)['contract'],true,32,JSON_THROW_ON_ERROR);
+            $v9['version']=11;$v9['replaceOriginal']=false;$v9['viewMode']=$mode;
+            return $this->signed('owner','pb3.assignment-policy.v11',$v9);
+        };
+        $policyUrl='/assignments/v1/'.$this->assignmentId.'/policy';
+        $from=(int)$a->policy_revision;
+        $this->postJson($policyUrl,$policy('invalid',$from))->assertUnprocessable();
+        $this->postJson($policyUrl,$policy('preview',$from))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $personal=[...$full,'version'=>1,'grantId'=>(string)Str::uuid()];
+        unset($personal['assignmentId']);
+        $this->postJson($url,$this->signed('owner','pb3.media-grant.v1',$personal))->assertConflict();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertGone();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('none',$from+1))->assertOk();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$grant['grantId'])->assertGone();
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('full',$from+2))->assertOk();
+        $sharing=function(mixed $allow,int $revision)use($policy){
+            $v12=json_decode($policy('full',$revision)['contract'],true,32,JSON_THROW_ON_ERROR);
+            $v12['version']=12;$v12['allowShare']=$allow;
+            return $this->signed('owner','pb3.assignment-policy.v12',$v12);
+        };
+        $this->postJson($policyUrl,$sharing('false',$from+3))->assertUnprocessable();
+        $this->postJson($policyUrl,$sharing(false,$from+3))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertConflict();
+        $this->postJson($url,$this->signed('owner','pb3.media-grant.v1',$personal))->assertConflict();
+        // A previously accepted grant remains readable under the independent view ceiling.
+        $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertOk();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
+        $this->as('owner');
+        $this->postJson($policyUrl,$policy('preview',$from+4))->assertConflict();
+        $this->postJson($policyUrl,$sharing(true,$from+4))->assertOk();
+        $sendFull([...$full,'grantId'=>(string)Str::uuid()])->assertCreated();
+        $send([...$grant,'grantId'=>(string)Str::uuid()])->assertCreated();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$full['grantId'])->assertOk();
+        $this->getJson($url.'/'.$grant['grantId'])->assertOk();
+        DB::table('assignment_invites_v1')->where('id',$invite)->update(['state'=>'pending']);
+        $this->getJson($url.'/'.$grant['grantId'])->assertGone();
+        $this->getJson('/media-shares/v1/received')->assertOk()->assertJsonCount(0,'items');
+    }
+
+    public function test_v8_numbering_is_shared_monotonic_and_independent_of_original_names():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true))->assertOk();
+        $owner=$this->people['owner']['account'];
+        $register=function(string $kind)use($owner,$url){
+            $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+            $media=$this->mediaAndGrant($kind);
+            DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$media['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+                'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>(int)$a->policy_revision,
+                'policyHash'=>hash('sha256',$a->latest_policy_contract),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>$kind];
+            $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+            $this->postJson($url.'/owned-media',$proof)->assertCreated();
+            $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+            return $media['id'];
+        };
+        $first=$register('video');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',1);
+        $this->as('recipient');
+        $photo=$this->signedP2PhotoGrantFixture();
+        $this->postJson($url.'/media-submissions',$this->signedP2PhotoSubmit($photo))->assertCreated();
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',2);
+        $this->as('owner');
+        $this->getJson($url.'/media-submissions')->assertJsonPath('items.0.assignmentFileNumber',2);
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(false,2))->assertOk();
+        $this->getJson('/media/v1')->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->getJson($url.'/media-submissions')->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->as('recipient');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentId',$this->assignmentId)
+            ->assertJsonMissingPath('items.0.assignmentFileNumber');
+        $this->as('owner');
+        $this->postJson($url.'/policy',$this->signedNumberPolicy(true,3))->assertOk();
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentFileNumber',1);
+        $this->getJson($url.'/media-submissions')->assertJsonPath('items.0.assignmentFileNumber',2);
+        // Physical removal of the first media row must not recycle its number.
+        DB::table('media_files_v1')->where('id',$first)->delete();
+        $third=$register('audio');
+        $this->getJson('/media/v1')->assertJsonPath('items.0.mediaId',$third)
+            ->assertJsonPath('items.0.assignmentFileNumber',3);
+        $this->assertDatabaseHas('assignment_records_v1',['id'=>$this->assignmentId,'last_file_number'=>3]);
+    }
+
+    public function test_owned_import_has_separate_signature_and_rejects_disabled_or_stale_policy():void
+    {
+        $this->createAssignment();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedImportPolicy(false))->assertOk();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $media=$this->mediaAndGrant('video');
+        DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$media['id'])->update([
+            'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+        ]);
+        $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+            'ownerAccountId'=>$owner,'source'=>'import','policyRevision'=>2,
+            'policyHash'=>hash('sha256',$a->latest_policy_contract),
+            'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],'mediaType'=>'video'];
+        $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-media-capture.v1',$claim))->assertUnauthorized();
+        $this->assertDatabaseCount('assignment_owned_media_v1',0);
+        $this->postJson($url.'/policy',$this->signedImportPolicy(true,2))->assertOk();
+        $this->postJson($url.'/owned-media',$proof)->assertConflict();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $claim['policyRevision']=3;$claim['policyHash']=hash('sha256',$a->latest_policy_contract);
+        $proof=$this->signed('owner','pb3.assignment-owned-import.v1',$claim);
+        $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-owned-import.v1',[
+            ...$claim,'mediaType'=>'audio',
+        ]))->assertConflict();
+        $this->as('recipient');
+        $this->postJson($url.'/owned-media',$proof)->assertUnauthorized();
+        $this->as('owner');
+        $this->postJson($url.'/owned-media',$proof)->assertCreated();
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_media_v1',1);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedVideoCount',1);
+        $this->getJson('/media/v1')->assertJsonPath('items.0.assignmentId',$this->assignmentId);
+        $this->postJson($url.'/policy',$this->signedImportPolicy(false,3))->assertOk();
+        $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_owned_media_v1',1);
+    }
+
+    public function test_owner_p2_capture_receipts_are_idempotent_counted_and_cross_device_visible_without_self_grant():void
+    {
+        $this->createAssignment();
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId;
+        $this->postJson($url.'/policy',$this->signedAdvancedPolicyV6(['photo','video','audio'],$empty,$empty,$empty))
+            ->assertOk();
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $owner=$this->people['owner']['account'];
+        $ids=[];$proofs=[];
+        foreach(['photo','video','audio'] as $kind){
+            $media=$this->mediaAndGrant($kind);
+            DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->delete();
+            DB::table('media_files_v1')->where('id',$media['id'])->update([
+                'account_id'=>$owner,'device_id'=>$this->people['owner']['device'],
+            ]);
+            $at=max((int)$a->starts_at,now()->getTimestampMs());
+            $claim=['version'=>1,'assignmentId'=>$this->assignmentId,
+                'ownerAccountId'=>$owner,'contributorAccountId'=>$owner,
+                'policyRevision'=>2,'policyHash'=>hash('sha256',$a->latest_policy_contract),
+                'mediaId'=>$media['id'],'mediaContractHash'=>$media['hash'],
+                'mediaType'=>$kind,'startedAt'=>$at,'finishedAt'=>$at+1];
+            $proof=$this->signed('owner','pb3.assignment-media-capture.v1',$claim);
+            $this->postJson($url.'/owned-media',$this->signed('owner','pb3.assignment-media-capture.v1',[
+                ...$claim,'mediaContractHash'=>str_repeat('0',64),
+            ]))->assertConflict();
+            $this->postJson($url.'/owned-media',$proof)->assertCreated()->assertJsonPath('mediaId',$media['id']);
+            $this->postJson($url.'/owned-media',$proof)->assertOk()->assertJsonPath('unchanged',true);
+            $ids[$kind]=$media['id'];$proofs[$kind]=$proof;
+        }
+        $this->assertDatabaseCount('assignment_owned_media_v1',3);
+        $this->assertDatabaseCount('media_recipient_grants_v1',0);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedPhotoCount',1)
+            ->assertJsonPath('items.0.confirmedVideoCount',1)->assertJsonPath('items.0.confirmedAudioCount',1);
+        $cloud=$this->getJson('/media/v1')->assertOk()->json('items');
+        $this->assertCount(3,$cloud);
+        foreach($cloud as $row)$this->assertSame($this->assignmentId,$row['assignmentId']);
+        $this->as('recipient');
+        $this->postJson($url.'/owned-media',$proofs['video'])->assertUnauthorized();
+        $this->assertCount(0,$this->getJson('/media/v1')->assertOk()->json('items'));
+        $this->as('owner');
+        DB::table('media_files_v1')->where('id',$ids['audio'])->update(['expires_at'=>now()->subSecond()->getTimestampMs()]);
+        $this->postJson($url.'/owned-media',$proofs['audio'])->assertOk()->assertJsonPath('unchanged',true);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.confirmedAudioCount',0);
+        $this->assertCount(2,$this->getJson('/media/v1')->assertOk()->json('items'));
+    }
+
+    public function test_v7_import_restriction_denies_unbound_grants_and_submissions_before_dek_delivery():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $photo=$this->signedP2PhotoGrantFixture();
+        $grantRow=DB::table('media_recipient_grants_v1')->where('id',$photo['grantId'])->first();
+        $grant=['contract'=>$grantRow->contract_json,'signature'=>$grantRow->account_signature];
+        DB::table('media_recipient_grants_v1')->where('id',$photo['grantId'])->delete();
+        DB::table('account_exchange_keys')->insert([
+            'account_id'=>$this->people['owner']['account'],
+            'descriptor'=>'fixture','account_signature'=>'fixture','sealed_private'=>'{}',
+            'descriptor_hash'=>$grantRow->recipient_key_digest,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->as('owner');
+        $policyUrl='/assignments/v1/'.$this->assignmentId.'/policy';
+        $this->postJson($policyUrl,$this->signedImportPolicy('false'))->assertUnprocessable();
+        $restriction=$this->signedImportPolicy(false);
+        $this->postJson($policyUrl,$restriction)->assertOk()->assertJsonPath('policyRevision',2);
+        $this->postJson($policyUrl,$restriction)->assertOk()->assertJsonPath('unchanged',true);
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->postJson($policyUrl,$this->signedAdvancedPolicyV6(['photo','video'],$empty,$empty,$empty,2))->assertConflict();
+        $this->as('recipient');
+        $grantUrl='/media-shares/v1/grants';
+        $submitUrl='/assignments/v1/'.$this->assignmentId.'/media-submissions';
+        $this->postJson($grantUrl,$grant)->assertConflict();
+        $this->assertDatabaseMissing('media_recipient_grants_v1',['id'=>$photo['grantId']]);
+        $video=$this->mediaAndGrant('video');
+        $audio=$this->mediaAndGrant('audio');
+        $this->postJson($submitUrl,$this->signedMediaSubmit($video,'video'))->assertConflict();
+        $this->postJson($submitUrl,$this->signedMediaSubmit($audio,'audio'))->assertConflict();
+        $this->postJson($submitUrl,$this->signedP2PhotoSubmit($photo))->assertConflict();
+        $capture=$this->signedCapturedP2PhotoSubmit($photo);
+        $signed=json_decode($capture['contract'],true,32,JSON_THROW_ON_ERROR);
+        $proof=['captureContract'=>$signed['captureContract'],'captureSignature'=>$signed['captureSignature']];
+        $this->postJson($grantUrl,[...$grant,...$proof,'captureSignature'=>P::encode(random_bytes(64))])->assertUnauthorized();
+        $wrong=json_decode($this->signedCapturedP2PhotoSubmit($photo,['assignmentId'=>(string)Str::uuid()])['contract'],true);
+        $this->postJson($grantUrl,[...$grant,'captureContract'=>$wrong['captureContract'],'captureSignature'=>$wrong['captureSignature']])->assertUnprocessable();
+        $this->postJson($grantUrl,[...$grant,...$proof])->assertCreated();
+        $this->postJson($submitUrl,$capture)->assertCreated();
+        $this->postJson($submitUrl,$capture)->assertOk()->assertJsonPath('unchanged',true);
+        $this->assertDatabaseCount('assignment_media_submissions_v1',1);
+        $this->as('owner');
+        $this->postJson($policyUrl,$this->signedImportPolicy(true,2))->assertOk()->assertJsonPath('policyRevision',3);
+        $this->as('recipient');
+        $this->postJson($submitUrl,$this->signedMediaSubmit($video,'video'))->assertCreated();
+    }
+
+    public function test_v6_independent_media_choices_reject_disabled_grants_and_submissions():void
+    {
+        $this->createAssignment();
+        $this->accept($this->invite());
+        $photo=$this->signedP2PhotoGrantFixture();
+        $this->as('owner');
+        $url='/assignments/v1/'.$this->assignmentId.'/policy';
+        $empty=['allowedCategories'=>[],'requiredTags'=>[]];
+        $this->postJson($url,$this->signedAdvancedPolicyV6([], $empty,$empty,$empty))->assertUnprocessable();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['video'], ['allowedCategories'=>['Report'],'requiredTags'=>[]],$empty,$empty))->assertUnprocessable();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['audio','video'],$empty,$empty,$empty))->assertUnprocessable();
+        $policy=$this->signedAdvancedPolicyV6(['video'],$empty,$empty,$empty);
+        $this->postJson($url,$policy)->assertOk()->assertJsonPath('policyRevision',2);
+        $this->getJson('/assignments/v1')->assertJsonPath('items.0.photoGoal',null)
+            ->assertJsonPath('items.0.videoGoal',2);
+        $a=DB::table('assignment_records_v1')->where('id',$this->assignmentId)->first();
+        $this->assertFalse(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'photo'));
+        $this->assertTrue(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'video'));
+        $this->assertFalse(\App\Assignments\AssignmentGrantScope::permitsMedia($a,'audio'));
+        $this->as('recipient');
+        $submit='/assignments/v1/'.$this->assignmentId.'/media-submissions';
+        $this->postJson($submit,$this->signedP2PhotoSubmit($photo))->assertConflict();
+        $video=$this->mediaAndGrant('video');
+        $this->postJson($submit,$this->signedMediaSubmit($video,'video'))->assertCreated();
+        $audio=$this->mediaAndGrant('audio');
+        $this->postJson($submit,$this->signedMediaSubmit($audio,'audio'))->assertConflict();
+        $this->assertDatabaseCount('assignment_media_submissions_v1',1);
+        $this->as('owner');
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['audio'],$empty,$empty,$empty,2))->assertOk();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['video','audio'],$empty,$empty,$empty,3))->assertOk();
+        $this->postJson($url,$this->signedAdvancedPolicyV6(['photo'],$empty,$empty,$empty,4))->assertOk();
     }
 
     public function test_v6_advanced_category_tags_are_signed_canonical_and_versioned():void
@@ -2057,6 +2947,11 @@ final class AssignmentV1Test extends TestCase
     private function signedP2PhotoGrantFixture():array
     {
         $media=$this->mediaAndGrant('photo');
+        $manifest=json_encode(['version'=>1,'mediaId'=>$media['id']],JSON_THROW_ON_ERROR);
+        $media['hash']=hash('sha256',$manifest);
+        DB::table('media_files_v1')->where('id',$media['id'])->update([
+            'contract_json'=>$manifest,'contract_hash'=>$media['hash'],
+        ]);
         $row=DB::table('media_recipient_grants_v1')
             ->where('id',$media['grantId'])->first();
         $fields=[
@@ -2078,6 +2973,7 @@ final class AssignmentV1Test extends TestCase
         DB::table('media_recipient_grants_v1')->where('id',$row->id)
             ->update([
                 'assignment_id'=>$this->assignmentId,
+                'media_contract_hash'=>$media['hash'],
                 'contract_json'=>$signed['contract'],
                 'contract_hash'=>hash('sha256',$signed['contract']),
                 'account_signature'=>$signed['signature'],
@@ -2164,6 +3060,30 @@ final class AssignmentV1Test extends TestCase
             'media_id'=>$media['id'],
             'capture_contract_json'=>json_decode($input['contract'],true)['captureContract'],
         ]);
+        $source='/public-cards/v1/source/media/'.$media['id'];
+        $this->getJson($source)->assertNotFound();
+        $fields=array_fill_keys(\App\PublicCard\PublicationPolicy::FIELDS,false);
+        $fields['description']=true;
+        $policy=$this->signed('owner','pb3.public-card-policy.v1',[
+            'version'=>1,'kind'=>'assignment','subjectId'=>$this->assignmentId,
+            'accountId'=>$this->people['owner']['account'],'revision'=>1,'previousHash'=>str_repeat('0',64),
+            'enabled'=>true,'fields'=>$fields,
+        ]);
+        $this->postJson('/public-cards/v1/policy/assignment/'.$this->assignmentId,$policy)->assertOk();
+        $this->as('recipient');
+        $scope=$this->getJson($source)->assertOk()->assertJsonPath('submittedPhoto',true)
+            ->assertJsonPath('fields.description',true)->assertJsonPath('fields.gps',false);
+        $card=$this->signed('recipient','pb3.public-card.v1',[
+            'version'=>2,'cardId'=>(string)Str::uuid(),'accountId'=>$this->people['recipient']['account'],
+            'sourceKind'=>'media','sourceId'=>$media['id'],'sourceContractHash'=>$media['hash'],
+            'tokenHash'=>hash('sha256',random_bytes(32)),'expiresAt'=>now()->addMinute()->getTimestampMs(),
+            'bytes'=>128,'sha256'=>hash('sha256',random_bytes(128)),'iv'=>P::encode(random_bytes(12)),
+            'width'=>32,'height'=>32,'allowDownload'=>false,
+            'ownerEnvelope'=>['iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(128))],
+            'policyHash'=>$scope->json('hash'),'fields'=>['description'],
+        ]);
+        $this->postJson('/public-cards/v1/reserve',$card)->assertCreated();
+        $this->as('owner');
         // Read ACL remains independently tied to a live, scoped grant.
         DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])
             ->update(['state'=>'revoked']);
@@ -2171,6 +3091,8 @@ final class AssignmentV1Test extends TestCase
         $this->getJson('/assignments/v1')
             ->assertJsonPath('items.0.confirmedPhotoCount',0);
         $this->as('recipient');
+        $this->getJson($source)->assertForbidden();
+        $this->postJson('/public-cards/v1/reserve',$card)->assertForbidden();
         $this->postJson($url,$input)->assertOk()
             ->assertJsonPath('unchanged',true);
         $this->assertDatabaseHas('media_files_v1',[
@@ -2259,6 +3181,72 @@ final class AssignmentV1Test extends TestCase
         $this->as('recipient');
         $this->postJson($url,$submission)->assertOk()
             ->assertJsonPath('unchanged',true); // Lost ACK cannot restore grant
+    }
+
+    public function test_contributor_curator_grant_requires_accepted_report_and_live_curator():void
+    {
+        $this->createAssignment();$this->accept($this->invite());
+        $this->accept($this->invite('curator','outsider'),'outsider');
+        DB::table('account_exchange_keys')->insertOrIgnore([
+            'account_id'=>$this->people['owner']['account'],'descriptor'=>'fixture','account_signature'=>'fixture',
+            'sealed_private'=>'{}','descriptor_hash'=>str_repeat('a',64),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        $this->as('recipient');
+        $media=$this->signedP2PhotoGrantFixture();
+        $parent=DB::table('media_recipient_grants_v1')->where('id',$media['grantId'])->first();
+        $g=json_decode($parent->contract_json,true,32,JSON_THROW_ON_ERROR);
+        $g['version']=6;$g['grantId']=(string)Str::uuid();
+        $g['recipientAccountId']=$this->people['outsider']['account'];
+        $g['recipientKeyDigest']=DB::table('account_exchange_keys')->where('account_id',$g['recipientAccountId'])->value('descriptor_hash');
+        $g['expiresAt']=min($g['expiresAt'],now()->addHour()->getTimestampMs());
+        $grant=$this->signed('recipient','pb3.media-grant.v6',$g);
+        $url='/media-shares/v1/grants';
+        $this->postJson($url,$grant)->assertConflict();
+        $this->postJson('/assignments/v1/'.$this->assignmentId.'/media-submissions',$this->signedP2PhotoSubmit($media))->assertCreated();
+        $this->postJson($url,$grant)->assertCreated();
+        $sourceUrl='/assignments/v1/'.$this->assignmentId.'/report-source/'.$media['id'].'?curatorId='.$g['recipientAccountId'];
+        $this->getJson($sourceUrl)->assertOk()->assertJsonPath('parentContract',$parent->contract_json);
+        $this->as('owner');$this->getJson($sourceUrl)->assertNotFound();
+        $this->as('outsider');$this->getJson($sourceUrl)->assertNotFound();
+        $this->getJson($url.'/'.$g['grantId'])->assertOk();
+        $review=$this->signed('outsider','pb3.assignment-media-review.v1',[
+            'version'=>1,'grantId'=>$g['grantId'],'assignmentId'=>$this->assignmentId,
+            'reviewerAccountId'=>$g['recipientAccountId'],'grantContractHash'=>hash('sha256',$grant['contract']),
+            'decision'=>'changes_requested',
+        ]);
+        $this->postJson($url.'/'.$g['grantId'].'/review',$review)->assertCreated();
+        $this->as('recipient');
+        $this->getJson($url.'/'.$g['grantId'].'/review')->assertOk()->assertJsonPath('contract',$review['contract']);
+        $submission=DB::table('assignment_media_submissions_v1')->where('media_id',$media['id'])->first();
+        $reviews='/assignments/v1/'.$this->assignmentId.'/media-submissions/'.$submission->id.'/reviews';
+        $this->getJson($reviews)->assertNotFound();
+        $this->as('outsider');$this->getJson($reviews)->assertNotFound();
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(1,'items')
+            ->assertJsonPath('items.0.grantContract',$grant['contract'])->assertJsonPath('items.0.contract',$review['contract']);
+        // Independent tiny derivative, not a second submission or original key.
+        $this->as('recipient');
+        $tiny=$this->mediaAndGrant('photo');
+        DB::table('media_recipient_grants_v1')->where('id',$tiny['grantId'])->delete();
+        DB::table('media_files_v1')->where('id',$tiny['id'])->update(['expires_at'=>$g['expiresAt']]);
+        $v7=$g;$v7['version']=7;$v7['grantId']=(string)Str::uuid();$v7['mediaId']=$tiny['id'];
+        $v7['mediaContractHash']=$tiny['hash'];$v7['sourceMediaId']=$media['id'];
+        $v7['sourceContractHash']=$media['hash'];$v7['scope']='preview_read';
+        $tinyGrant=$this->signed('recipient','pb3.media-grant.v7',$v7);
+        $this->postJson($url,$tinyGrant)->assertCreated();
+        $this->as('outsider');$this->getJson($url.'/'.$v7['grantId'])->assertOk()->assertJsonPath('mediaId',$tiny['id']);
+        $tinyReview=$this->signed('outsider','pb3.assignment-media-review.v1',[
+            'version'=>1,'grantId'=>$v7['grantId'],'assignmentId'=>$this->assignmentId,
+            'reviewerAccountId'=>$v7['recipientAccountId'],'grantContractHash'=>hash('sha256',$tinyGrant['contract']),
+            'decision'=>'approved',
+        ]);
+        $this->postJson($url.'/'.$v7['grantId'].'/review',$tinyReview)->assertCreated();
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(2,'items');
+        DB::table('media_recipient_grants_v1')->where('id',$parent->id)->update(['state'=>'revoked']);
+        $this->as('outsider');
+        $this->getJson($url.'/'.$g['grantId'])->assertStatus(410);
+        $this->getJson($url.'/'.$v7['grantId'])->assertStatus(410);
+        $this->as('recipient');$this->getJson($sourceUrl)->assertStatus(410);
+        $this->as('owner');$this->getJson($reviews)->assertOk()->assertJsonCount(0,'items');
     }
 
     public function test_p2_photo_receipt_rejects_personal_grant_stale_policy_and_forgery():void

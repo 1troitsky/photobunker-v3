@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
-import {onBeforeRouteLeave,useRoute} from 'vue-router'
+import {t} from '../ui/fieldwork/ui-language'
+import {computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch} from 'vue'
+import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {activeSession} from '../features/identity/application/session'
 import {
   listConfirmedContacts,
@@ -16,7 +18,14 @@ import {
 import type {MessageDraft} from '../features/messages/application/message-drafts'
 
 type Filter='all'|'unread'|'teams'
+defineOptions({name:'MessagesView'})
 const route=useRoute()
+const router=useRouter()
+const lease=dockTabMemory.lease()
+const tabActive=ref(true)
+const isActive=()=>tabActive.value&&route.path==='/messages'
+let savedControls:{route:string;filter:Filter;searchOpen:boolean;search:string;pickerOpen:boolean;scrollTop:number}|null=null
+let scrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
 const peerPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 function requestedPeer():string|null{
   const raw=route.query.peer
@@ -43,9 +52,12 @@ let run=0
 let saveTimer:ReturnType<typeof setTimeout>|null=null
 let lastDurableBody=''
 let inFlightSaves=0
+let queuedSave:{peer:ConfirmedContact;body:string;owner:string;token:number;allowInactive:boolean}|null=null
+let inputSaveLoop:Promise<void>|null=null
 let returnFocus:HTMLElement|null=null
 let modalBackground:HTMLElement|null=null
 let previousBackgroundInert=false
+let removeNavigationGuard:(()=>void)|undefined
 
 // Messages 1.1 is a fullscreen modal, not merely an overlaid panel.
 // While it is open, the shared Shell (including its header and Dock) must
@@ -72,6 +84,9 @@ function identity():string{
   ].join('|'):''
 }
 function matches(owner:string,token:number):boolean{
+  return isActive()&&owned(owner,token)
+}
+function owned(owner:string,token:number):boolean{
   return owner===identity()&&run===token
 }
 const draftRows=computed(()=>{
@@ -97,6 +112,7 @@ function message(errorValue:unknown):string{
   return errorValue instanceof Error?errorValue.message:'messages.unavailable'
 }
 async function reload():Promise<void>{
+  if(!isActive())return
   const owner=identity(),token=++run
   drafts.value=[];contacts.value=[];error.value=''
   if(!owner){loading.value=false;return}
@@ -125,7 +141,7 @@ async function reload():Promise<void>{
   finally{if(matches(owner,token))loading.value=false}
 }
 async function open(contact:ConfirmedContact):Promise<void>{
-  if(!activeSession.value||threadOpen.value)return
+  if(!isActive()||!activeSession.value||threadOpen.value)return
   const owner=identity(),token=run
   error.value='';status.value=''
   returnFocus=document.activeElement instanceof HTMLElement
@@ -143,7 +159,7 @@ async function open(contact:ConfirmedContact):Promise<void>{
     selected.value=contact;editor.value=body
     pickerOpen.value=false;threadOpen.value=true
     await nextTick()
-    editorRef.value?.focus()
+    if(matches(owner,token))editorRef.value?.focus()
   }catch(e){if(matches(owner,token))error.value=message(e)}
 }
 function rememberInput():void{
@@ -152,21 +168,32 @@ function rememberInput():void{
   if(saveTimer!==null)clearTimeout(saveTimer)
   const peer=selected.value,owner=identity(),token=run
   if(!peer||!owner)return
-  const body=editor.value
-  saveTimer=setTimeout(()=>{
-    saveTimer=null
-    void persist(peer,body,owner,token)
-  },350)
+  queueInputSave(peer,editor.value,owner,token,false)
+}
+function queueInputSave(
+  peer:ConfirmedContact,body:string,owner:string,token:number,allowInactive:boolean,
+):Promise<void>{
+  queuedSave={peer,body,owner,token,allowInactive}
+  if(!inputSaveLoop)inputSaveLoop=(async()=>{
+    while(queuedSave){
+      const job=queuedSave
+      queuedSave=null
+      await persist(job.peer,job.body,job.owner,job.token,job.allowInactive)
+    }
+  })().finally(()=>{inputSaveLoop=null})
+  return inputSaveLoop
 }
 async function persist(
   peer:ConfirmedContact,body:string,owner:string,token:number,
+  allowInactive=false,
 ):Promise<boolean>{
-  if(!matches(owner,token))return false
+  const valid=()=>allowInactive?owned(owner,token):matches(owner,token)
+  if(!valid())return false
   inFlightSaves++
   draftSaving.value=true
   try{
     await saveMessageDraft(peer,body)
-    if(!matches(owner,token)||editor.value!==body)return false
+    if(!valid()||editor.value!==body)return false
     lastDurableBody=body
     if(!body.trim()){
       drafts.value=drafts.value.filter(x=>x.peerAccountId!==peer.peerAccountId)
@@ -181,7 +208,7 @@ async function persist(
     error.value=''
     return true
   }catch(e){
-    if(matches(owner,token)){
+    if(valid()){
       // A failed local encrypted write is NOT a saved draft. Keep the editor
       // mounted and plaintext available ONLY inside the active session.
       error.value='Не удалось сохранить зашифрованный черновик. Текст остался в редакторе — повторите попытку.'
@@ -189,8 +216,10 @@ async function persist(
     return false
   }
   finally{
-    inFlightSaves=Math.max(0,inFlightSaves-1)
-    if(matches(owner,token))draftSaving.value=inFlightSaves>0
+    if(valid()){
+      inFlightSaves=Math.max(0,inFlightSaves-1)
+      draftSaving.value=inFlightSaves>0
+    }
   }
 }
 async function close():Promise<void>{
@@ -279,20 +308,31 @@ function newConversation():void{
 // Wait for the encrypted IndexedDB write; cancel navigation if it fails or
 // if newer editor content supersedes the in-flight write. Browser hard
 // reload/OS process kill cannot be protected by a Vue Router guard.
-onBeforeRouteLeave(async()=>{
-  if(!threadOpen.value)return true
-  await close()
-  return !threadOpen.value
+onBeforeRouteLeave(async(to,from)=>{
+  if(threadOpen.value){
+    if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null}
+    const owner=identity(),token=run,peer=selected.value
+    const body=editor.value
+    if(!peer)return false
+    await queueInputSave(peer,body,owner,token,true)
+    if(lastDurableBody!==body)return false
+    dismissWithoutSave()
+  }
+  if(dockTabMemory.valid(lease)&&dockTabMemory.isSwitch(from,to))
+    savedControls={route:from.fullPath,filter:filter.value,searchOpen:searchOpen.value,search:search.value,pickerOpen:pickerOpen.value,scrollTop:dockScrollTop()}
+  else savedControls=null
+  return true
 })
-watch(threadOpen,open=>setModalBackground(open),{flush:'post'})
+watch(threadOpen,open=>setModalBackground(open&&isActive()),{flush:'post'})
 watch(()=>route.query.peer,()=>{
-  if(threadOpen.value)return
+  if(!isActive()||threadOpen.value)return
   const peer=requestedPeer()
   if(!peer)return
   const confirmed=contacts.value.find(c=>c.peerAccountId===peer)
   if(confirmed)void open(confirmed)
 })
 watch(activeSession,(_current,old)=>{
+  if(!isActive())return
   const prev=old?[
     old.accountId,old.deviceId,old.pkg.akek,old.pkg.accountSpki,old.pkg.revision,
   ].join('|'):''
@@ -302,22 +342,53 @@ watch(activeSession,(_current,old)=>{
     void reload()
   }
 })
-onMounted(()=>{
-  void reload()
+function resumeMessages():void{
+  tabActive.value=true
+  const state=dockTabMemory.valid(lease)&&savedControls?.route===route.fullPath?savedControls:null
+  savedControls=null
+  if(state){filter.value=state.filter;searchOpen.value=state.searchOpen;search.value=state.search;pickerOpen.value=state.pickerOpen}
+  const owner=identity()
+  if(state)scrollRestore=beginDockScrollRestore(state.scrollTop,()=>isActive()&&dockTabMemory.valid(lease)&&identity()===owner&&route.fullPath===state.route)
+  const loaded=reload(),token=run
+  void loaded.then(async()=>{await nextTick();if(matches(owner,token))scrollRestore?.finish()})
   window.addEventListener('keydown',keyboard)
   window.addEventListener('beforeunload',warnBeforeHardExit)
-})
-onUnmounted(()=>{
+}
+function suspendMessages():void{
+  if(!tabActive.value)return
+  tabActive.value=false;scrollRestore?.cancel();scrollRestore=undefined
   // An unmounted component never retains decrypted text. The most recent
   // input is committed without network; key/account mismatch fails closed.
   if(saveTimer!==null&&selected.value){
     clearTimeout(saveTimer)
     void saveMessageDraft(selected.value,editor.value).catch(()=>{})
   }
-  ++run;dismissWithoutSave();contacts.value=[];drafts.value=[]
+  ++run;queuedSave=null;dismissWithoutSave();contacts.value=[];drafts.value=[]
+  filter.value='all';searchOpen.value=false;search.value='';loading.value=false;error.value=''
+  if(!dockTabMemory.valid(lease))savedControls=null
   setModalBackground(false)
   window.removeEventListener('keydown',keyboard)
   window.removeEventListener('beforeunload',warnBeforeHardExit)
+}
+onMounted(()=>{
+  removeNavigationGuard=router.beforeEach(async(to,from)=>{
+    if(from.path!=='/messages'||to.path==='/messages'||!threadOpen.value)return true
+    if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null}
+    const owner=identity(),token=run,peer=selected.value
+    const body=editor.value
+    if(!peer)return false
+    await queueInputSave(peer,body,owner,token,true)
+    if(lastDurableBody!==body)return false
+    dismissWithoutSave()
+    return true
+  })
+  resumeMessages()
+})
+onActivated(()=>{if(!tabActive.value)resumeMessages()})
+onDeactivated(suspendMessages)
+onBeforeUnmount(()=>{
+  removeNavigationGuard?.();removeNavigationGuard=undefined
+  suspendMessages()
 })
 </script>
 
@@ -325,35 +396,35 @@ onUnmounted(()=>{
   <section class="messages-page" data-testid="messages-page">
     <div class="messages-heading">
       <div class="messages-title">
-        <h1>Сообщения</h1>
-        <span class="messages-local-tag">Локальные черновики</span>
+        <h1>{{ t('Сообщения') }}</h1>
+        <span class="messages-local-tag">{{ t('Локальные черновики') }}</span>
       </div>
       <div class="messages-tools">
-        <button type="button" aria-label="Поиск" title="Поиск"
-          @click="searchOpen=!searchOpen;pickerOpen=false">Поиск</button>
-        <button type="button" aria-label="Новое сообщение"
+        <button type="button" :aria-label="t('Поиск')" :title="t('Поиск')"
+          @click="searchOpen=!searchOpen;pickerOpen=false">{{ t('Поиск') }}</button>
+        <button type="button" :aria-label="t('Новое сообщение')"
           data-testid="messages-compose"
-          :disabled="!activeSession" @click="newConversation">Написать</button>
+          :disabled="!activeSession" @click="newConversation">{{ t('Написать') }}</button>
       </div>
     </div>
-    <nav class="messages-tabs" aria-label="Фильтр диалогов">
+    <nav class="messages-tabs" :aria-label="t('Фильтр диалогов')">
       <button v-for="item in (['all','unread','teams'] as const)" :key="item"
         type="button" :class="{selected:filter===item}"
         :aria-pressed="filter===item" @click="filter=item;pickerOpen=false">
-        {{ item==='all'?'Все':item==='unread'?'Непрочитанные':'Команды' }}
+        {{ item==='all'?t('Все'):item==='unread'?t('Непрочитанные'):t('Команды') }}
       </button>
     </nav>
     <label v-if="searchOpen" class="messages-search">
-      <span class="messages-sr-only">Поиск диалога или контакта</span>
+      <span class="messages-sr-only">{{ t('Поиск диалога или контакта') }}</span>
       <input v-model="search" type="search" autocomplete="off"
-        placeholder="Контакт или черновик" data-testid="messages-search">
+        :placeholder="t('Контакт или черновик')" data-testid="messages-search">
     </label>
     <p class="messages-notice" role="status">
       Matrix пока не подключён. Здесь сохраняются только зашифрованные черновики.
       Отправка сообщений и статусы доставки недоступны.
     </p>
-    <p v-if="error" class="messages-error" role="alert">{{ error }}</p>
-    <p v-else-if="loading" class="messages-muted" role="status">Чтение защищённых данных…</p>
+    <p v-if="error" class="messages-error" role="alert">{{ t(error) }}</p>
+    <p v-else-if="loading" class="messages-muted" role="status">{{ t('Чтение защищённых данных…') }}</p>
     <p v-if="!activeSession" class="messages-empty">
       Для доступа к личным черновикам откройте аккаунт в настройках.
     </p>
@@ -361,9 +432,9 @@ onUnmounted(()=>{
     <div v-else-if="pickerOpen" class="messages-picker"
       ref="pickerRef" tabindex="-1" data-testid="messages-contact-picker">
       <div class="messages-section-title">
-        <strong>Выберите подтверждённый контакт</strong>
-        <button type="button" aria-label="Закрыть выбор"
-          @click="pickerOpen=false">Закрыть</button>
+        <strong>{{ t('Выберите подтверждённый контакт') }}</strong>
+        <button type="button" :aria-label="t('Закрыть выбор')"
+          @click="pickerOpen=false">{{ t('Закрыть') }}</button>
       </div>
       <p v-if="contactPickerRows.length===0" class="messages-empty">
         Подтверждённых контактов нет. Сначала добавьте контакт
@@ -375,7 +446,7 @@ onUnmounted(()=>{
         <span class="messages-avatar" aria-hidden="true">{{ (c.alias||c.peerAccountId).slice(0,1).toUpperCase() }}</span>
         <span class="messages-row-text">
           <strong>{{ c.alias||c.peerAccountId }}</strong>
-          <small>Подтверждённый локальный контакт</small>
+          <small>{{ t('Подтверждённый локальный контакт') }}</small>
         </span>
       </button>
     </div>
@@ -387,36 +458,36 @@ onUnmounted(()=>{
         <span class="messages-avatar" aria-hidden="true">{{ row.title.slice(0,1).toUpperCase() }}</span>
         <span class="messages-row-text">
           <strong>{{ row.title }}</strong>
-          <small class="messages-preview">Черновик: {{ row.draft.body }}</small>
+          <small class="messages-preview">{{ t('Черновик:') }} {{ row.draft.body }}</small>
         </span>
-        <span class="messages-draft-marker">Черновик</span>
+        <span class="messages-draft-marker">{{ t('Черновик') }}</span>
       </button>
       <p v-if="draftRows.length===0" class="messages-empty">
-        {{ filter==='unread'?'Непрочитанные появятся после подключения Matrix.'
-          :filter==='teams'?'Командные комнаты появятся после подключения Matrix.'
-          :'Пока нет диалогов. Создайте черновик для подтверждённого контакта.' }}
+        {{ filter==='unread'?t('Непрочитанные появятся после подключения Matrix.')
+          :filter==='teams'?t('Командные комнаты появятся после подключения Matrix.')
+          :t('Пока нет диалогов. Создайте черновик для подтверждённого контакта.') }}
       </p>
     </div>
 
-    <Teleport to="body">
+    <Teleport v-if="tabActive" to="body">
       <Transition name="messages-overlay">
         <section v-if="threadOpen&&selected" ref="threadRef"
           class="messages-thread" role="dialog" aria-modal="true"
-          :aria-label="'Переписка с '+(selected.alias||selected.peerAccountId)"
+          :aria-label="t('Переписка с ')+(selected.alias||selected.peerAccountId)"
           data-testid="messages-thread">
           <header class="messages-thread-top">
-            <button type="button" aria-label="Назад к сообщениям"
+            <button type="button" :aria-label="t('Назад к сообщениям')"
               data-testid="messages-close" :disabled="closing" @click="close">←</button>
             <div class="messages-thread-identity">
               <strong>{{ selected.alias||selected.peerAccountId }}</strong>
-              <small>Матрица шифрования ещё не подключена</small>
+              <small>{{ t('Матрица шифрования ещё не подключена') }}</small>
             </div>
-            <button type="button" disabled aria-label="Действия переписки"
-              title="Доступно после подтверждённого E2EE-сеанса">⋯</button>
+            <button type="button" disabled :aria-label="t('Действия переписки')"
+              :title="t('Доступно после подтверждённого E2EE-сеанса')">⋯</button>
           </header>
           <div class="messages-thread-content" data-testid="messages-thread-body">
             <div class="messages-thread-placeholder">
-              <strong>Безопасная переписка</strong>
+              <strong>{{ t('Безопасная переписка') }}</strong>
               <p>История Matrix появится после защищённой привязки устройства
                 и проверки ключей собеседника.</p>
               <p>Ваш текст ниже сохраняется только как зашифрованный локальный черновик.
@@ -424,22 +495,22 @@ onUnmounted(()=>{
             </div>
           </div>
           <div class="messages-composer">
-            <label class="messages-sr-only" for="messages-input">Черновик сообщения</label>
+            <label class="messages-sr-only" for="messages-input">{{ t('Черновик сообщения') }}</label>
             <div class="messages-compose-line">
-              <button type="button" disabled aria-label="Добавить вложение"
-                title="Будет доступно после Matrix E2EE">+</button>
+              <button type="button" disabled :aria-label="t('Добавить вложение')"
+                :title="t('Будет доступно после Matrix E2EE')">+</button>
               <textarea id="messages-input" ref="editorRef" v-model="editor"
                 rows="2" :maxlength="MAX_MESSAGE_DRAFT_LENGTH"
-                placeholder="Зашифрованный черновик…"
+                :placeholder="t('Зашифрованный черновик…')"
                 autocomplete="off" autocorrect="off" spellcheck="false"
                 data-testid="messages-editor" @input="rememberInput"
                 @blur="rememberInput"/>
-              <button type="button" disabled aria-label="Отправить сообщение"
-                title="Matrix E2EE ещё не подключён">Отправить</button>
+              <button type="button" disabled :aria-label="t('Отправить сообщение')"
+                :title="t('Matrix E2EE ещё не подключён')">{{ t('Отправить') }}</button>
             </div>
-            <small>{{ draftSaving?'Сохранение…':'Текст хранится только на этом устройстве' }}</small>
-            <p v-if="error" role="alert" class="messages-error">{{ error }}</p>
-            <p v-if="status" role="status" class="messages-saved">{{ status }}</p>
+            <small>{{ draftSaving?t('Сохранение…'):t('Текст хранится только на этом устройстве') }}</small>
+            <p v-if="error" role="alert" class="messages-error">{{ t(error) }}</p>
+            <p v-if="status" role="status" class="messages-saved">{{ t(status) }}</p>
           </div>
         </section>
       </Transition>

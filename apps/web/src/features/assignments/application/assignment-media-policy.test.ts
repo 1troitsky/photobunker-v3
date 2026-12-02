@@ -1,3 +1,4 @@
+import {signedImportAllowed} from '../domain/assignment-import-policy'
 import {describe,expect,it} from 'vitest'
 import {
   validAllowedMedia,signedAllowedAssignmentMedia,signedPolicyRequirements,signedPolicyGoals,signedAdvancedRequirements,signedMediaRequirements,
@@ -19,6 +20,16 @@ function policy(revision:number,body?:Record<string,unknown>):AssignmentListing{
   }
 }
 describe('P1-13 signed media type policy',()=>{
+  it('keeps old imports compatible and rejects missing/malformed v7 flags',()=>{
+    expect(signedImportAllowed(policy(1))).toBe(true)
+    for(const version of [1,2,3,4,5,6])expect(signedImportAllowed(policy(2,{version}))).toBe(true)
+    expect(signedImportAllowed(policy(2,{version:7,allowImport:false}))).toBe(false)
+    expect(signedImportAllowed(policy(2,{version:7,allowImport:true}))).toBe(true)
+    for(const body of [{version:7},{version:7,allowImport:'false'},{version:13,allowImport:true}]){
+      expect(()=>signedImportAllowed(policy(2,body))).toThrow('assignment.invalid_import_policy')
+    }
+    expect(signedAllowedAssignmentMedia(policy(2,{version:7,allowedMedia:['audio'],allowImport:false}))).toEqual(['audio'])
+  })
   it('never treats an original photo-only assignment as video/audio permission',()=>{
     expect(signedAllowedAssignmentMedia(policy(1))).toEqual(['photo'])
     expect(signedAllowedAssignmentMedia(policy(2,{version:2,
@@ -45,6 +56,14 @@ describe('P1-13 signed media type policy',()=>{
         version:3,allowedMedia:wrong,
       }))).toThrow('assignment.invalid_allowed_media')
     }
+  })
+  it('v6 allows independent nonempty canonical media choices without changing older policies',()=>{
+    for(const kinds of [['video'],['audio'],['video','audio']]){
+      expect(validAllowedMedia(kinds,true)).toBe(true)
+      expect(validAllowedMedia(kinds)).toBe(false)
+      expect(signedAllowedAssignmentMedia(policy(2,{version:6,allowedMedia:kinds}))).toEqual(kinds)
+    }
+    for(const kinds of [[],['audio','video'],['video','video']])expect(validAllowedMedia(kinds,true)).toBe(false)
   })
   it('retains required PHOTO metadata flags in v3 without treating them as verified for video',()=>{
     const root=policy(2,{

@@ -1,0 +1,834 @@
+{
+  "auditDate": "2026-11-30",
+  "auditedCommit": "cda3a28c658c68aa5ab526e95364a77ffa28e1c6",
+  "draftPr": "https://github.com/1troitsky/photobunker-v3/pull/426",
+  "published": {
+    "origin": "https://photobunker.duckdns.org",
+    "apiImage": "pb3-phone-api:cda3a28c",
+    "php": "8.4.27",
+    "laravel": "13.42.0",
+    "postgresql": "18.7",
+    "pendingMigrations": 0,
+    "indexSha256": "8ca3c1e586216b931339cc5d06192b1329af80d89e59e17d605e6a144bfb44c7",
+    "js": {
+      "file": "index-U4gNi4Yh.js",
+      "sha256": "ba5ce6003aa19b4244e0d66f71f99bfd18fc253a68c1ce9d0b31971a01de2e1c"
+    },
+    "css": {
+      "file": "index-D9y5fqvR.css",
+      "sha256": "139cc707cc8f607ac77a024fe9dc77906ccc96801ba041ec29fa4e7dc0d8f6aa"
+    },
+    "http": {
+      "/": 200,
+      "/api/healthz": 200,
+      "/api/readyz": 200,
+      "/manifest.webmanifest": 200,
+      "/sw.js": 404,
+      "/src/main.ts": 404
+    },
+    "manifestContentType": "application/octet-stream",
+    "installGuide": {
+      "href": "https://example.invalid",
+      "viewport": "width=device-width, initial-scale=1, viewport-fit=contain"
+    },
+    "applicationScheduler": [
+      "pb3:storage-reconcile"
+    ],
+    "scheduledExecutionVerified": false
+  },
+  "local": {
+    "composeProject": "pb3-local",
+    "origin": "http://127.0.0.1:5173",
+    "rootStatus": 200,
+    "indexSha256": "f416b5bfc270178b413c2ecf284b749feb153155f07c76ff04d4c3af3aacff07",
+    "js": "index-But4Wmz0.js",
+    "css": "index-w8xeUMZw.css"
+  },
+  "build": {
+    "vueTypecheck": "passed",
+    "productionJavaScriptBytesApprox": 1449550,
+    "productionJavaScriptGzipBytesApprox": 409730,
+    "productionCssBytesApprox": 608780,
+    "productionCssGzipBytesApprox": 84340
+  },
+  "unitTests": {
+    "vitest": {
+      "passed": 927,
+      "failed": 114,
+      "filesPassed": 134,
+      "filesFailed": 7,
+      "failingFiles": {
+        "CaptureView": 86,
+        "NotificationsView": 10,
+        "ContactsTeamsView": 8,
+        "NotificationSettingsView": 4,
+        "AccountView": 4,
+        "WelcomeView": 1,
+        "media-crypto": 1
+      },
+      "serialRerun": {
+        "media-crypto": {
+          "passed": 9,
+          "failed": 0
+        },
+        "AccountAndContacts": {
+          "failed": 12
+        }
+      }
+    },
+    "phpunit": {
+      "passed": 330,
+      "failed": 1,
+      "assertions": 5318,
+      "storage": "SQLite :memory:",
+      "failure": "AssignmentCreationMeterTest::test_paid_grace_reverts_to_free_without_deleting_creation_meter",
+      "expected": 5,
+      "actual": 0,
+      "calendarDate": "2026-11-30"
+    }
+  },
+  "browserTests": {
+    "browser": "Chromium 141.0.7390.37",
+    "server": "compiled Vue and Laravel HTTP, SQLite file and test ciphertext disk",
+    "backendAppEnvironment": "testing",
+    "physicalPhone": false,
+    "camera": "synthetic",
+    "geolocation": "synthetic",
+    "playwrightProductionConfig": {
+      "passed": 8,
+      "failed": 4,
+      "failures": [
+        {
+          "source": "tests/e2e/p2-browser-public-card-live.spec.ts:21",
+          "observed": "Legacy .photo-row missing after entering Browser root."
+        },
+        {
+          "source": "tests/production/core-release.spec.ts:26",
+          "observed": "Legacy .photo-row missing in Browser root during offline flow."
+        },
+        {
+          "source": "tests/production/mvp-assignment-photo.spec.ts:60",
+          "observed": "Root has zero personal rows as a result of folder scoping."
+        },
+        {
+          "source": "tests/production/mvp-assignments-people-notifications.spec.ts:17",
+          "observed": "Timed out waiting for account ID while current SettingsHub was displayed."
+        }
+      ]
+    },
+    "targetedJourneys": [
+      "Welcome без Shell и реальная регистрация",
+      "Задание с правилами Public Card и сохранением в Laravel",
+      "GPS виден в камере и собственный снимок попадает в папку задания",
+      "Фото задания открывается, поля и запреты Photo Editor на снимке",
+      "Анонимная карточка с описанием, GPS, картой по нажатию и без закрытых полей",
+      "Запрет GPS в задании закрывает действующую ссылку",
+      "Header/Dock на 320, 390 и desktop для основных экранов"
+    ],
+    "formAndShellMeasurements": {
+      "Welcome 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": null,
+        "dock": null,
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Assignment Create Main 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": null,
+        "footer": [
+          0,
+          610,
+          320,
+          80
+        ],
+        "clipping": [],
+        "inputFonts": [
+          [
+            "assignment-title",
+            "16px"
+          ],
+          [
+            "assignment-instructions",
+            "16px"
+          ],
+          [
+            "startsAt",
+            "16px"
+          ]
+        ],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Camera 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Browser assignment 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Viewer 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Photo Editor Information 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Public dialog 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [
+          [
+            "INPUT",
+            "16px"
+          ],
+          [
+            "TEXTAREA",
+            "16px"
+          ],
+          [
+            "SELECT",
+            "16px"
+          ]
+        ],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Guest Public Card 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": null,
+        "dock": null,
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "Assignment Editor Rules 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": null,
+        "footer": [
+          0,
+          610,
+          320,
+          80
+        ],
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/assignments 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/browser 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/contacts 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings/profile 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/notifications 320": {
+        "width": 320,
+        "viewport": 320,
+        "scrollWidth": 320,
+        "header": [
+          0,
+          0,
+          320,
+          64
+        ],
+        "dock": [
+          0,
+          608,
+          320,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/assignments 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/browser 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/contacts 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings/profile 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/notifications 390": {
+        "width": 390,
+        "viewport": 390,
+        "scrollWidth": 390,
+        "header": [
+          0,
+          0,
+          390,
+          64
+        ],
+        "dock": [
+          0,
+          762,
+          390,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/assignments 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/browser 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/contacts 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/settings/profile 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      },
+      "/notifications 1366": {
+        "width": 1366,
+        "viewport": 1366,
+        "scrollWidth": 1366,
+        "header": [
+          0,
+          0,
+          1366,
+          64
+        ],
+        "dock": [
+          0,
+          818,
+          1366,
+          82
+        ],
+        "footer": null,
+        "clipping": [],
+        "inputFonts": [],
+        "defaultSelection": "none",
+        "focusScale": 1
+      }
+    },
+    "personalRoot": {
+      "all": 0,
+      "personal": 1
+    },
+    "personalEditField": {
+      "font": "16px",
+      "selection": "text",
+      "width": 230,
+      "viewport": 320,
+      "scroll": 320,
+      "scale": 1
+    },
+    "personalEditResult": {
+      "origPhoto": 1,
+      "newMedia": 1,
+      "total": 2
+    },
+    "teamsAndInternalNotice": {
+      "contactSaved": true,
+      "teamCreated": true,
+      "teamEditReadonly": true,
+      "notificationReceived": true,
+      "untrustedOwnerRejected": true,
+      "teamInviteAccepted": true
+    },
+    "assignmentParticipant": {
+      "contactSaved": true,
+      "assignmentInviteSent": true,
+      "assignmentNotification": true,
+      "assignmentAccepted": true,
+      "assignmentParticipantPhotoSynced": true,
+      "ownerDecryptedParticipantPhoto": true
+    }
+  },
+  "dependencyChecks": {
+    "npm": {
+      "scope": "production",
+      "checkedDependencies": 41,
+      "advisories": 0
+    },
+    "composer": {
+      "scope": "locked production",
+      "advisories": 5,
+      "affectedPackages": {
+        "symfony/http-kernel": {
+          "deployed": "v8.1.11",
+          "locked": "v8.1.11",
+          "fixedInSymfony81": "8.1.12",
+          "cves": [
+            {
+              "id": "CVE-2026-133743",
+              "source": "https://symfony.com/cve-2026-133743"
+            }
+          ]
+        },
+        "symfony/mailer": {
+          "deployed": "v8.1.7",
+          "locked": "v8.1.7",
+          "fixedInSymfony81": "8.1.12",
+          "cves": [
+            {
+              "id": "CVE-2026-133751",
+              "source": "https://symfony.com/cve-2026-133751"
+            },
+            {
+              "id": "CVE-2026-133755",
+              "source": "https://symfony.com/cve-2026-133755"
+            }
+          ]
+        },
+        "symfony/routing": {
+          "deployed": "v8.1.11",
+          "locked": "v8.1.11",
+          "fixedInSymfony81": "8.1.12",
+          "cves": [
+            {
+              "id": "CVE-2026-133746",
+              "source": "https://symfony.com/cve-2026-133746"
+            },
+            {
+              "id": "CVE-2026-133754",
+              "source": "https://symfony.com/cve-2026-133754"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "gitHubChecks": {
+    "failed": [
+      "real-stack (photo)",
+      "real-stack (media)",
+      "real-stack (mixed-assignment)",
+      "Compiled frontend user journeys (no Vite source modules)"
+    ],
+    "passed": [
+      "PHP 8.4 security/config",
+      "PHP 8.5 security/config",
+      "check-lane"
+    ],
+    "skipped": [
+      "Full original PB3 source with tested Mac launcher"
+    ]
+  }
+}

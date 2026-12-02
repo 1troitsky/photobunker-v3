@@ -12,6 +12,11 @@ export interface CameraShellActions {
   readonly torchOn:boolean
   readonly blind:boolean
   readonly canBlind:boolean
+  readonly canConfigure:boolean
+  readonly gridVisible:boolean
+  readonly openSettings:()=>void
+  readonly openLocation:()=>void
+  readonly toggleGrid:()=>void
   readonly flip:()=>void
   readonly toggleTorch:()=>void
   readonly toggleBlind:()=>void

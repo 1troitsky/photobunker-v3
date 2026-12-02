@@ -1,4 +1,4 @@
-import {syncBrowserFolders} from './support/browser-ui'
+import {browserHeader,syncBrowserFolders} from './support/browser-ui'
 import {expect,test} from '@playwright/test'
 
 test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Lost ACK and refuse divergent offline edits',async({browser})=>{
@@ -17,11 +17,10 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await expect(a.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await a.goto('/browser')
     await expect(a.getByTestId('browser-folder-sync')).toBeEnabled()
-    await a.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(a,'folder')
     await a.getByTestId('browser-folder-name').fill('PRIVATE-E2EE-A')
     await a.getByRole('button',{name:'Создать папку',exact:true}).click()
-    await expect(a.locator('.browser-folder-open').filter({hasText:'PRIVATE-E2EE-A'}))
-      .toBeVisible()
+    await expect(a.getByRole('button',{name:'PRIVATE-E2EE-A',exact:true})).toBeVisible()
 
     // Real same-origin POST is committed on the server; the client never
     // receives its ACK. A durable retry must use the identical signed
@@ -66,17 +65,17 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await syncBrowserFolders(b)
     await expect(b.getByTestId('browser-folder-sync-status'))
       .toContainText('получены и проверены',{timeout:20000})
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-E2EE-A'}))
-      .toBeVisible()
+    await b.getByTestId('browser-tab-active').click()
+    await expect(b.getByRole('button',{name:'PRIVATE-E2EE-A',exact:true})).toBeVisible()
 
     // Device B makes durable offline changes, then device A wins rev2.
     await ctxB.setOffline(true)
-    await b.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(b,'folder')
     await b.getByTestId('browser-folder-name').fill('PRIVATE-B-OFFLINE')
     await b.getByRole('button',{name:'Создать папку',exact:true}).click()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-B-OFFLINE'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-B-OFFLINE',exact:true}))
       .toBeVisible()
-    await a.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(a,'folder')
     await a.getByTestId('browser-folder-name').fill('PRIVATE-A-ONLINE')
     await a.getByRole('button',{name:'Создать папку',exact:true}).click()
     await syncBrowserFolders(a)
@@ -94,9 +93,9 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await syncBrowserFolders(b)
     await expect(b.getByTestId('browser-folder-sync-status'))
       .toContainText('Конфликт версий',{timeout:20000})
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-B-OFFLINE'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-B-OFFLINE',exact:true}))
       .toBeVisible()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-A-ONLINE'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-A-ONLINE',exact:true}))
       .toHaveCount(0)
     const still=await b.evaluate(async()=>{
       const {getFolderLocalSync}=await import('/src/features/browser/application/folder-workspace.ts')
@@ -116,9 +115,9 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await b.getByTestId('browser-merge-apply').click()
     await expect(b.getByTestId('browser-folder-sync-status'))
       .toContainText('объединены и подтверждены',{timeout:20000})
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-A-ONLINE'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-A-ONLINE',exact:true}))
       .toBeVisible()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-B-OFFLINE'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-B-OFFLINE',exact:true}))
       .toBeVisible()
     await expect(b.getByTestId('browser-merge-backups')).toContainText('Зашифрованные')
     const merged=await b.evaluate(async()=>{
@@ -133,7 +132,7 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await syncBrowserFolders(a)
     await expect(a.getByTestId('browser-folder-sync-status'))
       .toContainText('получены и проверены',{timeout:20000})
-    await a.getByRole('button',{name:'Действия с папкой PRIVATE-E2EE-A'}).click()
+    await a.getByRole('button',{name:'Действия: PRIVATE-E2EE-A'}).click()
     await a.getByRole('button',{name:'Переименовать PRIVATE-E2EE-A'}).click()
     await a.getByTestId('browser-rename-folder').fill('PRIVATE-A-RENAME')
     await a.getByRole('button',{name:'Сохранить',exact:true}).click()
@@ -141,7 +140,7 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await expect(a.getByTestId('browser-folder-sync-status'))
       .toContainText('подтверждён сервером',{timeout:20000})
 
-    await b.getByRole('button',{name:'Действия с папкой PRIVATE-E2EE-A'}).click()
+    await b.getByRole('button',{name:'Действия: PRIVATE-E2EE-A'}).click()
     await b.getByRole('button',{name:'Переименовать PRIVATE-E2EE-A'}).click()
     await b.getByTestId('browser-rename-folder').fill('PRIVATE-B-RENAME')
     await b.getByRole('button',{name:'Сохранить',exact:true}).click()
@@ -157,9 +156,9 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     await expect(b.getByTestId('browser-merge-apply')).toBeEnabled()
     b.once('dialog',dialog=>dialog.accept())
     await b.getByTestId('browser-merge-apply').click()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-A-RENAME'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-A-RENAME',exact:true}))
       .toBeVisible()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-B-RENAME'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-B-RENAME',exact:true}))
       .toHaveCount(0)
     await expect(b.getByTestId('browser-merge-backups')).toContainText('Зашифрованные')
 
@@ -185,7 +184,7 @@ test('P2 Browser: two recovered devices exchange signed E2EE folders, replay Los
     b.once('dialog',dialog=>dialog.accept())
     await b.getByTestId('browser-merge-backups')
       .getByRole('button',{name:'Восстановить локально'}).first().click()
-    await expect(b.locator('.browser-folder-open').filter({hasText:'PRIVATE-B-RENAME'}))
+    await expect(b.getByRole('button',{name:'PRIVATE-B-RENAME',exact:true}))
       .toBeVisible()
     await expect(b.getByTestId('browser-folder-sync-status'))
       .toContainText('Локальная копия восстановлена')

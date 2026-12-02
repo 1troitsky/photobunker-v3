@@ -12,10 +12,13 @@ test('Fieldwork Appearance 1.3: all visual options preview, cancel and persist a
   await page.getByTestId('appearance-language-en').click()
   await expect(page.locator('html')).toHaveAttribute('data-ui-scheme','light')
   await expect(page.locator('html')).toHaveAttribute('lang','en')
-  await expect(page.locator('html')).toHaveCSS('--accent','#e7bb65')
+  await expect(page.locator('html')).toHaveCSS('--ui-accent-fill','#e7bb65')
+  await expect(page.getByRole('heading',{name:'Appearance',exact:true})).toBeVisible()
+  await expect(page.locator('.appearance-actions button.save')).toHaveCSS('background-color','rgb(231, 187, 101)')
+  await expect(page.locator('.shell-main')).toHaveCSS('background-color','rgb(245, 245, 245)')
   // Preview is not saved until the explicit owner-approved Save action.
   expect(await page.evaluate(()=>localStorage.getItem('pb3.appearance.v2'))).toBeNull()
-  await page.getByRole('button',{name:'Отмена',exact:true}).click()
+  await page.getByRole('button',{name:'Cancel',exact:true}).click()
   await expect(page.locator('html')).toHaveAttribute('data-ui-scheme','dark')
   await expect(page.locator('html')).toHaveAttribute('lang','ru')
 
@@ -24,8 +27,8 @@ test('Fieldwork Appearance 1.3: all visual options preview, cancel and persist a
   await page.getByTestId('appearance-accent-coral').click()
   await page.getByTestId('appearance-size-small').click()
   await page.getByTestId('appearance-language-en').click()
-  await page.getByRole('button',{name:'Сохранить',exact:true}).click()
-  await expect(page.getByText('Сохранено на этом устройстве.')).toBeVisible()
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(page.getByText('Saved on this device.')).toBeVisible()
   const saved=await page.evaluate(()=>localStorage.getItem('pb3.appearance.v2'))
   expect(JSON.parse(saved||'null')).toEqual({
     version:2,dock:['assignments','browser','camera','contacts','settings'],launch:'tasks',

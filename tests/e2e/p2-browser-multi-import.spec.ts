@@ -15,7 +15,7 @@ test('P2 Browser: offline multi-select and drag-drop AES-GCM import into selecte
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await page.goto('/browser')
     await expect(page.getByTestId('browser-v3')).toBeVisible()
-    await page.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(page,'folder')
     await page.getByTestId('browser-folder-name').fill('Project Evidence')
     await page.getByRole('button',{name:'Создать папку',exact:true}).click()
     const folder=page.getByRole('button',{name:'Project Evidence',exact:true})
@@ -79,12 +79,10 @@ test('P2 Browser: offline multi-select and drag-drop AES-GCM import into selecte
         &&x.metadata.description==='PRIVATE-BATCH-CASE'
         &&x.metadata.tags?.join(',')==='confidential,field')).toBe(true)
 
-    // Files intentionally are not in the root, until the selected folder is
-    // opened. Neither folder path nor plaintext filename enters cloud API.
+    // The native "Все" section keeps the full catalog visible while folder
+    // placement remains encrypted device-local metadata.
     const rows=page.locator('[data-testid^="browser-row-media:"]')
-    await expect(rows).toHaveCount(0)
-    // Close the modal before selecting the folder in the underlying catalog.
-    await page.getByTestId('browser-import-sheet-close').click()
+    await expect(rows).toHaveCount(2)
     await expect(page.getByTestId('browser-import-sheet')).toBeHidden()
     await folder.click()
     await expect(rows).toHaveCount(2,{timeout:20000})
@@ -103,12 +101,13 @@ test('P2 Browser: offline multi-select and drag-drop AES-GCM import into selecte
         bubbles:true,cancelable:true,dataTransfer:transfer,
       }))
     })
-    await expect(importPanel.getByText(/Файл зашифрован и сохранён на устройстве/))
+    await expect(page.getByRole('status').filter({hasText:/Файл зашифрован и сохранён на устройстве/}))
       .toBeVisible({timeout:30000})
     await expect(rows).toHaveCount(3,{timeout:20000})
     await context.setOffline(false)
     await page.reload()
     await expect(page.getByTestId('browser-v3')).toBeVisible()
+    await page.getByTestId('browser-tab-active').click()
     await page.getByRole('button',{name:'Project Evidence',exact:true}).click()
     await expect(rows).toHaveCount(3)
     // This is still our existing local-first encrypted outbox, not a

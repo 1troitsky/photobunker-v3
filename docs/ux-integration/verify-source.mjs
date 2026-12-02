@@ -30,7 +30,24 @@ for (const file of manifest.files) {
   if (gitSha !== file.git_blob_sha1) errors.push('Modified source file: ' + file.path)
   if (data.length !== file.size) errors.push('Size mismatch: ' + file.path)
 }
+// Verify the new owner-approved baseline independently, without modifying the historical manifest.
+const nativeDir = join(docDir, 'native-20261201')
+const nativeExpected = {
+  "PB3-Assignments-Concept-v2.html": "290ed66363900a422bd7c767fb149e6a25ba2c02d32d229d7c0171d812b217ac",
+  "PB3-Browser-Concept.html": "cceffd0cee7fb1dc47a7d28f8e9268a476fae13f98ca7af751b56514d27f2769",
+  "PB3-Camera-Concept.html": "786198199ee9993f4870d3e442aef88a3d80ba9871e99155d87bfd5c2bdccf86",
+  "PB3-Photo-Viewer-Concept.html": "7ff5f02e0e517a4bab1b9d4f557676aed061033a3c19387ee3fa701ef554b1d5",
+  "PB3-Photo-Editor-Concept.html": "4ce563c89c20f3182e88558d61e8f78fc70cda6becf7733b5d981e4aaff8e66b",
+  "PB3-Assignment-Editor-Concept.html": "eeb9da5f85c0d3e58b6c242c68749ad076211b50857fee1702010c3eff925900"
+}
+for (const [name, expected] of Object.entries(nativeExpected)) {
+  try {
+    const bytes = await readFile(join(nativeDir, name))
+    if (createHash('sha256').update(bytes).digest('hex') !== expected) errors.push('Modified Native UI source: ' + name)
+  } catch { errors.push('Missing Native UI source: ' + name) }
+}
 const expectedDocs = [
+  'UX-SOURCE-STATUS.md', 'NATIVE-UI-20261201.md',
   'README.md', 'SCREEN-REGISTRY.md', 'NAVIGATION-MAP.md',
   'INTEGRATION-CONTRACTS.md', 'USER-JOURNEYS.md', 'GAPS-AND-DECISIONS.md',
   'VERIFY.md', 'PARALLEL-WORK-PROTOCOL.md', 'VISUAL-MAP.md',

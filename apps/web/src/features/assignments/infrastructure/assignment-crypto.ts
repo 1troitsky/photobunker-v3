@@ -3,6 +3,9 @@ import {
 } from '../../identity/infrastructure/crypto'
 import type { PackageV2 } from '../../identity/infrastructure/crypto'
 
+import {validateAssignmentCameraPreset} from '../domain/assignment-camera-preset'
+import type {AssignmentCameraPreset} from '../domain/assignment-camera-preset'
+
 const encoder=new TextEncoder()
 const decoder=new TextDecoder('utf-8',{fatal:true})
 
@@ -14,9 +17,16 @@ export type PrivateAssignmentV2={
   version:2;title:string;instructions:string
   photoInstructions:string;videoInstructions:string;audioInstructions:string
 }
-export type PrivateAssignment=PrivateAssignmentV1|PrivateAssignmentV2
+export type PrivateAssignmentV3=Omit<PrivateAssignmentV2,'version'>&{
+  version:3;teamId:string|null
+}
+export type PrivateAssignmentV4=Omit<PrivateAssignmentV3,'version'>&{
+  version:4;cameraPreset:AssignmentCameraPreset|null
+}
+export type PrivateAssignment=PrivateAssignmentV1|PrivateAssignmentV2|PrivateAssignmentV3|PrivateAssignmentV4
 
-export function upgradePrivateAssignment(value:PrivateAssignment):PrivateAssignmentV2{
+export function upgradePrivateAssignment(value:PrivateAssignment):PrivateAssignmentV2|PrivateAssignmentV3|PrivateAssignmentV4{
+  if(value.version===3||value.version===4)return value
   return {
     version:2,title:value.title,instructions:value.instructions,
     photoInstructions:value.version===2?value.photoInstructions:'',
@@ -40,23 +50,27 @@ function contentScope(ownerAccountId:string,assignmentId:string):Uint8Array<Arra
 }
 function grantScope(input:{
   assignmentId:string;inviteId:string;ownerAccountId:string
-  recipientAccountId:string;role:'contributor';expiresAt:number
+  recipientAccountId:string;role:'contributor'|'viewer'|'curator';expiresAt:number
 }):string{
   return 'pb3.assignment-invite-dek.v1\n'+JSON.stringify({version:1,...input})
 }
 export function validatePrivateAssignment(value:PrivateAssignment):void {
-  if(!value||![1,2].includes(value.version)
+  if(!value||![1,2,3,4].includes(value.version)
     ||typeof value.title!=='string'||value.title.trim().length<1
     ||value.title.length>120||typeof value.instructions!=='string'
     ||value.instructions.length>4000)
     throw Error('assignment.invalid_text')
-  if(value.version===2){
-    if(Object.keys(value).join('|')!==
-      'version|title|instructions|photoInstructions|videoInstructions|audioInstructions'
+  if(value.version!==1){
+    const keys='version|title|instructions|photoInstructions|videoInstructions|audioInstructions'
+    if(Object.keys(value).join('|')!==(value.version===4?keys+'|teamId|cameraPreset':value.version===3?keys+'|teamId':keys)
       ||[value.photoInstructions,value.videoInstructions,value.audioInstructions]
         .some(v=>typeof v!=='string'||v.length>2000))
       throw Error('assignment.invalid_media_instructions')
   }
+  if((value.version===3||value.version===4)&&value.teamId!==null
+    &&(typeof value.teamId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.teamId)))
+    throw Error('assignment.invalid_team')
+  if(value.version===4&&value.cameraPreset!==null)validateAssignmentCameraPreset(value.cameraPreset)
 }
 
 async function unwrapOwnerKey<T>(
@@ -153,7 +167,7 @@ export async function resealOwnerAssignment(
 export async function wrapAssignmentForRecipient(
   owner:PackageV2,assignmentId:string,envelope:AssignmentEnvelope,
   invite:{
-    inviteId:string;recipientAccountId:string;expiresAt:number;role:'contributor'
+    inviteId:string;recipientAccountId:string;expiresAt:number;role:'contributor'|'viewer'|'curator'
   },recipientECDHSpki:string,
 ):Promise<AssignmentInviteEnvelope>{
   const context={
@@ -186,7 +200,7 @@ export async function openRecipientAssignment(
   context:{
     assignmentId:string;inviteId:string
     ownerAccountId:string;recipientAccountId:string
-    role:'contributor';expiresAt:number
+    role:'contributor'|'viewer'|'curator';expiresAt:number
   },
   shared:AssignmentInviteEnvelope,
   privateEnvelope:AssignmentEnvelope,

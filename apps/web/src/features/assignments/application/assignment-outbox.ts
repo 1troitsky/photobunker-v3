@@ -1,14 +1,21 @@
+import { validAssignmentRole, type AssignmentRole } from '../domain/assignment-role'
 import Dexie, { type Table } from 'dexie'
+import { shallowRef } from 'vue'
 import {mixedCreationStage,validMixedCreationIntent} from '../domain/mixed-creation'
 import type {MixedCreationIntent,MixedCreationStage} from '../domain/mixed-creation'
 import { activeSession, requireSession } from '../../identity/application/session'
+import {sameSessionDevice} from '../../identity/application/session-device'
 import { jsonApi } from '../../identity/infrastructure/api'
 import { importSigner, sign, verify, importSpki, digest, hex, b64, unb64 } from '../../identity/infrastructure/crypto'
 import { pinnedPeer } from '../../sharing/key-directory'
 import { listOutgoingGrants } from '../../sharing/grant-flow'
 import { listOutgoingMediaGrants,parseMediaGrantContract } from '../../media/application/media-grants'
 import { listLocalMedia } from '../../media/application/media-outbox'
+import { listLocalTeams } from '../../people/application/team-book'
 import type { MediaCaptureIntent } from '../../media/application/media-outbox'
+import {signedEditAllowed,signedReplaceOriginal,signedViewMode,signedShareAllowed,validViewMode,type AssignmentViewMode} from '../domain/assignment-file-access'
+import {signedNumberFiles} from '../domain/assignment-file-number'
+import {signedImportAllowed} from '../domain/assignment-import-policy'
 import { sealAssignment, resealOwnerAssignment, openOwnerAssignment, wrapAssignmentForRecipient, validatePrivateAssignment, upgradePrivateAssignment } from '../infrastructure/assignment-crypto'
 import type { AssignmentEnvelope, AssignmentInviteEnvelope, PrivateAssignment } from '../infrastructure/assignment-crypto'
 import { preparePhotoMetadata } from '../../photo-sync/domain/capture-metadata'
@@ -28,7 +35,14 @@ export type {AssignmentMonthlyUsage} from './monthly-usage'
 import type {AssignmentRemovalNotice,CheckedAssignmentRemovalNotice} from './verify-removal-notice'
 import type { AdvancedRules } from '../domain/advanced-rules'
 
-export type AssignmentOperationKind='create'|'invite'|'accept'|'remove-member'|'submit'|'media-submit'|'state'|'policy'|'private'|'schedule'|'retention'
+import {
+  PUBLIC_POLICY_DOMAIN,ZERO_POLICY_HASH,publicPolicyPath,requestPublicPolicy,verifyPublicPolicy,
+} from '../../media/application/public-card-policy'
+import type {
+  PublicPolicyDraft,PublicPolicyKind,PublicPolicyContract,PublicPolicyReceipt,PublicationSource,
+} from '../../media/application/public-card-policy'
+
+export type AssignmentOperationKind='create'|'invite'|'accept'|'remove-member'|'submit'|'media-submit'|'state'|'policy'|'private'|'schedule'|'retention'|'public-card-policy'
 export type AssignmentOperationState='queued'|'retry'|'sent'|'conflict'
 
 export interface AssignmentOperation {
@@ -42,6 +56,7 @@ export interface AssignmentOperation {
   createdAt:number
   lastError?:string
   prerequisiteGrantId?:string
+  prerequisiteOperationId?:string
 }
 export interface LocalAssignment {
   id:string
@@ -95,7 +110,12 @@ export type AssignmentListing={
   startsAt:number
   endsAt:number|null
 }
+export { validAssignmentRole, type AssignmentRole } from '../domain/assignment-role'
+type ReinviteProof={contract:string;signature:string}
+type RejoinCache={key:string;inviteId:string;covered:Record<string,string>;ownerAccountId:string;accountId:string}
 export type ReceivedAssignmentInvite={
+  reinviteChain?:ReinviteProof[]
+  role?:AssignmentRole
   inviteId:string
   assignmentId:string
   ownerAccountId:string
@@ -108,10 +128,10 @@ export type ReceivedAssignmentInvite={
 
 /** P1-23: freshly fetched owner-only roster; never an offline entitlement. */
 export type AssignmentParticipant={
-  inviteId:string;recipientAccountId:string;role:'contributor'
+  inviteId:string;recipientAccountId:string;role:AssignmentRole
   state:'pending'|'accepted'|'removed';expiresAt:number;expired:boolean
   contract:string;signature:string
-  removalContract?:string|null;removalSignature?:string|null
+  removalContract?:string|null;removalSignature?:string|null;reinvited?:boolean
 }
 type AssignmentParticipantsPage={
   items:AssignmentParticipant[];nextCursor:string|null;serverNowMs:number
@@ -133,7 +153,7 @@ export async function verifyAssignmentParticipantRoster(
     if(!item||typeof item.inviteId!=='string'
       ||typeof item.recipientAccountId!=='string'
       ||ids.has(item.inviteId)
-      ||item.role!=='contributor'
+      ||!validAssignmentRole(item.role)
       ||!['pending','accepted','removed'].includes(item.state)
       ||!Number.isSafeInteger(item.expiresAt)
       ||item.expired!==(item.state==='pending'&&item.expiresAt<=page.serverNowMs)
@@ -249,11 +269,14 @@ export function signedPolicyRequirements(item:AssignmentListing):CaptureRequirem
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const amend=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
   if(amend.version===1)return {...NO_CAPTURE_REQUIREMENTS}
-  if(![2,3,4,5,6].includes(amend.version as number)||typeof amend.requiredCategory!=='boolean'
+  if(![2,3,4,5,6,7,8,9,10,11,12].includes(amend.version as number)||typeof amend.requiredCategory!=='boolean'
     ||typeof amend.requiredGps!=='boolean'
     ||!Number.isInteger(amend.descriptionMinLength)
     ||(amend.descriptionMinLength as number)<0
     ||(amend.descriptionMinLength as number)>4000)
+    throw Error('assignment.invalid_capture_requirements')
+  if((amend.version===6||amend.version===7||amend.version===8||amend.version===9||amend.version===10||amend.version===11||amend.version===12)&&Array.isArray(amend.allowedMedia)&&!amend.allowedMedia.includes('photo')
+    &&(amend.requiredCategory||amend.descriptionMinLength!==0||amend.requiredGps))
     throw Error('assignment.invalid_capture_requirements')
   return {
     requiredCategory:amend.requiredCategory,
@@ -263,9 +286,10 @@ export function signedPolicyRequirements(item:AssignmentListing):CaptureRequirem
 }
 
 export type AllowedAssignmentMedia=Array<'photo'|'video'|'audio'>
-export function validAllowedMedia(value:unknown):value is AllowedAssignmentMedia{
+export function validAllowedMedia(value:unknown,independent=false):value is AllowedAssignmentMedia{
   return Array.isArray(value)&&[
     ['photo'],['photo','video'],['photo','audio'],['photo','video','audio'],
+    ...(independent?[['video'],['audio'],['video','audio']]:[]),
   ].some(v=>JSON.stringify(v)===JSON.stringify(value))
 }
 /** Call only after verifySignedAssignmentPolicy; never trust raw server flags. */
@@ -274,8 +298,8 @@ export function signedAllowedAssignmentMedia(item:AssignmentListing):AllowedAssi
   if(!item.policyAmendmentContract)
     throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version===3||edit.version===4||edit.version===5||edit.version===6){
-    if(!validAllowedMedia(edit.allowedMedia))throw Error('assignment.invalid_allowed_media')
+  if(edit.version===3||edit.version===4||edit.version===5||edit.version===6||edit.version===7||edit.version===8||edit.version===9||edit.version===10||edit.version===11||edit.version===12){
+    if(!validAllowedMedia(edit.allowedMedia,edit.version===6||edit.version===7||edit.version===8||edit.version===9||edit.version===10||edit.version===11||edit.version===12))throw Error('assignment.invalid_allowed_media')
     return edit.allowedMedia
   }
   if(edit.version===1||edit.version===2)return ['photo']
@@ -289,7 +313,7 @@ export function signedMediaRequirements(
   if(item.policyRevision===1)return {...NO_CAPTURE_REQUIREMENTS}
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version!==5&&edit.version!==6)return {...NO_CAPTURE_REQUIREMENTS}
+  if(edit.version!==5&&edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9&&edit.version!==10&&edit.version!==11&&edit.version!==12)return {...NO_CAPTURE_REQUIREMENTS}
   const rules=edit[kind==='video'?'videoRequirements':'audioRequirements']
   if(!validCaptureRequirements(rules))throw Error('assignment.invalid_media_requirements')
   if(!signedAllowedAssignmentMedia(item).includes(kind)
@@ -304,7 +328,7 @@ export function signedAdvancedRequirements(
   if(item.policyRevision===1)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(edit.version!==6)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
+  if(edit.version!==6&&edit.version!==7&&edit.version!==8&&edit.version!==9&&edit.version!==10&&edit.version!==11&&edit.version!==12)return {...EMPTY_ADVANCED_RULES,allowedCategories:[],requiredTags:[]}
   const field=kind==='photo'?'photoAdvanced':kind==='video'?'videoAdvanced':'audioAdvanced'
   const result=normalizeAdvancedRules(edit[field],true)
   if(!signedAllowedAssignmentMedia(item).includes(kind)
@@ -344,12 +368,13 @@ export function signedPolicyGoals(item:AssignmentListing):AssignmentProgressGoal
   }
   if(!item.policyAmendmentContract)throw Error('assignment.policy_revision_not_authenticated')
   const amendment=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>
-  if(amendment.version!==4&&amendment.version!==5&&amendment.version!==6){
+  if(amendment.version!==4&&amendment.version!==5&&amendment.version!==6&&amendment.version!==7&&amendment.version!==8&&amendment.version!==9&&amendment.version!==10&&amendment.version!==11&&amendment.version!==12){
     if((item.videoGoal??null)!==null||(item.audioGoal??null)!==null)
       throw Error('assignment.unsigned_media_goal')
     return result
   }
-  if(!validAllowedMedia(amendment.allowedMedia)
+  if(!validAllowedMedia(amendment.allowedMedia,amendment.version===6||amendment.version===7||amendment.version===8||amendment.version===9||amendment.version===10||amendment.version===11||amendment.version===12)
+    ||(item.photoGoal!==null&&!amendment.allowedMedia.includes('photo'))
     ||!progressGoal(amendment.videoGoal,999)
     ||!progressGoal(amendment.audioGoal,999)
     ||(amendment.videoGoal!==null&&!amendment.allowedMedia.includes('video'))
@@ -605,12 +630,13 @@ async function verifyScheduleHistory(item:AssignmentListing,spki:string):Promise
 export type AssignmentRetention={
   filesAccessUntil:number|null
   assignmentAccessUntil:number|null
-  deleteOriginals:false
+  deleteOriginals:boolean
 }
 export function validAssignmentRetention(value:AssignmentRetention):boolean{
   return (value.filesAccessUntil===null||validScheduleTime(value.filesAccessUntil))
     &&(value.assignmentAccessUntil===null||validScheduleTime(value.assignmentAccessUntil))
-    &&value.deleteOriginals===false
+    &&typeof value.deleteOriginals==='boolean'
+    &&(!value.deleteOriginals||value.assignmentAccessUntil!==null)
     &&(value.filesAccessUntil===null||value.assignmentAccessUntil===null
       ||value.assignmentAccessUntil>=value.filesAccessUntil)
 }
@@ -662,6 +688,7 @@ function parseRetentionEvent(raw:string):Record<string,unknown>{
     ||JSON.stringify(e)!==raw
     ||typeof e.operationId!=='string'
     ||!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(e.operationId)
+    ||![1,2].includes(Number(e.version))||(e.version===1&&e.deleteOriginals!==false)
     ||!validAssignmentRetention(e as AssignmentRetention))
     throw Error('assignment.retention_not_authenticated')
   return e
@@ -672,14 +699,14 @@ async function verifyRetentionEvent(
 ):Promise<void>{
   const e=parseRetentionEvent(raw)
   const rootHash=hex(await digest(new TextEncoder().encode(item.policyContract)))
-  if(e.version!==1||e.assignmentId!==item.assignmentId
+  if((e.version!==1&&e.version!==2)||e.assignmentId!==item.assignmentId
     ||e.ownerAccountId!==item.ownerAccountId
     ||e.rootPolicyHash!==rootHash
     ||e.previousRetentionHash!==previousHash
     ||e.fromRetentionRevision!==from
     ||e.toRetentionRevision!==from+1
     ||!await verify(await importSpki(spki),
-      'pb3.assignment-retention.v1\n'+raw,signature))
+      'pb3.assignment-retention.v'+e.version+'\n'+raw,signature))
     throw Error('assignment.retention_not_authenticated')
 }
 async function verifyRetentionHistory(item:AssignmentListing,spki:string):Promise<void>{
@@ -725,6 +752,10 @@ class AssignmentDB extends Dexie {
   capturePolicies!:Table<CachedCapturePolicy,string>
   privateSummaries!:Table<CachedPrivateAssignment,string>
   revocations!:Table<CachedVerifiedRemoval,string>
+  removalHistory!:Table<CachedVerifiedRemoval,string>
+  rejoined!:Table<RejoinCache,string>
+  publicPolicies!:Table<{key:string;receipt:PublicPolicyReceipt|null},string>
+  publicSources!:Table<{key:string;scope:PublicationSource},string>
   constructor(){
     super('pb3-assignment-operation-outbox-v1')
     this.version(1).stores({
@@ -753,12 +784,14 @@ class AssignmentDB extends Dexie {
       privateSummaries:'&key, accountId, assignmentId',
       revocations:'&key, accountId, assignmentId',
     })
+    this.version(5).stores({publicPolicies:'&key',publicSources:'&key'})
+    this.version(6).stores({removalHistory:'&key, accountId, assignmentId',rejoined:'&key, accountId'})
   }
 }
 const db=new AssignmentDB()
 
 function assertSame(s:ReturnType<typeof requireSession>):void {
-  if(activeSession.value!==s)throw new Error('identity.changed')
+  if(!sameSessionDevice(s,activeSession.value))throw new Error('identity.changed')
 }
 function domain(kind:AssignmentOperationKind):string{
   const signedDomains:Record<AssignmentOperationKind,string>={
@@ -773,6 +806,7 @@ function domain(kind:AssignmentOperationKind):string{
     private:'pb3.assignment-private.v2\n',
     schedule:'pb3.assignment-schedule.v1\n',
     retention:'pb3.assignment-retention.v1\n',
+    'public-card-policy':PUBLIC_POLICY_DOMAIN,
   }
   return signedDomains[kind]
 }
@@ -795,10 +829,29 @@ async function signedOperation(
   requirementGrantId?:string,
 ):Promise<AssignmentOperation>{
   const s=requireSession()
-  const contract=JSON.stringify(payload)
+  const json=JSON.stringify(payload)
+  // AssignmentContract::signed checks PHP json_encode bytes. Policy v6
+  // includes category/tag labels, so match its Unicode escaping before signing.
+  const contract=kind==='policy'&&(payload.version===6||payload.version===7||payload.version===8||payload.version===9||payload.version===10||payload.version===11||payload.version===12)
+    ?json.replace(/[\u007f-\uffff]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'))
+    :json
   const signingDomain=kind==='media-submit'
     ?mediaSubmissionSigningDomain(payload.version)
-    :kind==='policy'&&payload.version===6
+    :kind==='retention'&&payload.version===2?'pb3.assignment-retention.v2\n'
+    :kind==='accept'&&payload.version===2?'pb3.assignment-accept.v2\n'
+    :kind==='policy'&&payload.version===12
+      ?'pb3.assignment-policy.v12\n'
+    :kind==='policy'&&payload.version===11
+      ?'pb3.assignment-policy.v11\n'
+    :kind==='policy'&&payload.version===10
+      ?'pb3.assignment-policy.v10\n'
+    :kind==='policy'&&payload.version===9
+      ?'pb3.assignment-policy.v9\n'
+      :kind==='policy'&&payload.version===8
+      ?'pb3.assignment-policy.v8\n'
+      :kind==='policy'&&payload.version===7
+      ?'pb3.assignment-policy.v7\n'
+      :kind==='policy'&&payload.version===6
       ?'pb3.assignment-policy.v6\n'
       :kind==='policy'&&payload.version===5
       ?'pb3.assignment-policy.v5\n'
@@ -822,11 +875,29 @@ async function persist(op:AssignmentOperation):Promise<void>{
   void flushAssignmentOutbox()
 }
 
+async function requireAssignableTeam(teamId:string):Promise<void>{
+  if(!(await listLocalTeams()).some(team=>team.teamId===teamId&&team.delivery!=='conflict'))
+    throw Error('Выберите доступную команду.')
+}
+
 export async function queueAssignmentCreation(input:{
   title:string;instructions:string;photoGoal:number|null;endsAt?:number|null
+  photoInstructions?:string;videoInstructions?:string;audioInstructions?:string
+  teamId?:string
+  cameraPreset?:import('../domain/assignment-camera-preset').AssignmentCameraPreset|null
   mixedCreation?:MixedCreationIntent
+  initialSchedule?:AssignmentSchedule
+  initialRetention?:AssignmentRetention
+  initialPublicPolicy?:PublicPolicyDraft
+  initialPolicy?:MixedCreationIntent&CaptureRequirements&{
+    photoAdvanced:AdvancedRules
+    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean;replaceOriginal?:boolean;viewMode?:AssignmentViewMode;allowShare?:boolean
+    videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
+    videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
+  }
 }):Promise<string>{
   const s=requireSession()
+  if(input.teamId)await requireAssignableTeam(input.teamId)
   // Freeze what the user explicitly chose *before* asynchronous encryption.
   const intent=input.mixedCreation?{
     allowedMedia:[...input.mixedCreation.allowedMedia],
@@ -838,10 +909,37 @@ export async function queueAssignmentCreation(input:{
   if(input.photoGoal!==null&&(!Number.isInteger(input.photoGoal)
     ||input.photoGoal<1||input.photoGoal>9999))throw Error('assignment.invalid_goal')
   const id=crypto.randomUUID(),operationId=crypto.randomUUID()
-  const startsAt=Date.now(),endsAt=input.endsAt??null
-  const data:PrivateAssignment={
-    version:1,title:input.title.trim(),instructions:input.instructions,
+  const startsAt=Date.now(),endsAt=input.initialSchedule?null:input.endsAt??null
+  const schedule=input.initialSchedule,retention=input.initialRetention,policy=input.initialPolicy
+  if(schedule&&!validAssignmentSchedule(schedule))throw Error('assignment.invalid_schedule')
+  if(retention&&!validAssignmentRetention(retention))throw Error('assignment.invalid_retention')
+  const scheduleEnd=schedule?schedule.endsAt:endsAt
+  if(retention&&[retention.filesAccessUntil,retention.assignmentAccessUntil].some(date=>
+    date!==null&&(date<=startsAt||(scheduleEnd!==null&&date<scheduleEnd))))
+    throw Error('assignment.retention_deadline_not_allowed')
+  if(policy&&(intent||!validCaptureRequirements({
+    requiredCategory:policy.requiredCategory,
+    descriptionMinLength:policy.descriptionMinLength,
+    requiredGps:policy.requiredGps,
+  })
+    ||(policy.videoRequirements&&!validCaptureRequirements(policy.videoRequirements))
+    ||(policy.audioRequirements&&!validCaptureRequirements(policy.audioRequirements))
+    ||!validAllowedMedia(policy.allowedMedia,true)
+    ||(!policy.allowedMedia.includes('photo')&&(input.photoGoal!==null
+      ||policy.requiredCategory||policy.descriptionMinLength!==0||policy.requiredGps))
+    ||!progressGoal(policy.videoGoal,999)||!progressGoal(policy.audioGoal,999)
+    ||(policy.videoGoal!==null&&!policy.allowedMedia.includes('video'))
+    ||(policy.audioGoal!==null&&!policy.allowedMedia.includes('audio'))))
+    throw Error('assignment.invalid_capture_requirements')
+  const text={title:input.title.trim(),instructions:input.instructions}
+  const media={
+    photoInstructions:input.photoInstructions??'',videoInstructions:input.videoInstructions??'',
+    audioInstructions:input.audioInstructions??'',
   }
+  const data:PrivateAssignment=input.cameraPreset
+    ?{version:4,...text,...media,teamId:input.teamId??null,cameraPreset:input.cameraPreset}
+    :input.teamId?{version:3,...text,...media,teamId:input.teamId}
+    :input.photoInstructions===undefined?{version:1,...text}:{version:2,...text,...media}
   const privateEnvelope=await sealAssignment(s.pkg,id,data)
   const payload={
     version:1,assignmentId:id,operationId,ownerAccountId:s.accountId,
@@ -850,12 +948,70 @@ export async function queueAssignmentCreation(input:{
     allowedMedia:['photo'],privateEnvelope,
   }
   const op=await signedOperation('create','/assignments/v1',payload)
+  const operations=[op]
+  const rootPolicyHash=hex(await digest(new TextEncoder().encode(op.contract)))
+  const addInitial=async(kind:'policy'|'schedule'|'retention',version:number,contract:Record<string,unknown>)=>{
+    const next=await signedOperation(kind,'/assignments/v1/'+id+'/'+kind,{
+      version,operationId:crypto.randomUUID(),assignmentId:id,ownerAccountId:s.accountId,
+      rootPolicyHash,...contract,
+    })
+    next.prerequisiteOperationId=operations[operations.length-1]!.id
+    next.createdAt=op.createdAt+operations.length
+    operations.push(next)
+  }
+  // Install capture requirements before exposing the configured time window.
+  if(policy){
+    if(policy.allowImport!==undefined&&typeof policy.allowImport!=='boolean')throw Error('assignment.invalid_import_policy')
+    if(policy.numberFiles!==undefined&&typeof policy.numberFiles!=='boolean')throw Error('assignment.invalid_numbering_policy')
+    if(policy.allowEdit!==undefined&&typeof policy.allowEdit!=='boolean')throw Error('assignment.invalid_edit_policy')
+    if(policy.replaceOriginal!==undefined&&typeof policy.replaceOriginal!=='boolean'
+      ||policy.replaceOriginal&&(policy.allowEdit===false||!policy.allowedMedia.includes('photo')))
+      throw Error('assignment.invalid_replacement_policy')
+    if(policy.viewMode!==undefined&&!validViewMode(policy.viewMode))throw Error('assignment.invalid_view_policy')
+    if(policy.allowShare!==undefined&&typeof policy.allowShare!=='boolean')throw Error('assignment.invalid_share_policy')
+    const version=policy.allowShare===false?12:policy.viewMode!==undefined&&policy.viewMode!=='full'?11:policy.replaceOriginal===true?10:policy.allowEdit===false?9:policy.numberFiles===true?8:policy.allowImport===false?7:6
+    await addInitial('policy',version,{
+      previousPolicyHash:rootPolicyHash,fromPolicyRevision:1,toPolicyRevision:2,
+      photoGoal:input.photoGoal,allowedMedia:policy.allowedMedia,
+      requiredCategory:policy.requiredCategory,descriptionMinLength:policy.descriptionMinLength,
+      requiredGps:policy.requiredGps,videoGoal:policy.videoGoal,audioGoal:policy.audioGoal,
+      videoRequirements:policy.videoRequirements??NO_CAPTURE_REQUIREMENTS,
+      audioRequirements:policy.audioRequirements??NO_CAPTURE_REQUIREMENTS,
+      photoAdvanced:normalizeAdvancedRules(policy.photoAdvanced),
+      videoAdvanced:normalizeAdvancedRules(policy.videoAdvanced??EMPTY_ADVANCED_RULES),
+      audioAdvanced:normalizeAdvancedRules(policy.audioAdvanced??EMPTY_ADVANCED_RULES),
+      ...(version>=7?{allowImport:policy.allowImport??true}:{}),
+      ...(version>=8?{numberFiles:policy.numberFiles??false}:{}),
+      ...(version>=9?{allowEdit:policy.allowEdit??true}:{}),
+      ...(version>=10?{replaceOriginal:policy.replaceOriginal??false}:{}),
+      ...(version>=11?{viewMode:policy.viewMode??'full'}:{}),
+      ...(version===12?{allowShare:policy.allowShare??true}:{}),
+    })
+  }
+  if(schedule&&(schedule.startsAt!==startsAt||schedule.endsAt!==endsAt||!schedule.blockBeforeStart))
+    await addInitial('schedule',1,{
+      previousScheduleHash:rootPolicyHash,fromScheduleRevision:1,toScheduleRevision:2,
+      startsAt:schedule.startsAt,endsAt:schedule.endsAt,
+      blockBeforeStart:schedule.blockBeforeStart,blockAfterEnd:schedule.blockAfterEnd,
+    })
+  if(retention&&(retention.filesAccessUntil!==null||retention.assignmentAccessUntil!==null))
+    await addInitial('retention',retention.deleteOriginals?2:1,{
+      previousRetentionHash:rootPolicyHash,fromRetentionRevision:1,toRetentionRevision:2,
+      filesAccessUntil:retention.filesAccessUntil,assignmentAccessUntil:retention.assignmentAccessUntil,
+      deleteOriginals:retention.deleteOriginals,
+    })
+  if(input.initialPublicPolicy){
+    const next=await signedPublicPolicy('assignment',id,input.initialPublicPolicy)
+    next.prerequisiteOperationId=operations[operations.length-1]!.id
+    next.createdAt=op.createdAt+operations.length
+    operations.push(next)
+  }
   // Account-sign the durable public *intent* against this exact immutable
   // root contract. Without this, tampering with IndexedDB could make the
   // unlocked client sign an unrequested video/audio policy after reconnect.
   const mixedContract=intent?JSON.stringify({
     version:1,assignmentId:id,ownerAccountId:s.accountId,
-    rootHash:hex(await digest(new TextEncoder().encode(op.contract))),
+    rootHash:rootPolicyHash,
     allowedMedia:intent.allowedMedia,
     videoGoal:intent.videoGoal,audioGoal:intent.audioGoal,
   }):undefined
@@ -868,15 +1024,72 @@ export async function queueAssignmentCreation(input:{
     await db.assignments.put({
       id,ownerAccountId:s.accountId,createdAt:startsAt,
       state:'queued',privateEnvelope,photoGoal:input.photoGoal,
-      startsAt,endsAt,
+      startsAt:schedule?.startsAt??startsAt,endsAt:scheduleEnd,
       ...(intent?{mixedCreation:intent,
         mixedCreationContract:mixedContract,
         mixedCreationSignature:mixedSignature}:{}),
     })
-    await db.operations.put(op)
+    await db.operations.bulkPut(operations)
   })
   void flushAssignmentOutbox()
   return id
+}
+
+async function signedPublicPolicy(kind:PublicPolicyKind,id:string,draft:PublicPolicyDraft,
+  revision=0,previousHash=ZERO_POLICY_HASH):Promise<AssignmentOperation>{
+  return signedOperation('public-card-policy',publicPolicyPath(kind,id),{
+    version:1,kind,subjectId:id,accountId:requireSession().accountId,
+    revision:revision+1,previousHash,enabled:draft.enabled,fields:{...draft.fields},
+  })
+}
+async function localPublicPolicy(kind:PublicPolicyKind,id:string){
+  const s=requireSession()
+  const path=publicPolicyPath(kind,id)
+  const ops=await db.operations.where('accountId').equals(s.accountId).sortBy('createdAt')
+  assertSame(s)
+  return ops.reverse().find(op=>op.kind==='public-card-policy'&&op.path===path&&op.state!=='conflict')
+}
+export async function readPublicPolicyDraft(kind:PublicPolicyKind,id:string):Promise<{
+  contract:PublicPolicyContract|null;pending:boolean;hash:string
+}>{
+  const s=requireSession()
+  const local=await localPublicPolicy(kind,id)
+  if(local&&(local.state!=='sent'||!s.online||!navigator.onLine)){
+    const contract=await verifyPublicPolicy(local,kind,id)
+    assertSame(s)
+    return {contract,pending:local.state!=='sent',hash:hex(await digest(new TextEncoder().encode(local.contract)))}
+  }
+  const key=s.accountId+publicPolicyPath(kind,id)
+  const online=s.online&&navigator.onLine
+  const policy=online?(await requestPublicPolicy(kind,id)).policy:(await db.publicPolicies.get(key))?.receipt
+  const contract=policy?await verifyPublicPolicy(policy,kind,id):null
+  const hash=policy?hex(await digest(new TextEncoder().encode(policy.contract))):ZERO_POLICY_HASH
+  assertSame(s)
+  if(policy&&hash!==policy.hash)throw Error('public_card.invalid_policy')
+  if(online)await db.publicPolicies.put({key,receipt:policy??null})
+  return {contract,pending:false,hash}
+}
+export async function cachedPublicSource(kind:'photo'|'media',id:string,scope?:PublicationSource){
+  const s=requireSession()
+  const key=s.accountId+publicPolicyPath(kind,id)
+  if(scope)await db.publicSources.put({key,scope})
+  const row=scope??(await db.publicSources.get(key))?.scope
+  assertSame(s)
+  return row&&row.expiresAt>Date.now()?row:undefined
+}
+export async function queuePublicPolicy(kind:PublicPolicyKind,id:string,draft:PublicPolicyDraft,
+  revision:number,previousHash:string):Promise<string>{
+  const s=requireSession()
+  const op=await signedPublicPolicy(kind,id,draft,revision,previousHash)
+  assertSame(s)
+  await db.transaction('rw',db.operations,async()=>{
+    const ops=await db.operations.where('accountId').equals(s.accountId).toArray()
+    if(ops.some(row=>row.path===op.path&&(row.state==='queued'||row.state==='retry')))
+      throw Error('public_card.policy_pending')
+    await db.operations.add(op)
+  })
+  void flushAssignmentOutbox()
+  return op.id
 }
 
 export async function listLocalAssignmentDrafts():Promise<LocalAssignment[]> {
@@ -936,7 +1149,7 @@ export async function verifySignedAssignmentPolicy(
     try{edit=JSON.parse(item.policyAmendmentContract) as Record<string,unknown>}
     catch{throw new Error('assignment.invalid_policy_revision')}
     const type=edit.version
-    if(type!==1&&type!==2&&type!==3&&type!==4&&type!==5&&type!==6)throw Error('assignment.invalid_policy_revision')
+    if(type!==1&&type!==2&&type!==3&&type!==4&&type!==5&&type!==6&&type!==7&&type!==8&&type!==9&&type!==10&&type!==11&&type!==12)throw Error('assignment.invalid_policy_revision')
     const expected=[
       'version','operationId','assignmentId','ownerAccountId',
       'rootPolicyHash','previousPolicyHash','fromPolicyRevision',
@@ -944,11 +1157,17 @@ export async function verifySignedAssignmentPolicy(
       ...(type>=2?['requiredCategory','descriptionMinLength','requiredGps']:[]),
       ...(type>=4?['videoGoal','audioGoal']:[]),
       ...(type>=5?['videoRequirements','audioRequirements']:[]),
-      ...(type===6?['photoAdvanced','videoAdvanced','audioAdvanced']:[]),
+      ...(type>=6?['photoAdvanced','videoAdvanced','audioAdvanced']:[]),
+      ...(type>=7?['allowImport']:[]),
+      ...(type>=8?['numberFiles']:[]),
+      ...(type>=9?['allowEdit']:[]),
+      ...(type>=10?['replaceOriginal']:[]),
+      ...(type>=11?['viewMode']:[]),
+      ...(type===12?['allowShare']:[]),
     ]
     if(Object.keys(edit).sort().join('|')!==expected.sort().join('|')
       ||!await verify(await importSpki(trustedSpki),
-        (type===6?'pb3.assignment-policy.v6\n'
+        (type===12?'pb3.assignment-policy.v12\n':type===11?'pb3.assignment-policy.v11\n':type===10?'pb3.assignment-policy.v10\n':type===9?'pb3.assignment-policy.v9\n':type===8?'pb3.assignment-policy.v8\n':type===7?'pb3.assignment-policy.v7\n':type===6?'pb3.assignment-policy.v6\n'
           :type===5?'pb3.assignment-policy.v5\n'
           :type===4?'pb3.assignment-policy.v4\n'
           :type===3?'pb3.assignment-policy.v3\n'
@@ -961,12 +1180,18 @@ export async function verifySignedAssignmentPolicy(
       ||edit.rootPolicyHash!==originalHash
       ||edit.toPolicyRevision!==item.policyRevision
       ||edit.fromPolicyRevision!==item.policyRevision-1
-      ||(type>=3?!validAllowedMedia(edit.allowedMedia)
+      ||(type>=3?!validAllowedMedia(edit.allowedMedia,type>=6)
         :JSON.stringify(edit.allowedMedia)!==JSON.stringify(['photo']))
       ||edit.photoGoal!==item.photoGoal
       ||typeof edit.previousPolicyHash!=='string'
       ||!/^[a-f0-9]{64}$/.test(edit.previousPolicyHash))
       throw new Error('assignment.policy_revision_mismatch')
+    signedImportAllowed(item)
+    signedNumberFiles(item)
+    signedEditAllowed(item)
+    signedReplaceOriginal(item)
+    signedViewMode(item)
+    signedShareAllowed(item)
     signedPolicyRequirements(item) // hard-fail invalid signed v2-v4 flags
     signedAllowedAssignmentMedia(item)
     signedPolicyGoals(item) // reject spoofed per-kind server columns
@@ -1135,6 +1360,21 @@ export function assertSignedPolicyProgress(
  * local drafts are never discarded because the network or quota is unavailable.
  * Actual admission remains atomic on the backend under the account lock.
  */
+/** Runtime availability only; a server flag cannot authorize deletion. */
+export async function ownerRetentionDeletionAvailable():Promise<boolean>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return false
+  const value=await jsonApi<{ownerRetentionDeletion?:unknown}>('/assignments/v1/capabilities')
+  assertSame(s)
+  return value.ownerRetentionDeletion===true
+}
+export async function ownerPhotoReplacementAvailable():Promise<boolean>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return false
+  const value=await jsonApi<{ownerPhotoReplacement?:unknown}>('/assignments/v1/capabilities')
+  assertSame(s)
+  return value.ownerPhotoReplacement===true
+}
 export async function listServerAssignmentUsage():Promise<import('./monthly-usage').AssignmentMonthlyUsage>{
   const session=requireSession()
   if(!session.online)throw Error('assignment.offline')
@@ -1143,31 +1383,51 @@ export async function listServerAssignmentUsage():Promise<import('./monthly-usag
   return parseAssignmentMonthlyUsage(value)
 }
 
+// Reuse verified ancestry only inside this unlocked session. Every fresh
+// listing still verifies its signatures and rejects revision rollback.
+const verifiedHistoryBySession=new WeakMap<ReturnType<typeof requireSession>,Map<string,AssignmentListing>>()
 export async function listServerAssignments(after?:string):Promise<{
+  items:AssignmentListing[];nextCursor:string|null
+}>{
+  const q=after?'?after='+encodeURIComponent(after):''
+  return readAssignmentListings('/assignments/v1'+q)
+}
+export async function getServerAssignmentForEdit(id:string):Promise<AssignmentListing>{
+  const {items}=await readAssignmentListings('/assignments/v1/'+encodeURIComponent(id)+'/editor',id)
+  return items[0]!
+}
+async function readAssignmentListings(path:string,editorId?:string):Promise<{
   items:AssignmentListing[];nextCursor:string|null
 }>{
   const s=requireSession()
   if(!s.online)throw new Error('assignment.offline')
-  const q=after?'?after='+encodeURIComponent(after):''
-  const result=await jsonApi<{items:AssignmentListing[];nextCursor:string|null}>(
-    '/assignments/v1'+q)
+  const result=await jsonApi<{items:AssignmentListing[];nextCursor:string|null}>(path)
   assertSame(s)
+  if(editorId!==undefined&&(result.items.length!==1||result.items[0]?.assignmentId!==editorId
+    ||result.items[0]?.ownerAccountId!==s.accountId))
+    throw Error('assignment.editor_snapshot_mismatch')
+  let checked=verifiedHistoryBySession.get(s)
+  if(!checked){checked=new Map();verifiedHistoryBySession.set(s,checked)}
   for(const item of result.items){
     await verifySignedAssignmentPolicy(item)
-    if((item.privateRevision??1)>1){
+    const previous=checked.get(item.assignmentId)
+    assertSignedPolicyProgress(previous,item)
+    const privateChanged=(item.privateRevision??1)>1&&item.privateRevision!==previous?.privateRevision
+    const scheduleChanged=(item.scheduleRevision??1)>1&&item.scheduleRevision!==previous?.scheduleRevision
+    const retentionChanged=(item.retentionRevision??1)>1&&item.retentionRevision!==previous?.retentionRevision
+    if(privateChanged||scheduleChanged||retentionChanged){
       const trustedSpki=item.ownerAccountId===s.accountId
         ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyPrivateHistory(item,trustedSpki)
+      if(privateChanged)await verifyPrivateHistory(item,trustedSpki)
+      if(scheduleChanged)await verifyScheduleHistory(item,trustedSpki)
+      if(retentionChanged)await verifyRetentionHistory(item,trustedSpki)
     }
-    if((item.scheduleRevision??1)>1){
-      const trustedSpki=item.ownerAccountId===s.accountId
-        ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyScheduleHistory(item,trustedSpki)
-    }
-    if((item.retentionRevision??1)>1){
-      const trustedSpki=item.ownerAccountId===s.accountId
-        ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyRetentionHistory(item,trustedSpki)
+    assertSignedPolicyProgress(checked.get(item.assignmentId),item)
+    checked.delete(item.assignmentId)
+    checked.set(item.assignmentId,{...item,privateEnvelope:structuredClone(item.privateEnvelope)})
+    if(checked.size>128){
+      const oldest=checked.keys().next().value
+      if(oldest!==undefined)checked.delete(oldest)
     }
   }
   assertSame(s)
@@ -1258,11 +1518,40 @@ export async function listCachedAssignmentSnapshots():Promise<AssignmentListing[
   return verified
 }
 
+export async function getCachedAssignmentForEdit(id:string):Promise<AssignmentListing|undefined>{
+  const s=requireSession()
+  const key=s.accountId+'/'+id
+  const [row,removed]=await Promise.all([db.capturePolicies.get(key),db.revocations.get(key)])
+  assertSame(s)
+  if(removed||row?.listing.ownerAccountId!==s.accountId)return
+  await verifySignedAssignmentPolicy(row.listing,true)
+  if(assignmentOpenAt(row.listing,Date.now()))return row.listing
+}
+
+/** A cached signed invite grants local capture only to contributors.
+ * Server-side live membership is checked independently at upload/submission. */
+async function requireCaptureRole(item:AssignmentListing,verifiedFeed?:ReceivedAssignmentInvite[]):Promise<void>{
+  const session=requireSession()
+  if(item.ownerAccountId===session.accountId)return
+  const invites=verifiedFeed??(session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites())
+  const invite=invites.find(i=>i.assignmentId===item.assignmentId&&i.ownerAccountId===item.ownerAccountId&&i.state==='accepted')
+  if(!invite)throw Error('assignment.capture_role_required')
+  await verifyAssignmentInvite(invite,true)
+  assertSame(session)
+  if(JSON.parse(invite.contract).role!=='contributor')throw Error('assignment.capture_role_required')
+}
 export async function listVerifiedCapturePolicies():Promise<AssignmentListing[]>{
   const rows=await listCachedAssignmentSnapshots()
-  return rows.filter(item=>item.state==='active'
-    &&assignmentFilesOpenAt(item,Date.now())
-    &&schedulePermitsAt(item,Date.now()))
+  const session=requireSession()
+  const feed=rows.some(item=>item.ownerAccountId!==session.accountId)
+    ?session.online&&navigator.onLine?await listAssignmentInvites():await listCachedAssignmentInvites():[]
+  assertSame(session)
+  const allowed:AssignmentListing[]=[]
+  for(const item of rows){
+    if(item.state!=='active'||!assignmentFilesOpenAt(item,Date.now())||!schedulePermitsAt(item,Date.now()))continue
+    try{await requireCaptureRole(item,feed);allowed.push(item)}catch{/* no signed capture authority */}
+  }
+  return allowed
 }
 
 export async function signedCaptureBinding(
@@ -1279,7 +1568,9 @@ export async function signedCaptureBinding(
   // against the independently pinned local key, not a live key-directory
   // request that can fail during an API outage.
   await verifySignedAssignmentPolicy(policy,true)
+  await requireCaptureRole(policy)
   if(policy.state!=='active'
+    ||!signedAllowedAssignmentMedia(policy).includes('photo')
     ||!assignmentFilesOpenAt(policy,Date.now())
     ||!assignmentFilesOpenAt(policy,capturedAt)
     ||!schedulePermitsAt(policy,capturedAt)) {
@@ -1398,6 +1689,7 @@ export async function queueAssignmentPolicyChange(
   assignmentId:string,
   next:{photoGoal:number|null;videoGoal?:number|null;audioGoal?:number|null;
     allowedMedia?:AllowedAssignmentMedia
+    allowImport?:boolean;numberFiles?:boolean;allowEdit?:boolean;replaceOriginal?:boolean;viewMode?:AssignmentViewMode;allowShare?:boolean
     videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
     photoAdvanced?:AdvancedRules;videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
   }&CaptureRequirements,
@@ -1417,6 +1709,22 @@ export async function queueAssignmentPolicyChange(
     throw Error('assignment.policy_not_owned')
   await verifySignedAssignmentPolicy(row.listing,true)
   const a=row.listing
+  const previousEdit=signedEditAllowed(a)
+  const previousReplacement=signedReplaceOriginal(a)
+  const previousView=signedViewMode(a)
+  const previousShare=signedShareAllowed(a)
+  const allowShare=next.allowShare??previousShare
+  if(typeof allowShare!=='boolean')throw Error('assignment.invalid_share_policy')
+  const viewMode=next.viewMode??previousView
+  if(!validViewMode(viewMode))throw Error('assignment.invalid_view_policy')
+  const allowEdit=next.allowEdit??previousEdit
+  if(typeof allowEdit!=='boolean')throw Error('assignment.invalid_edit_policy')
+  const previousNumbering=signedNumberFiles(a)
+  const numberFiles=next.numberFiles??previousNumbering
+  if(typeof numberFiles!=='boolean')throw Error('assignment.invalid_numbering_policy')
+  const previousImport=signedImportAllowed(a)
+  const allowImport=next.allowImport??previousImport
+  if(typeof allowImport!=='boolean')throw Error('assignment.invalid_import_policy')
   const previousRules=signedPolicyRequirements(a)
   const previousMedia=signedAllowedAssignmentMedia(a)
   const previousGoals=signedPolicyGoals(a)
@@ -1426,7 +1734,9 @@ export async function queueAssignmentPolicyChange(
   const previousVideoAdvanced=signedAdvancedRequirements(a,'video')
   const previousAudioAdvanced=signedAdvancedRequirements(a,'audio')
   const allowedMedia=next.allowedMedia??previousMedia
-  if(!validAllowedMedia(allowedMedia))throw Error('assignment.invalid_allowed_media')
+  if(!validAllowedMedia(allowedMedia,true))throw Error('assignment.invalid_allowed_media')
+  if(!allowedMedia.includes('photo')&&(photoGoal!==null||requiredCategory||descriptionMinLength!==0||requiredGps))
+    throw Error('assignment.rules_for_disabled_type')
   const videoGoal=next.videoGoal===undefined?previousGoals.videoGoal:next.videoGoal
   const audioGoal=next.audioGoal===undefined?previousGoals.audioGoal:next.audioGoal
   if((videoGoal!==null&&!allowedMedia.includes('video'))
@@ -1439,13 +1749,17 @@ export async function queueAssignmentPolicyChange(
   if(!validCaptureRequirements(videoRequirements)
     ||!validCaptureRequirements(audioRequirements))
     throw Error('assignment.invalid_media_requirements')
-  const photoAdvanced=normalizeAdvancedRules(next.photoAdvanced??previousPhotoAdvanced)
+  const photoAdvanced=normalizeAdvancedRules(allowedMedia.includes('photo')
+    ?next.photoAdvanced??previousPhotoAdvanced:EMPTY_ADVANCED_RULES)
   const videoAdvanced=normalizeAdvancedRules(allowedMedia.includes('video')
     ?next.videoAdvanced??previousVideoAdvanced:{allowedCategories:[],requiredTags:[]})
   const audioAdvanced=normalizeAdvancedRules(allowedMedia.includes('audio')
     ?next.audioAdvanced??previousAudioAdvanced:{allowedCategories:[],requiredTags:[]})
+  const requestedReplacement=next.replaceOriginal??previousReplacement
+  if(typeof requestedReplacement!=='boolean')throw Error('assignment.invalid_replacement_policy')
+  const replaceOriginal=allowEdit&&allowedMedia.includes('photo')&&requestedReplacement
   const mediaChanged=JSON.stringify(allowedMedia)!==JSON.stringify(previousMedia)
-  if(a.state!=='active'||(a.photoGoal===photoGoal&&!mediaChanged
+  if(a.state!=='active'||(a.photoGoal===photoGoal&&!mediaChanged&&allowImport===previousImport&&numberFiles===previousNumbering&&allowEdit===previousEdit&&replaceOriginal===previousReplacement&&viewMode===previousView&&allowShare===previousShare
     &&videoGoal===previousGoals.videoGoal
     &&audioGoal===previousGoals.audioGoal
     &&JSON.stringify(videoRequirements)===JSON.stringify(previousVideoRules)
@@ -1473,15 +1787,23 @@ export async function queueAssignmentPolicyChange(
   const previousContract=a.policyRevision===1?a.policyContract:a.policyAmendmentContract
   if(!previousContract)throw Error('assignment.policy_revision_not_authenticated')
   const previousPolicyHash=hex(await digest(enc.encode(previousContract)))
-  // New edits use v6; historical v1-v5 signatures are immutable.
+  // Upgrade to v7 only for the new restriction; never downgrade a signed v7.
+  const oldVersion=JSON.parse(previousContract).version
+  const version=!allowShare||oldVersion===12?12:viewMode!=='full'||oldVersion===11?11:replaceOriginal||oldVersion===10?10:!allowEdit||oldVersion===9?9:numberFiles||oldVersion===8?8:allowImport===false||oldVersion===7?7:6
   const payload={
-    version:6,operationId:crypto.randomUUID(),assignmentId,
+    version,operationId:crypto.randomUUID(),assignmentId,
     ownerAccountId:s.accountId,rootPolicyHash,previousPolicyHash,
     fromPolicyRevision:a.policyRevision,toPolicyRevision:a.policyRevision+1,
     photoGoal,allowedMedia,
     requiredCategory,descriptionMinLength,requiredGps,
     videoGoal,audioGoal,videoRequirements,audioRequirements,
     photoAdvanced,videoAdvanced,audioAdvanced,
+    ...(version>=7?{allowImport}:{}),
+    ...(version>=8?{numberFiles}:{}),
+    ...(version>=9?{allowEdit}:{}),
+    ...(version>=10?{replaceOriginal}:{}),
+    ...(version>=11?{viewMode}:{}),
+    ...(version===12?{allowShare}:{}),
   }
   const op=await signedOperation('policy',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/policy',payload)
@@ -1518,12 +1840,11 @@ export async function queueAssignmentPrivateTextChange(
     throw Error('assignment.private_edit_pending')
   const old=await openOwnerAssignment(session.pkg,assignmentId,
     listing.privateEnvelope,effectiveAssignmentEnvelope(listing))
-  // A v1 client must never silently discard newer encrypted media instructions.
-  if(old.version===2&&next.version!==2)
+  if(old.version>next.version)
     throw Error('assignment.private_text_downgrade')
-  const validated:PrivateAssignment=next.version===2
-    ?{...upgradePrivateAssignment(next),title:next.title.trim()}
-    :{version:1,title:next.title.trim(),instructions:next.instructions}
+  if((next.version===3||next.version===4)&&next.teamId&&next.teamId!==((old.version===3||old.version===4)?old.teamId:null))
+    await requireAssignableTeam(next.teamId)
+  const validated:PrivateAssignment={...next,title:next.title.trim()}
   validatePrivateAssignment(validated)
   if(JSON.stringify(upgradePrivateAssignment(old))
     ===JSON.stringify(upgradePrivateAssignment(validated)))
@@ -1656,7 +1977,7 @@ export async function queueAssignmentRetentionChange(
     ?item.retentionAmendmentContract:item.policyContract
   if(!previous)throw Error('assignment.retention_not_authenticated')
   const payload={
-    version:1,operationId:crypto.randomUUID(),assignmentId,
+    version:next.deleteOriginals?2:1,operationId:crypto.randomUUID(),assignmentId,
     ownerAccountId:session.accountId,
     rootPolicyHash:hex(await digest(enc.encode(item.policyContract))),
     previousRetentionHash:hex(await digest(enc.encode(previous))),
@@ -1664,7 +1985,7 @@ export async function queueAssignmentRetentionChange(
     toRetentionRevision:(item.retentionRevision??1)+1,
     filesAccessUntil:next.filesAccessUntil,
     assignmentAccessUntil:next.assignmentAccessUntil,
-    deleteOriginals:false,
+    deleteOriginals:next.deleteOriginals,
   }
   const op=await signedOperation('retention',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/retention',payload)
@@ -1711,9 +2032,10 @@ export async function queueAssignmentStateTransition(
 }
 
 export async function queueAssignmentInvitation(
-  assignmentId:string,recipientAccountId:string,
+  assignmentId:string,recipientAccountId:string,role:AssignmentRole='contributor',
 ):Promise<string>{
   const s=requireSession()
+  if(!validAssignmentRole(role))throw Error('assignment.invalid_role')
   const peer=await pinnedPeer(recipientAccountId)
   const local=await db.assignments.get(assignmentId)
   // Editing older assignments after a reload must not depend on their being
@@ -1738,18 +2060,154 @@ export async function queueAssignmentInvitation(
   const inviteId=crypto.randomUUID(),expiresAt=Date.now()+6*86400000
   const envelope:AssignmentInviteEnvelope=await wrapAssignmentForRecipient(
     s.pkg,assignmentId,listing.privateEnvelope,
-    {inviteId,recipientAccountId,role:'contributor',expiresAt},
+    {inviteId,recipientAccountId,role,expiresAt},
     peer.exchangeSpki,
   )
   const payload={
     version:1,inviteId,assignmentId,ownerAccountId:s.accountId,
     recipientAccountId,recipientKeyDigest:peer.descriptorHash,
-    role:'contributor',expiresAt,envelope,
+    role,expiresAt,envelope,
   }
   const op=await signedOperation('invite',
     '/assignments/v1/'+encodeURIComponent(assignmentId)+'/invites',payload)
   await persist(op)
   return inviteId
+}
+
+export type GrantMembershipProof={membershipContract:string;membershipSignature:string}
+/** Freeze independently authenticated membership at explicit queue time.
+ * Offline legacy queues remain possible for first-epoch membership only. */
+export async function prepareGrantMembership(assignmentId:string,recipientId:string):Promise<((grantId:string,raw:string)=>Promise<GrantMembershipProof>)|undefined>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return undefined
+  const response=await jsonApi<{ownerAccountId:string;items:{accountId:string;inviteId:string;inviteHash:string;contract:string;signature:string}[]}>(
+    '/assignments/v1/'+encodeURIComponent(assignmentId)+'/grant-membership?recipientId='+encodeURIComponent(recipientId))
+  const owner=response.ownerAccountId
+  const expected=[...new Set([s.accountId,recipientId].filter(id=>id!==owner))].sort()
+  if(!Array.isArray(response.items)||response.items.length!==expected.length||!expected.length)
+    throw Error('assignment.grant_epoch_conflict')
+  const key=await importSpki(owner===s.accountId?s.pkg.accountSpki:(await pinnedPeer(owner)).accountSpki)
+  const members:{accountId:string;inviteId:string;inviteHash:string}[]=[]
+  for(let i=0;i<response.items.length;i++){
+    const row=response.items[i]!,p=JSON.parse(row.contract)
+    if(row.accountId!==expected[i]||p.version!==1||p.assignmentId!==assignmentId
+      ||p.ownerAccountId!==owner||p.recipientAccountId!==row.accountId||p.inviteId!==row.inviteId
+      ||!validAssignmentRole(p.role)||row.inviteHash!==hex(await digest(new TextEncoder().encode(row.contract)))
+      ||!await verify(key,domain('invite')+row.contract,row.signature)
+      ||(owner!==s.accountId&&row.accountId===s.accountId&&p.role!=='contributor')
+      ||(owner!==s.accountId&&row.accountId===recipientId&&p.role!=='curator'))
+      throw Error('assignment.grant_epoch_conflict')
+    members.push({accountId:row.accountId,inviteId:row.inviteId,inviteHash:row.inviteHash})
+  }
+  assertSame(s)
+  return async(grantId,raw)=>{
+    assertSame(s)
+    const membershipContract=JSON.stringify({version:1,assignmentId,grantId,
+      grantHash:hex(await digest(new TextEncoder().encode(raw))),ownerAccountId:s.accountId,
+      recipientAccountId:recipientId,members})
+    const membershipSignature=await sign(await importSigner(s.pkg.accountPkcs8),'pb3.assignment-grant-membership.v1\n'+membershipContract)
+    assertSame(s)
+    return {membershipContract,membershipSignature}
+  }
+}
+
+/** Owner-confirmed new membership, never reuse the removed invitation ID. */
+export async function reinviteAssignmentMember(assignmentId:string,person:AssignmentParticipant,role:AssignmentRole):Promise<string>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine||!validAssignmentRole(role)||person.state!=='removed')throw Error('assignment.reinvite_conflict')
+  const item=await getServerAssignmentForEdit(assignmentId)
+  const roster=await listAssignmentParticipants(assignmentId)
+  const old=roster.find(x=>x.inviteId===person.inviteId)
+  if(!old||old.state!=='removed'||old.reinvited||old.removalContract!==person.removalContract||!old.removalContract
+    ||roster.some(x=>x.recipientAccountId===old.recipientAccountId&&x.state!=='removed')
+    ||item.ownerAccountId!==s.accountId||item.state!=='active'||!assignmentFilesOpenAt(item,Date.now()))throw Error('assignment.reinvite_conflict')
+  const peer=await pinnedPeer(old.recipientAccountId)
+  const inviteId=crypto.randomUUID(),expiresAt=Date.now()+6*86400000
+  const envelope=await wrapAssignmentForRecipient(s.pkg,assignmentId,item.privateEnvelope,
+    {inviteId,recipientAccountId:old.recipientAccountId,role,expiresAt},peer.exchangeSpki)
+  const signer=await importSigner(s.pkg.accountPkcs8)
+  const inviteContract=JSON.stringify({version:1,inviteId,assignmentId,ownerAccountId:s.accountId,
+    recipientAccountId:old.recipientAccountId,recipientKeyDigest:peer.descriptorHash,role,expiresAt,envelope})
+  const inviteSignature=await sign(signer,domain('invite')+inviteContract)
+  const contract=JSON.stringify({version:1,operationId:crypto.randomUUID(),assignmentId,ownerAccountId:s.accountId,
+    recipientAccountId:old.recipientAccountId,previousInviteId:old.inviteId,
+    previousRemovalHash:hex(await digest(new TextEncoder().encode(old.removalContract))),
+    newInviteId:inviteId,inviteContract,inviteSignature})
+  const signature=await sign(signer,'pb3.assignment-reinvite.v1\n'+contract)
+  assertSame(s)
+  const ack=await jsonApi<{inviteId:string;state:string}>('/assignments/v1/'+encodeURIComponent(assignmentId)
+    +'/invites/'+encodeURIComponent(old.inviteId)+'/reinvite','POST',{contract,signature})
+  assertSame(s)
+  if(ack.inviteId!==inviteId||ack.state!=='pending')throw Error('assignment.reinvite_conflict')
+  return inviteId
+}
+
+/** Validate all predecessor links using the independently pinned owner key.
+ * A role replacement may change the current invite bytes but never its ID. */
+export async function verifyReinviteChain(invite:ReceivedAssignmentInvite,cachedOnly=false):Promise<Record<string,string>>{
+  const s=requireSession(),chain=invite.reinviteChain??[]
+  if(!Array.isArray(chain)||chain.length>100)throw Error('assignment.reinvite_untrusted')
+  const covered:Record<string,string>=Object.create(null)
+  if(!chain.length)return covered
+  const peer=await pinnedPeer(invite.ownerAccountId,!cachedOnly)
+  if(peer.accountSpki!==invite.ownerAccountSpki)throw Error('assignment.reinvite_untrusted')
+  const key=await importSpki(peer.accountSpki)
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+  let last:string|undefined
+  for(const proof of chain){
+    const p=JSON.parse(proof.contract),next=JSON.parse(p.inviteContract)
+    if(p.version!==1||p.assignmentId!==invite.assignmentId||p.ownerAccountId!==invite.ownerAccountId
+      ||p.recipientAccountId!==s.accountId||!uuid.test(p.previousInviteId)||!uuid.test(p.newInviteId)
+      ||p.previousInviteId===p.newInviteId||covered[p.previousInviteId]!==undefined||covered[p.newInviteId]!==undefined
+      ||(last!==undefined&&p.previousInviteId!==last)||!(/^[a-f0-9]{64}$/).test(p.previousRemovalHash)
+      ||next.version!==1||next.inviteId!==p.newInviteId||next.assignmentId!==p.assignmentId
+      ||next.ownerAccountId!==p.ownerAccountId||next.recipientAccountId!==p.recipientAccountId||!validAssignmentRole(next.role)
+      ||!await verify(key,'pb3.assignment-reinvite.v1\n'+proof.contract,proof.signature)
+      ||!await verify(key,domain('invite')+p.inviteContract,p.inviteSignature))throw Error('assignment.reinvite_untrusted')
+    covered[p.previousInviteId]=p.previousRemovalHash;last=p.newInviteId
+  }
+  assertSame(s)
+  if(last!==invite.inviteId)throw Error('assignment.reinvite_untrusted')
+  return covered
+}
+
+/** Live-only role replacement. The roster must still match the signed
+ * invitation presented to the owner; no queued or optimistic escalation. */
+export async function changeAssignmentMemberRole(
+  assignmentId:string,person:AssignmentParticipant,role:AssignmentRole,
+):Promise<void>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine||!validAssignmentRole(role)||person.role===role)
+    throw Error('assignment.invalid_role_change')
+  const item=await getServerAssignmentForEdit(assignmentId)
+  if(item.ownerAccountId!==s.accountId||item.state!=='active'||!assignmentFilesOpenAt(item,Date.now()))
+    throw Error('assignment.invalid_role_change')
+  const current=(await listAssignmentParticipants(assignmentId)).find(x=>x.inviteId===person.inviteId)
+  if(!current||current.contract!==person.contract||current.signature!==person.signature
+    ||!['accepted','pending'].includes(current.state))
+    throw Error('assignment.role_conflict')
+  const peer=await pinnedPeer(current.recipientAccountId)
+  const expiresAt=Date.now()+6*86400000
+  const envelope=await wrapAssignmentForRecipient(s.pkg,assignmentId,item.privateEnvelope,{
+    inviteId:current.inviteId,recipientAccountId:current.recipientAccountId,role,expiresAt,
+  },peer.exchangeSpki)
+  const inviteContract=JSON.stringify({version:1,inviteId:current.inviteId,assignmentId,
+    ownerAccountId:s.accountId,recipientAccountId:current.recipientAccountId,
+    recipientKeyDigest:peer.descriptorHash,role,expiresAt,envelope})
+  const signer=await importSigner(s.pkg.accountPkcs8)
+  const inviteSignature=await sign(signer,domain('invite')+inviteContract)
+  const contract=JSON.stringify({version:1,operationId:crypto.randomUUID(),assignmentId,
+    inviteId:current.inviteId,previousInviteHash:hex(await digest(new TextEncoder().encode(current.contract))),
+    inviteContract,inviteSignature})
+  const signature=await sign(signer,'pb3.assignment-member-role.v1\n'+contract)
+  assertSame(s)
+  const response=await jsonApi<{inviteId:string;state:string}>('/assignments/v1/'+encodeURIComponent(assignmentId)
+    +'/invites/'+encodeURIComponent(current.inviteId)+'/role','POST',{contract,signature})
+  assertSame(s)
+  if(response.inviteId!==current.inviteId||response.state!=='pending')throw Error('assignment.invalid_role_change')
+  const updated=(await listAssignmentParticipants(assignmentId)).find(x=>x.inviteId===current.inviteId)
+  if(!updated||updated.contract!==inviteContract||updated.role!==role)
+    throw Error('assignment.role_conflict')
 }
 
 /**
@@ -1766,7 +2224,7 @@ export async function queueAssignmentMemberRemoval(
     throw Error('assignment.removal_requires_owner_policy')
   await verifySignedAssignmentPolicy(cached.listing,true)
   if(!['accepted','pending'].includes(person.state)
-    ||person.role!=='contributor'
+    ||!validAssignmentRole(person.role)
     ||person.recipientAccountId===session.accountId)
     throw Error('assignment.invalid_member_removal')
   const existing=await listAssignmentOperations()
@@ -1826,20 +2284,26 @@ export async function listAssignmentRemovalNotices():Promise<CheckedAssignmentRe
   }
   const checked=await inspectAssignmentRemovalNotices(all,session.accountId)
   assertSame(session)
-  const verified=checked.filter(x=>x.verified).map(x=>x.notice)
+  const verified=await Promise.all(checked.filter(x=>x.verified).map(async x=>({notice:x.notice,
+    hash:hex(await digest(new TextEncoder().encode(x.notice.removalContract)))})))
   if(verified.length){
     // A verified, exact owner-signed removal is a durable denial of stale
     // offline Fieldwork capture authority. Never clear personal photos,
     // encrypted outbox entries, owner-created assignments or file grants.
     await db.transaction('rw',
-      db.invites,db.capturePolicies,db.privateSummaries,db.revocations,
+      [db.invites,db.capturePolicies,db.privateSummaries,db.revocations,db.removalHistory,db.rejoined],
       async()=>{
         assertSame(session)
-        for(const notice of verified){
+        for(const {notice,hash} of verified){
           const key=session.accountId+'/'+notice.assignmentId
           if(notice.recipientAccountId!==session.accountId
             ||notice.ownerAccountId===session.accountId)
             throw Error('assignment.invalid_revocation_scope')
+          await db.removalHistory.put({key:session.accountId+'/'+notice.inviteId,accountId:session.accountId,
+            assignmentId:notice.assignmentId,ownerAccountId:notice.ownerAccountId,inviteId:notice.inviteId,
+            removalContract:notice.removalContract,removalSignature:notice.removalSignature,verifiedAt:Date.now()})
+          const rejoined=await db.rejoined.get(key)
+          if(rejoined?.ownerAccountId===notice.ownerAccountId&&rejoined.covered[notice.inviteId]===hash)continue
           // Write tombstone FIRST, within the same atomic transaction as
           // removing the former local Fieldwork permissions and summary.
           await db.revocations.put({
@@ -1884,7 +2348,9 @@ export async function listAssignmentRemovalNotices():Promise<CheckedAssignmentRe
 export async function listCachedVerifiedAssignmentRemovals():
   Promise<CheckedCachedAssignmentRemovalProof[]>{
   const s=requireSession()
-  const records=await db.revocations.where('accountId').equals(s.accountId).toArray()
+  const [active,history]=await Promise.all([db.revocations.where('accountId').equals(s.accountId).toArray(),
+    db.removalHistory.where('accountId').equals(s.accountId).toArray()])
+  const records=[...new Map([...history,...active].map(row=>[row.inviteId,row])).values()]
   assertSame(s)
   const result=await Promise.all(records.map(async row=>{
     const proof:CachedAssignmentRemovalProof={
@@ -1938,22 +2404,45 @@ export async function listAssignmentInvites():Promise<ReceivedAssignmentInvite[]
       after=next.nextCursor
     }
     if(!complete)throw Error('assignment.inbox_pagination_limit')
-    // A signed historical removal is stronger than a stale received-inbox
-    // response. Keep the cache transaction ordered with tombstones.
-    await db.transaction('rw',db.invites,db.revocations,async()=>{
+    // Verify rejoin chains before the IndexedDB transaction. Keep old
+    // removal proofs separately, and never clear a denial on pending consent.
+    const proofs=new Map<string,Record<string,string>>()
+    for(const item of items){
+      if(!item.reinviteChain?.length)continue
+      try{await verifyAssignmentInvite(item);proofs.set(item.inviteId,await verifyReinviteChain(item))}
+      catch{/* Unpinned invitation remains opaque; cannot supersede a denial. */}
+    }
+    const oldRemovals=await db.revocations.where('accountId').equals(s.accountId).toArray()
+    const hashes=new Map(await Promise.all(oldRemovals.map(async x=>[x.removalContract,hex(await digest(new TextEncoder().encode(x.removalContract)))] as const)))
+    const allowed:ReceivedAssignmentInvite[]=[]
+    await db.transaction('rw',db.invites,db.revocations,db.removalHistory,db.rejoined,async()=>{
       assertSame(s)
+      const liveIds=new Set(items.map(item=>item.inviteId))
+      const stale=(await db.invites.where('cachedForAccountId').equals(s.accountId).toArray()).filter(item=>!liveIds.has(item.inviteId))
+      await db.invites.bulkDelete(stale.map(item=>item.inviteId))
       for(const item of items){
-        if(await db.revocations.get(s.accountId+'/'+item.assignmentId))
-          continue
-        await db.invites.put({...item,cachedForAccountId:s.accountId})
+        const key=s.accountId+'/'+item.assignmentId
+        const removed=await db.revocations.get(key)
+        const previous=await db.rejoined.get(key)
+        const covered=proofs.get(item.inviteId)
+        if(previous&&previous.inviteId!==item.inviteId
+          &&(!covered||!Object.hasOwn(covered,previous.inviteId)))continue
+        if(removed&&(!covered||removed.ownerAccountId!==item.ownerAccountId
+          ||covered[removed.inviteId]!==hashes.get(removed.removalContract)
+          ||!hashes.has(removed.removalContract)))continue
+        if(covered&&item.state==='accepted'){
+          if(removed){
+            await db.removalHistory.put({...removed,key:s.accountId+'/'+removed.inviteId})
+            await db.revocations.delete(key)
+          }
+          await db.rejoined.put({key,inviteId:item.inviteId,ownerAccountId:item.ownerAccountId,accountId:s.accountId,covered})
+        }
+        allowed.push(item)
+        if(!removed||item.state==='accepted')await db.invites.put({...item,cachedForAccountId:s.accountId})
       }
     })
     assertSame(s)
-    const denied=await db.revocations.where('accountId')
-      .equals(s.accountId).toArray()
-    assertSame(s)
-    const blocked=new Set(denied.map(x=>x.assignmentId))
-    return items.filter(item=>!blocked.has(item.assignmentId))
+    return allowed
   }
   // No authority is claimed for stale local grants; these are display-only
   // ciphertext invitations until a fresh server-authenticated accept.
@@ -1974,9 +2463,12 @@ export async function verifyAssignmentInvite(
   if(c.version!==1||c.inviteId!==invite.inviteId
     ||c.assignmentId!==invite.assignmentId
     ||c.recipientAccountId!==s.accountId
-    ||c.ownerAccountId!==invite.ownerAccountId){
+    ||c.ownerAccountId!==invite.ownerAccountId
+    ||!validAssignmentRole(c.role)||(invite.role!==undefined&&c.role!==invite.role)
+    ||c.expiresAt!==invite.expiresAt){
     throw new Error('assignment.bad_invite_scope')
   }
+  if(invite.reinviteChain?.length)await verifyReinviteChain(invite,cachedOnly)
 }
 
 export async function queueAssignmentAcceptance(
@@ -1988,9 +2480,10 @@ export async function queueAssignmentAcceptance(
     throw new Error('assignment.invite_not_pending')
   const operationId=crypto.randomUUID()
   const payload={
-    version:1,action:'accept',inviteId:invite.inviteId,
+    version:2,action:'accept',inviteId:invite.inviteId,
     assignmentId:invite.assignmentId,
     recipientAccountId:s.accountId,operationId,
+    inviteContractHash:hex(await digest(new TextEncoder().encode(invite.contract))),
   }
   const op=await signedOperation('accept',
     '/assignments/v1/'+encodeURIComponent(invite.assignmentId)
@@ -2019,6 +2512,7 @@ export async function queueAssignmentSubmission(
 
 export type AssignmentPhotoSubmission={
   submissionId:string;photoId:string;photoGrantId:string;contributorAccountId:string
+  assignmentFileNumber?:number
   // Immutable account-signed consent only. Neither camera nor GPS provenance.
   contract:string;signature:string;contractHash:string;policyRevision:number
 }
@@ -2071,17 +2565,16 @@ export async function signedMediaCaptureIntent(
   await verifySignedAssignmentPolicy(row.listing,true)
   assertSame(session)
   const policy=row.listing
+  await requireCaptureRole(policy)
   const allowed=signedAllowedAssignmentMedia(policy)
-  if(policy.ownerAccountId===session.accountId
-    ||!assignmentFilesOpenAt(policy,Date.now())
-    ||policy.state!=='active'
+  if(policy.state!=='active'
     ||!allowed.includes(mediaType)
     ||policy.policyRevision<2
     ||!assignmentFilesOpenAt(policy,Date.now())
     ||!schedulePermitsAt(policy,startedAt))
     throw Error('assignment.media_recording_not_permitted')
   const latest=policy.policyAmendmentContract
-  if(!latest||![3,4,5,6].includes(
+  if(!latest||![3,4,5,6,7,8,9,10,11,12].includes(
     (JSON.parse(latest) as {version?:number}).version??0))
     throw Error('assignment.media_policy_v3_required')
   // Validate the exact user-supplied, private E2EE metadata before
@@ -2117,6 +2610,7 @@ export async function queueAssignmentMediaSubmission(
   if(!cache)throw Error('assignment.policy_not_cached')
   const listing=cache.listing
   await verifySignedAssignmentPolicy(listing,true)
+  await requireCaptureRole(listing)
   assertSame(session)
   if(listing.ownerAccountId===session.accountId
     ||!assignmentFilesOpenAt(listing,Date.now())
@@ -2128,6 +2622,7 @@ export async function queueAssignmentMediaSubmission(
   if(!media||media.state!=='synced'||media.expiresAt<=Date.now()
     ||!['photo','video','audio'].includes(media.mediaType))
     throw Error('assignment.media_not_synced')
+  if(!media.capture&&!signedImportAllowed(listing))throw Error('assignment.import_disabled')
   if(!signedAllowedAssignmentMedia(listing).includes(media.mediaType))
     throw Error('assignment.media_type_not_allowed')
   const grant=(await listOutgoingMediaGrants()).find(x=>
@@ -2141,7 +2636,7 @@ export async function queueAssignmentMediaSubmission(
     isP2Photo?listing.policyContract:null)
   if(!policy)throw Error('assignment.media_policy_v3_required')
   const activePolicy=JSON.parse(policy) as {version?:number}
-  if(!isP2Photo&&![3,4,5,6].includes(activePolicy.version??0))
+  if(!isP2Photo&&![3,4,5,6,7,8,9,10,11,12].includes(activePolicy.version??0))
     throw Error('assignment.media_policy_v3_required')
   if(isP2Photo){
     const c=parseMediaGrantContract(JSON.parse(grant.contract))
@@ -2202,6 +2697,7 @@ export async function queueAssignmentMediaSubmission(
 }
 export type AssignmentMediaSubmission={
   submissionId:string;mediaId:string;mediaGrantId:string
+  assignmentFileNumber?:number
   mediaType:'photo'|'video'|'audio';contributorAccountId:string
   capturedInAssignment:boolean
   contract:string;signature:string;mediaContractHash:string
@@ -2273,7 +2769,7 @@ async function advanceMixedCreations():Promise<void>{
   assertSame(s)
   const ops=await db.operations.where('accountId').equals(s.accountId).toArray()
   for(const item of pending){
-    if(activeSession.value!==s)return
+    if(!sameSessionDevice(s,activeSession.value)||!activeSession.value?.online)return
     const intent=item.mixedCreation
     if(!validMixedCreationIntent(intent)){
       await db.assignments.update(item.id,{mixedCreationError:'assignment.invalid_mixed_intent'})
@@ -2359,6 +2855,9 @@ async function advanceMixedCreations():Promise<void>{
 
 let running:Promise<void>|null=null
 let rerun=false
+export const assignmentCreationStatusVersion=shallowRef(0)
+// Every confirmed/rejected operation, including ordinary edits (not just creation).
+export const assignmentOperationStatusVersion=shallowRef(0)
 export function flushAssignmentOutbox():Promise<void>{
   if(running){rerun=true;return running}
   running=(async()=>{
@@ -2376,8 +2875,21 @@ async function flushPass():Promise<void>{
   const s=activeSession.value
   if(!s?.online||!navigator.onLine)return
   const ops=await db.operations.where('accountId').equals(s.accountId).sortBy('createdAt')
+  const prerequisites=new Set(ops.map(op=>op.prerequisiteOperationId))
   for(const op of ops.filter(p=>p.state==='queued'||p.state==='retry')){
-    if(activeSession.value!==s)return
+    if(!sameSessionDevice(s,activeSession.value)||!activeSession.value?.online)return
+    const creation=op.kind==='create'||op.prerequisiteOperationId!==undefined
+    const assignmentId=creation?(op.kind==='public-card-policy'
+      ?(JSON.parse(op.contract) as PublicPolicyContract).subjectId
+      :(JSON.parse(op.contract) as {assignmentId:string}).assignmentId):null
+    if(op.prerequisiteOperationId){
+      const preceding=await db.operations.get(op.prerequisiteOperationId)
+      if(preceding?.state==='conflict'){
+        await db.operations.update(op.id,{state:'conflict',lastError:'assignment.creation_prerequisite_rejected'})
+        assignmentOperationStatusVersion.value++
+      }
+      if(preceding?.state!=='sent')continue
+    }
     if(op.prerequisiteGrantId){
       const shared=op.kind==='media-submit'
         ?(await listOutgoingMediaGrants()).find(g=>g.id===op.prerequisiteGrantId)
@@ -2385,13 +2897,19 @@ async function flushPass():Promise<void>{
       if(!shared || shared.state!=='sent')continue
     }
     try{
-      await jsonApi(op.path,'POST',{contract:op.contract,signature:op.signature})
+      const reply=await jsonApi<{hash?:string;revision?:number}>(op.path,'POST',{contract:op.contract,signature:op.signature})
+      if(op.kind==='public-card-policy'&&(reply.hash!==hex(await digest(new TextEncoder().encode(op.contract)))
+        ||reply.revision!==(JSON.parse(op.contract) as PublicPolicyContract).revision))
+        throw Error('public_card.invalid_policy')
       assertSame(s)
-      await db.operations.update(op.id,{state:'sent',lastError:undefined})
-      if(op.kind==='create'){
-        const c=JSON.parse(op.contract) as {assignmentId:string}
-        await db.assignments.update(c.assignmentId,{state:'sent'})
-      }
+      if(assignmentId&&!prerequisites.has(op.id)){
+        await db.transaction('rw',db.operations,db.assignments,async()=>{
+          await db.operations.update(op.id,{state:'sent',lastError:undefined})
+          await db.assignments.update(assignmentId,{state:'sent'})
+        })
+        assignmentCreationStatusVersion.value++
+      }else await db.operations.update(op.id,{state:'sent',lastError:undefined})
+      assignmentOperationStatusVersion.value++
     }catch(e){
       const reason=e instanceof Error?e.message:'assignment.network_error'
       await db.operations.update(op.id,{
@@ -2401,14 +2919,15 @@ async function flushPass():Promise<void>{
         state:/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry',
         lastError:/^api\.http_\d+$/.test(reason)?reason:'assignment.retry_required',
       })
-      if(op.kind==='create'){
-        // An unaccepted signed draft stays encrypted and available locally;
-        // its card must not misleadingly remain "in queue" after a terminal
-        // entitlement/ACL conflict. Never delete the draft on HTTP 403.
-        const c=JSON.parse(op.contract) as {assignmentId:string}
-        await db.assignments.update(c.assignmentId,{
-          state:/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry',
-        })
+      const nextState=/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry'
+      if(op.state!==nextState)assignmentOperationStatusVersion.value++
+      if(assignmentId){
+        const state=/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry'
+        const draft=await db.assignments.get(assignmentId)
+        if(draft&&draft.state!==state){
+          await db.assignments.update(assignmentId,{state})
+          assignmentCreationStatusVersion.value++
+        }
       }
       if(!navigator.onLine)return
     }

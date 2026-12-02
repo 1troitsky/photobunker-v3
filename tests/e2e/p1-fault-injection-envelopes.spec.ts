@@ -1,4 +1,4 @@
-import {mediaImportViews,sendImportedMedia} from './helpers/browser-import'
+import {chooseEncryptedFile,mediaImportViews,sendImportedMedia} from './helpers/browser-import'
 import {openImportSheet} from './helpers/browser-import'
 import { test, expect, type Page } from '@playwright/test'
 
@@ -60,13 +60,11 @@ test('P1-25 lost finalize ACK: real commit, offline E2EE outbox, idempotent repl
 
     await ownerContext.setOffline(true)
     const inputBytes = Buffer.alloc(14413, 0x6b)
-    await openImportSheet(panel.getByTestId('media-import-file').page())
-await panel.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(panel.getByTestId('media-import-file'),{
       name: 'PRIVATE-FAULT-INJECTION-LOSS.wav',
       mimeType: 'audio/wav',
       buffer: inputBytes,
     })
-    await expect(panel.getByText(/Файл зашифрован и сохранён/)).toBeVisible()
     const initial = await owner.evaluate(async () => {
       const media = await import('/src/features/media/application/media-outbox.ts')
       const [row] = await media.listLocalMedia()
@@ -199,13 +197,11 @@ test('P1-25 corrupt AES-GCM ciphertext on PUT and GET: no false ACK, then clean 
     const panel = mediaImportViews(page)
     await expect(panel.getByTestId('media-import-file')).toBeEnabled()
     await context.setOffline(true)
-    await openImportSheet(panel.getByTestId('media-import-file').page())
-await panel.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(panel.getByTestId('media-import-file'),{
       name: 'PRIVATE-FAULT-INJECTION-CORRUPT.webm',
       mimeType: 'video/webm',
       buffer: Buffer.alloc(18021, 0x5e),
     })
-    await expect(panel.getByText(/Файл зашифрован и сохранён/)).toBeVisible()
     const mediaId = await page.evaluate(async () => {
       const media = await import('/src/features/media/application/media-outbox.ts')
       const [row] = await media.listLocalMedia()

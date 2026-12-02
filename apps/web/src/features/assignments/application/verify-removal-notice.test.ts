@@ -10,13 +10,13 @@ import type {AssignmentRemovalNotice} from './verify-removal-notice'
 vi.mock('../../sharing/key-directory',()=>({pinnedPeer:vi.fn()}))
 const id=(n:number)=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0')
 const assignmentId=id(1),ownerId=id(2),recipientId=id(3),inviteId=id(4)
-async function fixture(){
+async function fixture(role='contributor'){
   const pair=await newSigning(true)
   const spki=await exportSpki(pair.publicKey)
   const invite=JSON.stringify({
     version:1,inviteId,assignmentId,ownerAccountId:ownerId,
     recipientAccountId:recipientId,recipientKeyDigest:'a'.repeat(64),
-    role:'contributor',expiresAt:1800000000000,
+    role,expiresAt:1800000000000,
     envelope:{ephemeralSpki:spki,salt:'fixture',iv:'fixture',ciphertext:'fixture'},
   })
   const removal=JSON.stringify({
@@ -44,6 +44,14 @@ describe('P2 V-25: contributor independently verifies owner-signed removal',()=>
     const found=await inspectAssignmentRemovalNotices([notice],recipientId)
     expect(found).toEqual([{notice,verified:true}])
     expect(pinnedPeer).toHaveBeenCalledWith(ownerId)
+  })
+  it.each(['viewer','curator'])('verifies a signed removal for the %s role',async role=>{
+    const {notice,peer}=await fixture(role)
+    await expect(verifyAssignmentRemovalNotice(notice,recipientId,peer)).resolves.toBeUndefined()
+  })
+  it('rejects an owner-signed invitation with an unknown member role',async()=>{
+    const {notice,peer}=await fixture('owner')
+    await expect(verifyAssignmentRemovalNotice(notice,recipientId,peer)).rejects.toThrow('assignment.removal_notice_unverified')
   })
   it('refuses forged signature and any changed removal/invite identity or extra keys',async()=>{
     const {notice,peer}=await fixture()

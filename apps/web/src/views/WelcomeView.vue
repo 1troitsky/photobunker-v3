@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t,localText} from '../ui/fieldwork/ui-language'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { activeSession, beginRegistration, finishRegistration, restoreAccount, sessionBootstrapPending } from '../features/identity/application/session'
@@ -247,27 +248,25 @@ async function loadFile(e:Event):Promise<void>{
 }
 </script>
 <template>
-<div class="welcome-screen app" data-testid="welcome-screen">
+<div class="approved-welcome app" data-testid="welcome-screen">
   <main class="app-main"><div id="content" class="content welcome-content">
     <div v-if="isHome" class="welcome-view" data-testid="welcome-main">
       <div class="welcome-brand">
         <div class="welcome-logo" aria-hidden="true">
-          <svg viewBox="0 0 72 72" fill="none"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="#18d65c" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="#a9f2b9" stroke-width="2.6" stroke-linecap="round"/></svg>
+          <svg viewBox="0 0 72 72" fill="none"><rect x="9" y="17" width="54" height="39" rx="10" stroke="currentColor" stroke-width="3"/><path d="m19 17 5-7h24l5 7" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="36" cy="37" r="13" stroke="var(--ui-accent-fill)" stroke-width="3"/><path d="M36 26c6 3 9 8 10 13M27 42c5 3 11 4 16 1M32 27c-6 4-8 10-7 15" stroke="var(--ui-accent-text)" stroke-width="2.6" stroke-linecap="round"/></svg>
         </div>
         <div class="welcome-brand-name">{{brand.name}}</div>
       </div>
-      <div class="welcome-auth-slot">
         <div v-if="bootstrapOnly||sessionBootstrapPending" class="welcome-loading welcome-bootstrap-loading"
           role="status" aria-live="polite" data-testid="welcome-bootstrap-loading">
           <span class="welcome-loading-spinner welcome-spinner" aria-hidden="true"></span>
-          <span class="welcome-loading-text">Входим в приложение...</span>
+          <span class="welcome-loading-text">{{ t('Входим в приложение...') }}</span>
         </div>
-        <nav v-else class="welcome-links" aria-label="Вход">
-          <RouterLink class="welcome-link primary" to="/welcome/create">Создать аккаунт</RouterLink>
-          <RouterLink class="welcome-link recover" to="/welcome/recover">Восстановить аккаунт</RouterLink>
+        <nav v-else class="welcome-links" :aria-label="t('Вход')">
+          <RouterLink class="welcome-link primary" to="/welcome/create">{{ t('Создать аккаунт') }}</RouterLink>
+          <RouterLink class="welcome-link recover" to="/welcome/recover">{{ t('Восстановить аккаунт') }}</RouterLink>
         </nav>
-      </div>
-      <section class="carousel" :aria-label="'Почему '+brand.name" aria-roledescription="carousel"
+      <section class="carousel" :aria-label="localText('Почему ','Why ')+brand.name" aria-roledescription="carousel"
         :style="{'--slide-accent':current.accent}"
         @mouseenter="onCarouselMouseEnter" @mouseleave="onCarouselMouseLeave"
         @focusin="onCarouselFocusIn" @focusout="onCarouselFocusOut"
@@ -284,11 +283,11 @@ async function loadFile(e:Event):Promise<void>{
               <template v-else><path d="M91 8 36 31v33c0 33 23 50 55 60 32-10 55-27 55-60V31z"/><path d="M91 39v36M91 89v3"/><path d="m38 103-13 13m119-13 13 13"/></template>
             </svg>
           </div>
-          <div class="carousel-copy"><h2>{{current.title}}</h2><p>{{current.desc}}</p></div>
+          <div class="carousel-copy"><h2>{{t(current.title)}}</h2><p>{{current.art==='gallery'?localText(current.desc,'Photos captured in '+brand.name+' are not saved to the standard gallery. Work with files inside a protected workspace.'):current.art==='crypto'?localText(current.desc,brand.name+' uses on-device encryption and keys under your control, rather than trusting a server administrator.'):t(current.desc)}}</p></div>
         </div>
-        <div class="carousel-dots" role="group" aria-label="Выбор слайда">
+        <div class="carousel-dots" role="group" :aria-label="t('Выбор слайда')">
           <button v-for="(feature,i) in features" :key="feature.art" type="button"
-            class="carousel-dot" :class="{active:slide===i}" :aria-label="'Показать слайд '+(i+1)"
+            class="carousel-dot" :class="{active:slide===i}" :aria-label="localText('Показать слайд ','Show slide ')+(i+1)"
             :aria-current="slide===i?'true':undefined" @click="choose(i)"></button>
         </div>
       </section>
@@ -296,28 +295,28 @@ async function loadFile(e:Event):Promise<void>{
 
     <div v-else class="auth-view" data-testid="welcome-auth">
       <header class="auth-header">
-        <RouterLink class="auth-back" to="/welcome" aria-label="Назад"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></RouterLink>
-        <div><h1>{{isRecover?'Восстановить аккаунт':'Создать аккаунт'}}</h1>
-          <p>{{isRecover?'Введите Recovery Key или выберите сохранённый файл.':'Создайте ключ для входа и восстановления доступа.'}}</p>
+        <RouterLink class="auth-back" to="/welcome" :aria-label="t('Назад')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></RouterLink>
+        <div><h1>{{isRecover?t('Восстановить аккаунт'):t('Создать аккаунт')}}</h1>
+          <p>{{isRecover?localText('Введите Recovery Key или выберите сохранённый файл.','Enter your Recovery Key or choose the saved file.'):localText('Создайте ключ для входа и восстановления доступа.','Create a key to sign in and recover access.')}}</p>
         </div>
       </header>
       <div v-if="busy" class="auth-loading" role="status" data-testid="welcome-loading">
-        <span class="welcome-loading-spinner welcome-spinner" aria-hidden="true"></span>Входим в приложение...
+        <span class="welcome-loading-spinner welcome-spinner" aria-hidden="true"></span>{{ t('Входим в приложение...') }}
       </div>
       <div v-else class="auth-panel">
         <template v-if="isRecover">
         <label>Recovery Key<textarea v-model="recovery" spellcheck="false" autocomplete="off" autocorrect="off" placeholder="Recovery Key" data-testid="welcome-recovery-key"></textarea></label>
-        <label>Выбрать файл с ключом<input type="file" accept=".txt,text/plain" @change="loadFile"></label>
-        <button class="action primary" type="button" :disabled="!recovery.trim()" data-testid="welcome-restore" @click="restore">Продолжить</button>
+        <label>{{ t('Выбрать файл с ключом') }}<input type="file" accept=".txt,text/plain" @change="loadFile"></label>
+        <button class="action primary" type="button" :disabled="!recovery.trim()" data-testid="welcome-restore" @click="restore">{{ t('Продолжить') }}</button>
         </template>
         <template v-else>
         <template v-if="!generated">
           <button class="action primary" type="button" @click="generate"
-            :disabled="pendingChecking||pendingRegistration">Создать Recovery Key</button>
-          <p v-if="pendingChecking" role="status">Проверяем незавершённую регистрацию…</p>
+            :disabled="pendingChecking||pendingRegistration">{{ t('Создать Recovery Key') }}</button>
+          <p v-if="pendingChecking" role="status">{{ t('Проверяем незавершённую регистрацию…') }}</p>
           <div v-if="pendingRegistration" data-testid="welcome-pending-registration">
-            <p>На этом устройстве уже начата регистрация. Введите ранее сохранённый Recovery Key, чтобы завершить её.</p>
-            <label>Сохранённый Recovery Key
+            <p>{{ t('На этом устройстве уже начата регистрация. Введите ранее сохранённый Recovery Key, чтобы завершить её.') }}</p>
+            <label>{{ t('Сохранённый Recovery Key') }}
               <textarea v-model="savedPendingKey" spellcheck="false"
                 autocorrect="off" autocomplete="off"
                 data-testid="welcome-pending-key"></textarea>
@@ -325,21 +324,21 @@ async function loadFile(e:Event):Promise<void>{
             <button class="action primary" type="button"
               data-testid="welcome-resume-registration"
               :disabled="!savedPendingKey.trim()" @click="resumePendingRegistration">
-              Завершить незавершённую регистрацию
+              {{ t('Завершить незавершённую регистрацию') }}
             </button>
           </div>
         </template>
         <template v-else>
           <label>Recovery Key<textarea :value="generated" readonly spellcheck="false" data-testid="welcome-generated-key"></textarea></label>
-          <p>Храните ключ отдельно от устройства и не передавайте третьим лицам!</p>
+          <p>{{ t('Храните ключ отдельно от устройства и не передавайте третьим лицам!') }}</p>
           <div class="actions-inline">
-            <button class="action" type="button" @click="copyKey"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg> Скопировать</button>
+            <button class="action" type="button" @click="copyKey"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg> {{ t('Скопировать') }}</button>
             <button class="action" type="button" data-testid="welcome-save-key"
-              :disabled="keyExportBusy||busy" @click="saveKey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg> Сохранить на устройство</button>
+              :disabled="keyExportBusy||busy" @click="saveKey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg> {{ t('Сохранить на устройство') }}</button>
           </div>
-          <label class="auth-check"><input v-model="acknowledged" type="checkbox">Я сохранил Recovery Key отдельно от устройства.</label>
+          <label class="auth-check"><input v-model="acknowledged" type="checkbox">{{ t('Я сохранил Recovery Key отдельно от устройства.') }}</label>
           <button class="action primary" type="button" data-testid="welcome-finish"
-            :disabled="!acknowledged" @click="createAccount">Продолжить</button>
+            :disabled="!acknowledged" @click="createAccount">{{ t('Продолжить') }}</button>
         </template>
         </template>
         <div class="auth-feedback" role="status">{{notice}}</div>
@@ -350,4 +349,5 @@ async function loadFile(e:Event):Promise<void>{
 </div>
 </template>
 
-<style scoped src="../features/identity/ui/WelcomeFieldwork.css"></style>
+<style scoped src="../ui/approved/welcome.css"></style>
+<style scoped src="../ui/approved/welcome-loader.css"></style>

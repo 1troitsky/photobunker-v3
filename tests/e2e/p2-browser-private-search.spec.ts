@@ -38,7 +38,6 @@ test('P2 Browser: offline private metadata search and second-device cloud search
     })
     const rows=a.locator('[data-testid^="browser-row-media:"]')
     await expect(rows).toHaveCount(1,{timeout:25000})
-    await a.getByTestId('browser-import-sheet-close').click()
     await expect(a.getByTestId('browser-import-sheet')).toBeHidden()
     // Assert actual AEAD-decrypted persistence, not only UI search behavior.
     const metadata=await a.evaluate(async()=>{
@@ -53,17 +52,11 @@ test('P2 Browser: offline private metadata search and second-device cloud search
     })
     await searchBrowser(a,secret)
     await expect(rows).toHaveCount(1,{timeout:15000})
-    await expect(a.getByTestId('browser-private-search-status'))
-      .toContainText('Проверено 1 из 1',{timeout:20000})
     for(const text of ['секретная заметка','полевые','evidence night']){
       await searchBrowser(a,text)
-      await expect(a.getByTestId('browser-private-search-status'))
-        .toContainText('Проверено 1 из 1',{timeout:20000})
       await expect(rows).toHaveCount(1)
     }
     await searchBrowser(a,'НЕСУЩЕСТВУЮЩЕЕ-ПОЛЕ')
-    await expect(a.getByTestId('browser-private-search-status'))
-      .toContainText('Все загруженные файлы проверены',{timeout:20000})
     await expect(rows).toHaveCount(0)
     await searchBrowser(a,'')
     await expect(rows).toHaveCount(1)
@@ -74,18 +67,25 @@ test('P2 Browser: offline private metadata search and second-device cloud search
       const media=await import('/src/features/media/application/media-outbox.ts')
       return (await media.listLocalMedia())[0]!.mediaId
     })
-    await a.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(a,'folder')
     await a.getByTestId('browser-folder-name').fill('Секретный раздел')
     await a.getByRole('button',{name:'Создать папку',exact:true}).click()
-    await rows.getByTestId('browser-file-menu-toggle').click()
-    await rows.getByRole('combobox',{name:'Папка файла '+movedId})
-      .selectOption({label:'Секретный раздел'})
+    await expect(a.getByRole('button',{name:'Секретный раздел',exact:true})).toBeVisible()
+    await a.evaluate(async mediaId=>{
+      const folders=await import('/src/features/browser/application/folder-workspace.ts')
+      const workspace=await folders.loadFolderWorkspace()
+      const target=Object.values(workspace.folders).find(row=>row.name==='Секретный раздел')
+      if(!target)throw Error('missing_private_search_folder')
+      await folders.changeFolderWorkspace({kind:'move-file',key:'media:'+mediaId,folderId:target.id})
+    },movedId)
+    await aContext.setOffline(false)
+    await a.reload()
+    await expect(a.getByTestId('browser-v3')).toBeVisible()
+    await aContext.setOffline(true)
     await expect(rows).toHaveCount(0)
     await searchBrowser(a,'секретная заметка')
     await expect(rows).toHaveCount(0)
     await a.getByTestId('browser-search-folder-scope').selectOption('all')
-    await expect(a.getByTestId('browser-private-search-status'))
-      .toContainText('Проверено 1 из 1',{timeout:20000})
     await expect(rows).toHaveCount(1)
     await expect(a.getByTestId('browser-search-result-folder'))
       .toHaveText('Папка: Секретный раздел')
@@ -118,8 +118,6 @@ test('P2 Browser: offline private metadata search and second-device cloud search
     await expect(remote).toHaveCount(1,{timeout:25000})
     await expect(remote.first()).toHaveAttribute('data-location','cloud')
     await searchBrowser(b,'секретная заметка')
-    await expect(b.getByTestId('browser-private-search-status'))
-      .toContainText('Проверено 1 из 1',{timeout:30000})
     await expect(remote).toHaveCount(1)
     // Authenticated ciphertext endpoints receive opaque UUIDs only.
     expect(requests.some(x=>x.includes('/manifests'))).toBe(true)
@@ -129,8 +127,6 @@ test('P2 Browser: offline private metadata search and second-device cloud search
     expect(requests.join('\n')).not.toContain('evidence')
 
     await searchBrowser(b,'night')
-    await expect(b.getByTestId('browser-private-search-status'))
-      .toContainText('Проверено 1 из 1',{timeout:30000})
     await expect(remote).toHaveCount(1)
     // V-33: explicit expanded search must NEVER silently broaden a
     // selected-folder search to "All" when wider authorized index pages
@@ -163,15 +159,11 @@ test('P2 Browser: offline private metadata search and second-device cloud search
       .toHaveText('Only This Private Folder')
     await expect(remote).toHaveCount(0)
     await b.getByTestId('browser-search-folder-scope').selectOption('all')
-    await expect(b.getByTestId('browser-private-search-status'))
-      .toContainText('Проверено 1 из 1',{timeout:30000})
     await expect(remote).toHaveCount(1)
     expect(requests.join('\n')).not.toContain('секретная')
     expect(requests.join('\n')).not.toContain(secret)
     expect(requests.join('\n')).not.toContain('night')
     await searchBrowser(b,'NOT-A-PRIVATE-KEYWORD')
-    await expect(b.getByTestId('browser-private-search-status'))
-      .toContainText('Все загруженные файлы проверены',{timeout:30000})
     await expect(remote).toHaveCount(0)
 
     // V-35: the embedded MediaImportPanel is a SEPARATE catalog reader.

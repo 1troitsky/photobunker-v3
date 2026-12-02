@@ -1,5 +1,5 @@
 import {filterBrowser} from './support/browser-ui'
-import {searchBrowser,sortBrowser} from './support/browser-ui'
+import {browserHeader,closeBrowserSettings,openBrowserSettings,searchBrowser,sortBrowser} from './support/browser-ui'
 import {chooseEncryptedFile} from './helpers/browser-import'
 import {test,expect} from '@playwright/test'
 
@@ -59,7 +59,7 @@ test('P2 Browser->File Viewer->Browser: restore encrypted folder, filter, privat
       if(items.length!==1)throw Error('missing local encrypted media')
       return items[0]!.mediaId
     })
-    await page.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(page,'folder')
     await page.getByTestId('browser-folder-name').fill('Приватная папка')
     await page.getByRole('button',{name:'Создать папку',exact:true}).click()
     // Verify a real AES-GCM/IndexedDB write, independently of Vue rendering.
@@ -71,13 +71,17 @@ test('P2 Browser->File Viewer->Browser: restore encrypted folder, filter, privat
       return Object.values(workspace.folders)
         .filter(folder=>folder.name==='Приватная папка').length
     }),{timeout:20_000}).toBe(1)
-    await expect(page.locator('.browser-folder-item')).toHaveCount(1)
+    await expect(page.getByRole('button',{name:'Приватная папка',exact:true}))
+      .toBeVisible()
+    await page.getByRole('button',{name:'Мои фото',exact:true}).click()
     await row.getByTestId('browser-file-menu-toggle').click()
-    await row.getByRole('combobox',{name:'Папка файла '+id})
-      .selectOption({label:'Приватная папка'})
-    await expect(row).toHaveCount(0)
-    await page.locator('.browser-folder-open')
-      .filter({hasText:'Приватная папка'}).click()
+    await page.getByTestId('browser-file-menu-panel')
+      .getByRole('button',{name:'Переместить',exact:true}).click()
+    const move=page.getByRole('dialog',{name:'Переместить'})
+    await move.getByLabel('Папка назначения').selectOption({label:'Приватная папка'})
+    await move.getByRole('button',{name:'Переместить',exact:true}).click()
+    // Native move opens the destination immediately.
+    await expect(move).toHaveCount(0)
     await expect(row).toHaveCount(1)
 
     await filterBrowser(page,'audio')
@@ -85,8 +89,8 @@ test('P2 Browser->File Viewer->Browser: restore encrypted folder, filter, privat
     await page.getByRole('button',{name:'Сетка'}).click()
     await searchBrowser(page,'RETURN-SECRET')
     await expect(row).toHaveCount(1,{timeout:20000})
-    await row.getByTestId('browser-file-menu-toggle').click()
-    await row.getByRole('link',{name:'Полный просмотр файла '+id}).click()
+    await row.locator('.entry-open').click()
+    await page.getByRole('dialog').getByRole('link',{name:'Открыть файл',exact:true}).click()
     await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'$'))
     expect(page.url()).not.toContain('RETURN-SECRET')
     await expect(page.getByTestId('file-viewer-audio')).toBeVisible()
@@ -94,18 +98,17 @@ test('P2 Browser->File Viewer->Browser: restore encrypted folder, filter, privat
     await expect(page.getByTestId('file-viewer-path'))
       .toContainText('Все›Приватная папка')
     await expect(page.getByTestId('file-viewer-summary')).toContainText('RETURN-SECRET-AUDIO.wav')
-    await expect(page.getByTestId('file-viewer-path')).toHaveCSS('height','45px')
-    await expect(page.getByTestId('file-viewer-info'))
-      .toContainText('RETURN-SECRET-AUDIO.wav')
 
     // Native history Back must restore the origin, not dump us into root.
     await page.goBack()
     await expect(page).toHaveURL(/\/browser$/)
-    await expect(page.getByLabel('Путь папки'))
+    await expect(page.getByTestId('browser-folder-controls'))
       .toContainText('Приватная папка',{timeout:20000})
     await expect(page.getByTestId('browser-filter-audio'))
       .toHaveAttribute('aria-pressed','true')
+    await openBrowserSettings(page)
     await expect(page.getByTestId('browser-sort')).toHaveValue('expiry')
+    await closeBrowserSettings(page)
     await expect(page.getByRole('button',{name:'Сетка'}))
       .toHaveAttribute('aria-pressed','true')
     await expect(page.getByTestId('browser-search')).toHaveValue('RETURN-SECRET')
@@ -115,7 +118,7 @@ test('P2 Browser->File Viewer->Browser: restore encrypted folder, filter, privat
     // An unrelated fresh Browser navigation is not a second restore.
     await page.goto('/settings')
     await page.getByRole('link',{name:'Browser'}).click()
-    await expect(page.getByLabel('Путь папки')).not.toContainText('Приватная папка')
+    await expect(page.getByTestId('browser-folder-controls')).not.toContainText('Приватная папка')
     await expect(page.getByTestId('browser-search')).toHaveValue('')
   }finally{await context.close()}
 })

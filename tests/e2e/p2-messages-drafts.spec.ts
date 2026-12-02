@@ -31,8 +31,10 @@ test('P2-01: verified contact → real encrypted message draft → fullscreen ov
     },peerId)
 
     await A.goto('/contacts')
+    await A.getByRole('tab',{name:/^Контакты \(/}).click()
     await A.getByTestId('contacts-lookup-id').fill(peerId)
-    await A.getByRole('button',{name:'Проверить ключ'}).click()
+    await A.getByRole('button',{name:'Найти контакт'}).click()
+    await A.getByRole('button',{name:'Добавить в контакты'}).click()
     await expect(A.getByTestId('contacts-fingerprint')).toBeVisible()
     await A.getByTestId('contacts-fingerprint-ack').check()
     await A.getByRole('button',{name:'Подтвердить отпечаток'}).click()

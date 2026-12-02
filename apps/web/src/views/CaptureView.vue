@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { onBeforeRouteLeave,useRoute,useRouter } from 'vue-router'
+import {dockTabMemory} from '../ui/fieldwork/dock-tab-memory'
 import {cameraShellActions,clearCameraShellActions}
   from '../features/media/application/camera-shell-actions'
+import { GPS_CAPTURE_MAX_AGE_MS, cameraLocationScope, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
+  from '../features/media/application/camera-location'
+import { formatCoordinatePair, formatGPS } from '../ui/fieldwork/format-gps'
 import {
   changeCameraPreset,defaultCameraPresetCatalog,loadCameraPresetCatalog,
 } from '../features/media/application/camera-presets'
@@ -33,16 +39,20 @@ import {
   assertNoVerifiedAssignmentRemoval,
   signedMediaCaptureIntent,signedAllowedAssignmentMedia,
   signedPolicyRequirements,signedMediaRequirements,signedAdvancedRequirements,
-  readCachedPrivateAssignment,assignmentPrivateCacheScope,verifySignedAssignmentPolicy,
+  readCachedPrivateAssignment,assignmentPrivateCacheScope,verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,
 } from '../features/assignments/application/assignment-outbox'
 import type { AssignmentListing } from '../features/assignments/application/assignment-outbox'
+import { openOwnerAssignment } from '../features/assignments/infrastructure/assignment-crypto'
 import type { PrivateAssignment } from '../features/assignments/infrastructure/assignment-crypto'
 
 const route=useRoute()
+const router=useRouter()
 const video=ref<HTMLVideoElement|null>(null)
+const cameraModeTarget=shallowRef<HTMLElement|null>(null)
 const cameraHeaderOwner={}
 const blindMode=ref(false)
 const cameraSheet=ref<'assignment'|'settings'|null>(null)
+let cameraSheetTrigger:HTMLElement|null=null
 const cameraFacing=ref<'environment'|'user'>('environment')
 const torchOn=ref(false)
 const desiredTorch=ref(false)
@@ -61,7 +71,10 @@ const photoAspect=ref<CameraPhotoAspect>('4:3')
 const photoQuality=ref<CameraPhotoQuality>('high')
 const videoQuality=ref<CameraVideoQuality>('720p')
 const videoAudioEnabled=ref(true)
-function cameraDurationLabel(seconds:number):string{return seconds<60?seconds+' сек':seconds%60===0?seconds/60+' мин':Math.floor(seconds/60)+' мин '+seconds%60+' сек'}
+function cameraDurationLabel(seconds:number):string{
+  if(displayedLanguage.value==='en')return seconds<60?seconds+' sec':seconds%60===0?seconds/60+' min':Math.floor(seconds/60)+' min '+seconds%60+' sec'
+  return seconds<60?seconds+' сек':seconds%60===0?seconds/60+' мин':Math.floor(seconds/60)+' мин '+seconds%60+' сек'
+}
 const videoMaxSeconds=ref(300)
 const audioMaxSeconds=ref(3000)
 const cameraPresetCatalog=ref(defaultCameraPresetCatalog())
@@ -72,6 +85,12 @@ const presetNotice=ref('')
 let presetLoadGeneration=0
 const policies=ref<AssignmentListing[]>([])
 const selectedAssignment=ref('')
+function rememberCaptureAssignment():void{
+  const query={...route.query}
+  if(selectedAssignment.value)query.assignmentId=selectedAssignment.value
+  else delete query.assignmentId
+  void router.replace({path:route.path,query})
+}
 // Volatile display only; decrypt from account-scoped, signed-revision-bound AEAD cache.
 const assignmentPrivate=ref<PrivateAssignment|null>(null)
 const assignmentPrivateScope=ref('')
@@ -89,12 +108,20 @@ const visiblePrivateInstructions=computed(()=>{
   return assignmentPrivateScope.value===expected?assignmentPrivate.value:null
 })
 let instructionGeneration=0
-const captureMode=ref<'photo'|'video'|'audio'>('photo')
+const tabMemoryLease=dockTabMemory.lease()
+const savedCameraTab=dockTabMemory.read(tabMemoryLease,'camera')
+const captureMode=ref<'photo'|'video'|'audio'>(savedCameraTab&&savedCameraTab.route===route.fullPath?savedCameraTab.mode:'photo')
 // Explicit migration path; legacy P1 photo remains the default until P2
 // camera/photo cross-account release is accepted by the product owner.
 const photoStorage=ref<'p1'|'p2'>('p1')
 // Device encoder target: the browser may choose a different effective bitrate.
 const audioTargetBitrate=ref<AudioTargetBitrate>(DEFAULT_AUDIO_TARGET_BITRATE)
+const activeAssignmentPreset=computed(()=>visiblePrivateInstructions.value?.version===4?visiblePrivateInstructions.value.cameraPreset:null)
+const effectiveVideoAudio=computed(()=>videoAudioEnabled.value&&(activeAssignmentPreset.value?.videoAudioEnabled??true))
+const effectiveVideoQuality=computed(()=>activeAssignmentPreset.value?.videoQuality??videoQuality.value)
+const effectiveVideoMax=computed(()=>Math.min(videoMaxSeconds.value,activeAssignmentPreset.value?.videoMaxSeconds??Infinity))
+const effectiveAudioMax=computed(()=>Math.min(audioMaxSeconds.value,activeAssignmentPreset.value?.audioMaxSeconds??Infinity))
+const effectiveAudioBitrate=computed(()=>activeAssignmentPreset.value?.audioTargetBitrate??audioTargetBitrate.value)
 // A late IndexedDB read must NOT overwrite a user-touched setting (especially
 // the P2 E2EE destination) or a newer on-device preset write.
 let presetUiEpoch=0
@@ -204,7 +231,16 @@ async function pickCameraPreset():Promise<void>{
 }
 async function writeCameraPreset(kind:'add'|'save'):Promise<void>{
   if(!activeSession.value||recording.value||busy.value||presetBusy.value)return
-  const session=activeSession.value,name=presetName.value
+  const session=activeSession.value
+  let name=presetName.value.trim()
+  const selected=cameraPresetCatalog.value.presets.find(preset=>preset.id===selectedPresetId.value)
+  const generatedName=kind==='add'&&(!name||name===selected?.name)
+  if(generatedName){
+    let number=cameraPresetCatalog.value.presets.length+1
+    name='Новый пресет '+number
+    while(cameraPresetCatalog.value.presets.some(preset=>preset.name===name))
+      name='Новый пресет '+ ++number
+  }
   const settings=cameraSettingsSnapshot(),id=selectedPresetId.value
   const generation=++presetLoadGeneration // Retire stale A→B→A actions.
   presetBusy.value=true;presetNotice.value=''
@@ -217,6 +253,11 @@ async function writeCameraPreset(kind:'add'|'save'):Promise<void>{
     selectedPresetId.value=next.selectedId
     presetName.value=next.presets.find(p=>p.id===next.selectedId)!.name
     presetNotice.value='Пресет зашифрован и сохранён на этом устройстве.'
+    if(generatedName&&cameraSheet.value==='settings')void nextTick(()=>{
+      const field=document.querySelector<HTMLInputElement>('#camera-preset-name')
+      field?.focus()
+      field?.select()
+    })
   }catch(e){
     if(generation===presetLoadGeneration
       &&sameIdentity(cameraIdentity(session),cameraIdentity(activeSession.value)))
@@ -230,18 +271,41 @@ async function writeCameraPreset(kind:'add'|'save'):Promise<void>{
 // Identity-bound preset reload is registered after cameraIdentity helpers.
 const currentMediaInstruction=computed(()=>{
   const value=visiblePrivateInstructions.value
-  if(!canCaptureType.value||value?.version!==2)return ''
+  if(!canCaptureType.value||!value||value.version===1)return ''
   return captureMode.value==='photo'?value.photoInstructions
     :captureMode.value==='video'?value.videoInstructions:value.audioInstructions
 })
+async function readCaptureAssignmentDetails(row:AssignmentListing,session:Session):Promise<PrivateAssignment|null>{
+  await verifySignedAssignmentPolicy(row,true)
+  const data=await readCachedPrivateAssignment(row.assignmentId,assignmentPrivateCacheScope(row))
+  if(data||row.ownerAccountId!==session.accountId)return data
+  const details=await openOwnerAssignment(session.pkg,row.assignmentId,row.privateEnvelope,effectiveAssignmentEnvelope(row))
+  await assertNoVerifiedAssignmentRemoval(row.assignmentId)
+  return details
+}
+
+const assignmentTitles=shallowRef<Record<string,string>>({})
+watch([cameraSheet,policies,activeSession],([sheet,rows,session],_,onCleanup)=>{
+  assignmentTitles.value={}
+  if(sheet!=='assignment'||!session)return
+  let cancelled=false
+  onCleanup(()=>{cancelled=true})
+  for(const row of rows){
+    void readCaptureAssignmentDetails(row,session).then(details=>{
+      if(details&&!cancelled&&activeSession.value===session)
+        assignmentTitles.value={...assignmentTitles.value,[row.assignmentId]:details.title}
+    }).catch(()=>{})
+  }
+},{flush:'sync'})
+
 async function loadPrivateInstructions():Promise<void>{
   const version=++instructionGeneration
-  assignmentPrivate.value=null
-  assignmentPrivateScope.value=''
+  if(!visiblePrivateInstructions.value){assignmentPrivate.value=null;assignmentPrivateScope.value=''}
   const id=selectedAssignment.value
   const row=policies.value.find(p=>p.assignmentId===id)
   if(!id||!row){privateInstructionState.value='none';return}
-  const identity=cameraIdentity(activeSession.value)
+  const session=activeSession.value
+  const identity=cameraIdentity(session)
   // Private instructions belong to the identity/assignment/revision, not
   // the camera track generation. Mode changes and Stop release hardware
   // without invalidating an otherwise current in-flight cache decrypt.
@@ -250,14 +314,12 @@ async function loadPrivateInstructions():Promise<void>{
     &&version===instructionGeneration&&selectedAssignment.value===id
   privateInstructionState.value='loading'
   try{
-    // The cached summary is AEAD-only, account-scoped and bound to the
-    // CURRENT independently verified private revision (never older plaintext).
-    await verifySignedAssignmentPolicy(row,true)
-    const data=await readCachedPrivateAssignment(id,assignmentPrivateCacheScope(row))
+    const scope=assignmentPrivateCacheScope(row)
+    const data=session?await readCaptureAssignmentDetails(row,session):null
     if(!current())return
     assignmentPrivate.value=data
     assignmentPrivateScope.value=data
-      ?activeSession.value!.accountId+'|'+id+'|'+assignmentPrivateCacheScope(row)
+      ?activeSession.value!.accountId+'|'+id+'|'+scope
       :''
     privateInstructionState.value=data?'ready':'unavailable'
   }catch{
@@ -355,7 +417,7 @@ async function checkAbandonedPrivateRecordingDraft(id:string):Promise<void>{
 async function removePrivateRecordingDraft(id:string):Promise<void>{
   if(recording.value||busy.value||!localDrafts.value.some(
     row=>row.recordingId===id&&row.state!=='writing'))return
-  if(!window.confirm('Удалить зашифрованные фрагменты этой записи с устройства?'))return
+  if(!window.confirm(t('Удалить зашифрованные фрагменты этой записи с устройства?')))return
   const identity=cameraIdentity(activeSession.value)
   if(privateReviewId.value===id)closePrivateRecordingReview()
   try{
@@ -369,13 +431,14 @@ async function removePrivateRecordingDraft(id:string):Promise<void>{
 }
 const recording=ref(false)
 const recordingMaxSeconds=computed(()=>captureMode.value==='photo'?0
-  :captureMode.value==='video'?videoMaxSeconds.value:audioMaxSeconds.value)
+  :captureMode.value==='video'?effectiveVideoMax.value:effectiveAudioMax.value)
 const recorder=shallowRef<MediaRecorder|null>(null)
 const recordingStartedAt=ref<number|null>(null)
 const recordingClock=ref(Date.now())
 let recordingClockTimer:ReturnType<typeof setInterval>|null=null
 const recordingElapsed=computed(()=>recording.value&&recordingStartedAt.value!==null
   ?Math.max(0,Math.floor((recordingClock.value-recordingStartedAt.value)/1000)):0)
+const recordingTime=computed(()=>`${String(Math.floor(recordingElapsed.value/60)).padStart(2,'0')}:${String(recordingElapsed.value%60).padStart(2,'0')}`)
 watch(recording,nowRecording=>{
   if(recordingClockTimer!==null){clearInterval(recordingClockTimer);recordingClockTimer=null}
   if(nowRecording){
@@ -400,13 +463,17 @@ function detachRecordingTrackListeners():void {
   releaseRecordingTrackListeners?.()
   releaseRecordingTrackListeners=null
 }
+const availableCaptureModes=computed(()=>{
+  if(!selectedAssignment.value)return ['photo','video','audio'] as const
+  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
+  return policy?signedAllowedAssignmentMedia(policy):[]
+})
 const canCaptureType=computed(()=>{
   const required=route.query.assignmentId
   if(typeof required==='string'&&required
     &&selectedAssignment.value!==required)return false
   if(!selectedAssignment.value)return true
-  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
-  return !!policy&&signedAllowedAssignmentMedia(policy).includes(captureMode.value)
+  return availableCaptureModes.value.includes(captureMode.value)
 })
 const requiredFields=computed(()=>{
   const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
@@ -420,17 +487,18 @@ const requiredAdvanced=computed(()=>{
 })
 // Volatile capture form. These values never enter IndexedDB in plaintext.
 const category=ref('')
+const customCategory=ref(false)
 const description=ref('')
 const privateTags=ref('')
-const gps=ref<GPSFix|null>(null)
-const gpsLoading=ref(false)
-const gpsError=ref('')
-const gpsTracking=ref(false)
-let gpsWatcherId:number|null=null
+const gps=computed(()=>locationState.value==='ready'?latestLocation.value??null:null)
+const gpsLoading=computed(()=>locationState.value==='pending')
+const gpsTracking=locationEnabled
+const gpsError=computed(()=>locationState.value==='denied'||locationState.value==='unavailable')
+const gpsErrorText=computed(()=>locationState.value==='denied'
+  ?'Доступ к геолокации отключён.'
+  :'Устройство пока не определило местоположение. Поиск продолжается.')
 let captureContextGeneration=0
 let gpsAttempt=0
-let gpsPermission:PermissionStatus|null=null
-let cancelGPSRequest:(()=>void)|null=null
 const policyNotice=ref('')
 const policyLoading=ref(false)
 let refreshAgain=false
@@ -445,7 +513,7 @@ async function refreshPolicies():Promise<void> {
   try{
     if(session.online && navigator.onLine){
       try{await listAllServerAssignments()}
-      catch{if(ownsCamera(identity,generation))policyNotice.value='Не удалось обновить политики. Используются ранее проверенные.'}
+      catch{if(ownsCamera(identity,generation))policyNotice.value='Не удалось обновить задания.'}
     }
     const found=await listVerifiedCapturePolicies()
     if(!ownsCamera(identity,generation))return
@@ -454,10 +522,10 @@ async function refreshPolicies():Promise<void> {
     const preferred=typeof requested==='string'?requested:selectedAssignment.value
     selectedAssignment.value=found.some(x=>x.assignmentId===preferred)?preferred:''
     if(typeof requested==='string'&&requested&&!selectedAssignment.value)
-      policyNotice.value='Для этого задания нет проверенной политики. Съёмка по нему заблокирована.'
+      policyNotice.value='Задание сейчас недоступно для съёмки.'
     void loadPrivateInstructions()
   }catch(e){
-    if(ownsCamera(identity,generation))policyNotice.value=e instanceof Error?e.message:'assignment.policies_unavailable'
+    if(ownsCamera(identity,generation))policyNotice.value='Не удалось загрузить задания.'
   }finally{
     policyLoading.value=false
     if(refreshAgain){refreshAgain=false;if(!disposed)void refreshPolicies()}
@@ -481,6 +549,16 @@ const photoFlashRevision=ref(0)
 const message=ref('')
 const error=ref('')
 const starting=ref(false)
+const captureInProgress=computed(()=>busy.value||recording.value)
+const captureControlsBusy=computed(()=>captureInProgress.value||starting.value)
+const shutterDisabled=computed(()=>busy.value||starting.value||(!recording.value
+  &&(!stream.value||cameraZoomBusy.value||torchBusy.value||!canCaptureType.value)))
+const previewMirrored=computed(()=>stream.value?.getVideoTracks?.()[0]?.getSettings?.().facingMode==='user')
+watch(message,(text,_previous,onCleanup)=>{
+  if(!text)return
+  const timeout=setTimeout(()=>{message.value=''},3300)
+  onCleanup(()=>clearTimeout(timeout))
+})
 let disposed=false
 let cameraWanted=true
 let cameraGeneration=0
@@ -696,20 +774,25 @@ async function setTorchFromSettings(event:Event):Promise<void>{
 }
 function toggleBlindMode():void{
   if(!activeSession.value)return
+  if(!blindMode.value){cameraSheet.value=null;cameraSheetTrigger=null}
   blindMode.value=!blindMode.value
 }
 function onBlindKeydown(event:KeyboardEvent):void{
   if(!blindMode.value)return
-  if(event.key==='Escape'){
+  if(!event.repeat&&!shutterDisabled.value&&['AudioVolumeUp','AudioVolumeDown','VolumeUp','VolumeDown']
+    .some(key=>key===event.key||key===event.code)){
     event.preventDefault()
-    toggleBlindMode()
+    useShutter()
     return
   }
-  // The full-screen cover traps keyboard focus inside its real controls.
-  // Do not intercept Space/Enter: native button behavior must stay intact.
   if(event.key!=='Tab')return
-  const root=document.querySelector<HTMLElement>('[data-testid="camera-blind-overlay"]')
-  const enabled=Array.from(root?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')??[])
+  trapCameraFocus(event)
+}
+function trapCameraFocus(event:KeyboardEvent):void{
+  const root=event.currentTarget as HTMLElement
+  const enabled=[...root.querySelectorAll<HTMLElement>(
+    'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary',
+  )].filter(control=>control.getClientRects().length>0)
   if(!enabled.length)return
   const first=enabled[0]!,last=enabled[enabled.length-1]!
   if(event.shiftKey&&document.activeElement===first){
@@ -718,22 +801,33 @@ function onBlindKeydown(event:KeyboardEvent):void{
     event.preventDefault();first.focus()
   }
 }
+watch([cameraSheet,blindMode],([sheet,blind],_previous,onCleanup)=>{
+  if(!sheet&&!blind)return
+  function closeOnEscape(event:KeyboardEvent):void{
+    if(event.key!=='Escape')return
+    event.preventDefault()
+    if(blindMode.value)toggleBlindMode()
+    else closeCameraSheet()
+  }
+  document.addEventListener('keydown',closeOnEscape)
+  onCleanup(()=>document.removeEventListener('keydown',closeOnEscape))
+})
 watch(blindMode,async shown=>{
   await nextTick()
   if(disposed||blindMode.value!==shown)return
   if(shown){
     const shutter=document.querySelector<HTMLButtonElement>('[data-testid="camera-blind-shutter"]')
     ;(shutter?.disabled
-      ?document.querySelector<HTMLButtonElement>('.camera-blind-return')
+      ?document.querySelector<HTMLButtonElement>('.blind-back')
       :shutter)?.focus()
   }else{
-    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-blind"]')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-more"]')
       ?.focus()
   }
 })
-function cameraAssignmentBlockReason():string|null{
+function cameraAssignmentBlockReason(forCapture=true):string|null{
   if(!selectedAssignment.value)return null
-  if(!canCaptureType.value)return 'Недоступна подтверждённая политика задания'
+  if(!canCaptureType.value)return 'Задание недоступно в этом режиме съёмки'
   const fields=requiredFields.value,advanced=requiredAdvanced.value
   if(fields?.requiredCategory&&!category.value.trim())
     return 'Категория обязательна по правилам задания'
@@ -742,7 +836,7 @@ function cameraAssignmentBlockReason():string|null{
     return 'Выберите категорию из списка задания'
   if(description.value.trim().length<(fields?.descriptionMinLength??0))
     return 'Заполните описание по правилам задания'
-  if(fields?.requiredGps&&!gps.value)
+  if(forCapture&&fields?.requiredGps&&!gps.value)
     return 'GPS обязателен по правилам задания'
   let tags:string[]
   try{tags=parseRulesCsv(privateTags.value,12,48)}
@@ -751,47 +845,44 @@ function cameraAssignmentBlockReason():string|null{
     return 'Добавьте обязательные теги по правилам задания'
   return null
 }
-const canConfirmCameraAssignment=computed(()=>cameraAssignmentBlockReason()===null)
+const cameraAssignmentIssue=computed(()=>cameraAssignmentBlockReason(false))
 function openCameraSheet(which:'assignment'|'settings',focusGps=false):void{
   // Match the approved Fieldwork camera: no editing capture/policy metadata
   // while the native recorder owns the stream or a photo is being sealed.
-  if(!activeSession.value||recording.value||busy.value)return
+  if(!activeSession.value||captureInProgress.value||blindMode.value)return
+  if(starting.value&&which!=='settings')return
+  cameraSheetTrigger=document.activeElement instanceof HTMLElement?document.activeElement:null
   cameraSheet.value=which
   void nextTick().then(()=>{
     if(cameraSheet.value!==which)return
-    if(focusGps&&which==='settings')
-      document.querySelector<HTMLElement>('[data-testid="camera-gps-settings-status"]')
-        ?.scrollIntoView?.({block:'nearest'})
-    document.querySelector<HTMLButtonElement>('.camera-sheet-close')?.focus()
+    const sheet=document.querySelector<HTMLElement>('[data-testid="camera-'+which+'-panel"]')
+    const gpsButton=focusGps?sheet?.querySelector<HTMLButtonElement>('[data-testid="camera-gps-locate"]:not(:disabled)'):null
+    if(gpsButton){
+      gpsButton.scrollIntoView?.({block:'nearest',behavior:'smooth'})
+      gpsButton.focus({preventScroll:true})
+    }else sheet?.querySelector<HTMLButtonElement>('.camera-sheet-close')?.focus({preventScroll:true})
   })
-}
-function trapCameraSheetFocus(event:KeyboardEvent,which:'assignment'|'settings'):void{
-  if(cameraSheet.value!==which||event.key!=='Tab')return
-  const root=document.querySelector<HTMLElement>(
-    '[data-testid="camera-'+which+'-panel"]')
-  const controls=Array.from(root?.querySelectorAll<HTMLElement>(
-    'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]'
-  )??[])
-  if(!controls.length)return
-  const first=controls[0]!,last=controls[controls.length-1]!
-  if(event.shiftKey&&document.activeElement===first){
-    event.preventDefault();last.focus()
-  }else if(!event.shiftKey&&document.activeElement===last){
-    event.preventDefault();first.focus()
-  }
 }
 function closeCameraSheet():void{
   const last=cameraSheet.value
+  const trigger=cameraSheetTrigger
   cameraSheet.value=null
+  cameraSheetTrigger=null
   if(last)void nextTick().then(()=>{
-    document.querySelector<HTMLButtonElement>(
-      '[data-testid="camera-open-'+last+'"]')?.focus()
+    if(trigger?.isConnected&&trigger!==document.body)trigger.focus()
+    else document.querySelector<HTMLButtonElement>('[data-testid="camera-open-'+last+'"]')?.focus()
   })
 }
 function finishCameraAssignment():void{
-  if(canConfirmCameraAssignment.value)closeCameraSheet()
+  if(!cameraAssignmentIssue.value)closeCameraSheet()
 }
-watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode],
+function useShutter():void{
+  if(shutterDisabled.value)return
+  if(captureMode.value==='photo')void capture()
+  else if(recording.value)endRecording()
+  else void beginRecording()
+}
+watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode,gridVisible],
   ()=>{
     cameraShellActions.value={
       owner:cameraHeaderOwner,
@@ -801,6 +892,11 @@ watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBus
         &&!recording.value&&!busy.value&&!starting.value,
       torchOn:torchOn.value,blind:blindMode.value,
       canBlind:!!activeSession.value,
+      canConfigure:!!activeSession.value&&!captureControlsBusy.value&&!blindMode.value,
+      gridVisible:gridVisible.value,
+      openSettings:()=>openCameraSheet('settings'),
+      openLocation:()=>openCameraSheet('settings',true),
+      toggleGrid:()=>{if(!captureControlsBusy.value&&!blindMode.value)gridVisible.value=!gridVisible.value},
       flip:flipCamera,toggleTorch:()=>{void toggleTorch()},
       toggleBlind:toggleBlindMode,
     }
@@ -847,7 +943,7 @@ async function requestDevicePermission(which:'camera'|'microphone'):Promise<void
   // First close the temporary preflight stream; do not race two live cameras.
   const relevant=permissionMode==='photo'?which==='camera'
     :permissionMode==='audio'?which==='microphone'
-      :which==='camera'||(videoAudioEnabled.value&&which==='microphone')
+      :which==='camera'||(effectiveVideoAudio.value&&which==='microphone')
   if(granted&&relevant&&!disposed&&captureMode.value===permissionMode
     &&sameIdentity(identity,cameraIdentity(activeSession.value))
     &&!stream.value&&!starting.value)await openCamera()
@@ -871,11 +967,11 @@ async function startCamera():Promise<void> {
   let opened:MediaStream|null=null
   try{
     opened=await navigator.mediaDevices.getUserMedia({
-      audio:mode==='audio'||mode==='video'&&videoAudioEnabled.value,
+      audio:mode==='audio'||mode==='video'&&effectiveVideoAudio.value,
       video:mode!=='audio'
         ?{facingMode:{ideal:cameraFacing.value},
           width:{ideal:mode==='video'
-            ?videoQuality.value==='1080p'?1920:videoQuality.value==='480p'?854:1280
+            ?effectiveVideoQuality.value==='1080p'?1920:effectiveVideoQuality.value==='480p'?854:1280
             // Request enough native detail for the approved Maximum 1600px
             // JPEG tier even when the user changes quality without restart.
             :1920}}:false,
@@ -944,195 +1040,36 @@ async function startCamera():Promise<void> {
       &&activeSession.value && !stream.value)void nextTick().then(startCamera)
   }
 }
-// GPS tracking is opt-in (or required by a verified signed assignment),
-// ephemeral and restricted to this mounted Camera. Geolocation permissions
-// are never inferred from a displayed indicator; native callbacks are
-// validated and checked again at shutter. No background PWA GPS is promised.
-async function readGPSPermission():Promise<PermissionStatus|null>{
-  if(!navigator.permissions?.query)return null
-  let timer:ReturnType<typeof setTimeout>|undefined
-  try{
-    return await Promise.race([
-      navigator.permissions.query({name:'geolocation'}),
-      new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),1000)}),
-    ])
-  }catch{return null}
-  finally{if(timer!==undefined)clearTimeout(timer)}
-}
-function stopGPSWatcher():void{
-  const id=gpsWatcherId
-  gpsWatcherId=null
-  if(id!==null)navigator.geolocation?.clearWatch?.(id)
-}
-function startGPSWatcher(identity:CameraIdentity,generation:number,attempt:number):void{
-  stopGPSWatcher()
-  if(!gpsPermission||gpsPermission.state!=='granted'
-    ||!gps.value||!navigator.geolocation?.watchPosition
-    ||!(gpsTracking.value||requiredFields.value?.requiredGps))return
-  const permission=gpsPermission
-  try{
-    gpsWatcherId=navigator.geolocation.watchPosition(
-      position=>{
-        if(attempt!==gpsAttempt||!ownsCamera(identity,generation)
-          ||!(gpsTracking.value||requiredFields.value?.requiredGps))return
-        if(permission.state!=='granted'){
-          gpsTracking.value=false
-          clearGPS();gpsError.value='camera.gps_permission_required';return
-        }
-        if(busy.value||recording.value)return
-        const fix={
-          latitude:position.coords.latitude,
-          longitude:position.coords.longitude,
-          accuracyMeters:position.coords.accuracy,
-          recordedAt:Math.round(position.timestamp),
-        }
-        try{normalizeGPS(fix,Date.now());gps.value=fix}
-        catch{
-          // Invalid hardware update must not replace a previously trusted
-          // current fix; shutter independently checks GPS freshness.
-          gpsError.value='camera.gps_unavailable'
-        }
-      },
-      failure=>{
-        if(attempt!==gpsAttempt||!ownsCamera(identity,generation))return
-        if(failure.code===1){
-          gpsTracking.value=false
-          clearGPS();gpsError.value='camera.gps_permission_required'
-        }else gpsError.value='camera.gps_unavailable'
-      },
-      {enableHighAccuracy:true,maximumAge:0,timeout:12000},
-    )
-  }catch{gpsError.value='camera.gps_unavailable'}
-}
-async function toggleGPSTracking():Promise<void>{
-  if(!activeSession.value)return
-  if(requiredFields.value?.requiredGps){
-    // Only a verified signed assignment can force tracking. The switch
-    // cannot relax it; a native permission prompt still needs an explicit
-    // "Получить GPS" click before coordinates are accepted.
-    gpsTracking.value=true
-    return
-  }
-  gpsTracking.value=!gpsTracking.value
-  if(!gpsTracking.value){
+function toggleGPSTracking():void{
+  if(!activeSession.value||requiredFields.value?.requiredGps)return
+  if(locationEnabled.value){
     desiredGpsTracking.value=false
-    clearGPS()
-    return
-  }
-  await obtainGPS()
-  if(!gps.value)gpsTracking.value=false
-  desiredGpsTracking.value=gpsTracking.value
+    setLocationEnabled(false)
+  }else obtainGPS()
 }
-function clearGPS():void {
-  gpsAttempt++
-  stopGPSWatcher()
-  if(gpsPermission)gpsPermission.onchange=null
-  gpsPermission=null
-  cancelGPSRequest?.();cancelGPSRequest=null
-  gps.value=null
-  gpsLoading.value=false
-  gpsError.value=''
+function obtainGPS():void{
+  const session=activeSession.value
+  if(!session)return
+  desiredGpsTracking.value=true
+  setLocationEnabled(true)
+  requestLocation(cameraLocationScope(session))
 }
-function gpsRequestFailure(e:unknown):string{
-  // Native GeolocationPositionError is not required to extend Error. Its
-  // code 1 is a genuine permission denial, not a generic unavailable sensor.
-  // Do not leak browser-specific native error messages into account UI.
-  if(e&&typeof e==='object'&&'code' in e&&e.code===1)
-    return 'camera.gps_permission_required'
-  return e instanceof Error?e.message:'camera.gps_unavailable'
+function refreshStaleCameraLocation():void{
+  const session=activeSession.value
+  if(session&&latestLocation.value&&locationState.value!=='ready')
+    requestLocation(cameraLocationScope(session))
 }
-async function obtainGPS():Promise<void>{
-  // Clear BEFORE requesting, including missing identity/API and pending prompts.
-  clearGPS()
-  const current=activeSession.value
-  if(!current){gpsError.value='Сначала создайте или восстановите аккаунт';return}
-  if(!navigator.geolocation){gpsError.value='Геолокация недоступна';return}
-  const generation=cameraGeneration,identity=cameraIdentity(current)
-  const attempt=gpsAttempt
-  const owns=()=>attempt===gpsAttempt&&ownsCamera(identity,generation)
-  gpsLoading.value=true
-  try{
-    const permission=await readGPSPermission()
-    if(!owns())return
-    gpsPermission=permission
-    if(permission)permission.onchange=()=>{
-      if(owns()&&permission.state!=='granted'){
-        gpsTracking.value=false
-        clearGPS();gpsError.value='camera.gps_permission_required'
-      }
-    }
-    // Only this explicit user action can prompt. A native success provides the
-    // fix; freshness and live consent are independently checked at shutter.
-    const point=await new Promise<GeolocationPosition>((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('camera.gps_unavailable')),12000)
-      const cancel=()=>{finish();reject(Error('camera.gps_cancelled'))}
-      const finish=()=>{
-        clearTimeout(timer)
-        if(cancelGPSRequest===cancel)cancelGPSRequest=null
-      }
-      cancelGPSRequest=cancel
-      try{
-        navigator.geolocation.getCurrentPosition(
-          point=>{finish();resolve(point)},failure=>{finish();reject(failure)},
-          {enableHighAccuracy:true,maximumAge:0,timeout:12000},
-        )
-      }catch(e){finish();reject(e)}
-    })
-    if(!owns())return
-    const fix={
-      latitude:point.coords.latitude,longitude:point.coords.longitude,
-      accuracyMeters:point.coords.accuracy,recordedAt:Math.round(point.timestamp),
-    }
-    if(permission?.state!=='granted'){
-      // A queued native callback cannot resurrect a fresh fix after silent
-      // withdrawal. Preserve the existing QA stale-provider display/error
-      // contract: invalid fixes still fail normalizeGPS at shutter, never save.
-      try{normalizeGPS(fix,Date.now())}
-      catch{gps.value=fix;return}
-      clearGPS();gpsError.value='camera.gps_permission_required';return
-    }
-    gps.value=fix
-    // Selecting a GPS-enabled encrypted preset is NOT a permission grant.
-    // After this separate, explicit hardware consent and live fix, activate
-    // the saved tracking preference; never start on preset load alone.
-    if(desiredGpsTracking.value&&permission?.state==='granted')
-      gpsTracking.value=true
-    startGPSWatcher(identity,generation,attempt)
-  }catch(e){
-    if(owns()){
-      clearGPS()
-      gpsError.value=gpsRequestFailure(e)
-    }
-  }finally{
-    if(attempt===gpsAttempt)gpsLoading.value=false
-  }
-}
-async function consentedGPS(fix:GPSFix|null,attempt:number,at:number):Promise<GPSFix|null>{
+watch(locationState,state=>{if(state==='pending')refreshStaleCameraLocation()})
+type CaptureGPSConsent=readonly [attempt:number,revision:number]
+function consentedGPS(fix:GPSFix|null,[attempt,revision]:CaptureGPSConsent,at:number):GPSFix|null{
   if(!fix)return null
-  // Keep the existing stale/range safety gate even if consent also expired.
   normalizeGPS(fix,at)
-  const permission=await readGPSPermission()
-  if(attempt!==gpsAttempt||gps.value!==fix)return null
-  if(permission?.state!=='granted'){
-    gpsTracking.value=false
-    clearGPS();gpsError.value='camera.gps_permission_required'
-    return null
-  }
-  if(gpsPermission!==permission){
-    if(gpsPermission)gpsPermission.onchange=null
-    gpsPermission=permission
-    permission.onchange=()=>{
-      if(attempt===gpsAttempt&&permission.state!=='granted'){
-        gpsTracking.value=false
-        clearGPS();gpsError.value='camera.gps_permission_required'
-      }
-    }
-  }
+  if(attempt!==gpsAttempt||!locationConsentIsCurrent(revision)||at-fix.recordedAt>GPS_CAPTURE_MAX_AGE_MS)return null
   return fix
 }
-function assertGPSConsent(fix:GPSFix|null,attempt:number):void{
-  if(fix&&(attempt!==gpsAttempt||gps.value!==fix
-    ||gpsPermission?.state!=='granted'))throw Error('camera.gps_consent_changed')
+function assertGPSConsent(fix:GPSFix|null,[attempt,revision]:CaptureGPSConsent):void{
+  if(fix&&(attempt!==gpsAttempt||!locationConsentIsCurrent(revision)))
+    throw Error('camera.gps_consent_changed')
 }
 function mediaMime(kind:'video'|'audio'):string{
   if(typeof MediaRecorder==='undefined')throw Error('camera.recorder_unavailable')
@@ -1162,12 +1099,12 @@ async function beginRecording():Promise<void>{
     const startedAt=Date.now()
     // Snapshot values BEFORE recording. Both policy preflight and AES-GCM
     // metadata encryption use these values, never mutable form state.
-    const gpsAtStart=gpsAttempt
+    const gpsAtStart=[gpsAttempt,locationRevision.value] as const
     const privateFields={
       category:category.value,description:description.value,gps:gps.value,
       tags:parseRulesCsv(privateTags.value,12,48),
     }
-    privateFields.gps=await consentedGPS(privateFields.gps,gpsAtStart,startedAt)
+    privateFields.gps=consentedGPS(privateFields.gps,gpsAtStart,startedAt)
     assertOwner()
     // Snapshot verified owner policy BEFORE acquiring any recording bytes.
     // MediaFile v1 stays opaque; an independent account-signed capture
@@ -1187,7 +1124,7 @@ async function beginRecording():Promise<void>{
     if(!tracks.length||tracks.some(track=>track.readyState!=='live'))
       throw Error('camera.stream_ended')
     const worker=new MediaRecorder(streamRef,recordingOptions(
-      mode,mime,audioTargetBitrate.value))
+      mode,mime,effectiveAudioBitrate.value))
     // Create account-key-wrapped journal BEFORE accepting media bytes. Any
     // database/crypto failure refuses to start recording instead of leaving
     // a long-running plaintext-only recording in volatile memory.
@@ -1300,7 +1237,7 @@ async function beginRecording():Promise<void>{
           if(finishedAt<=startedAt)throw Error('camera.recording_duration_invalid')
           // Recheck sensitive consent before generic duration failures. A
           // revoked GPS permission must remain a distinct fail-closed reason.
-          if(token.privateFields.gps&&await consentedGPS(
+          if(token.privateFields.gps&&consentedGPS(
             token.privateFields.gps,gpsAtStart,startedAt)!==token.privateFields.gps)
             throw Error('camera.gps_consent_changed')
           assertRecordingDuration(mode,durationMs)
@@ -1349,7 +1286,7 @@ async function beginRecording():Promise<void>{
     // under the same 300s/3000s ceiling when the native max timer fires.
     const stopBudgetMs=Math.min(
       signedRecordingBudget(mode,startedAt,Date.now()),
-      (mode==='video'?videoMaxSeconds.value:audioMaxSeconds.value)*1000,
+      (mode==='video'?effectiveVideoMax.value:effectiveAudioMax.value)*1000,
     )
     worker.start(1000)
     recordingTimer=setTimeout(()=>{
@@ -1384,7 +1321,7 @@ function closeCamera():void {
   // Do not replay the previous photo's flash on mode/account changes or
   // after native hardware unexpectedly ends the stream.
   photoFlashRevision.value=0
-  clearGPS()
+  gpsAttempt++
   releaseStream()
 }
 async function capture():Promise<void> {
@@ -1418,15 +1355,15 @@ async function capture():Promise<void> {
     if(captureMode.value!=='photo')throw Error('camera.photo_mode_changed')
     // Snapshot private fields at shutter click, before asynchronous JPEG
     // rendering. User edits during toBlob cannot silently change evidence.
-    const gpsAtStart=gpsAttempt
+    const gpsAtStart=[gpsAttempt,locationRevision.value] as const
     const privateFields={
       category:category.value,description:description.value,gps:gps.value,
       tags:parseRulesCsv(privateTags.value,12,48),
     }
-    privateFields.gps=await consentedGPS(privateFields.gps,gpsAtStart,startedAt)
+    privateFields.gps=consentedGPS(privateFields.gps,gpsAtStart,startedAt)
     assertOwner()
     const format=cameraPhotoFormat(
-      v.videoWidth,v.videoHeight,photoAspect.value,photoQuality.value)
+      v.videoWidth,v.videoHeight,activeAssignmentPreset.value?.photoAspect??photoAspect.value,activeAssignmentPreset.value?.photoQuality??photoQuality.value)
     const canvas=document.createElement('canvas')
     canvas.width=format.width;canvas.height=format.height
     const ctx=canvas.getContext('2d')
@@ -1450,7 +1387,7 @@ async function capture():Promise<void> {
     const capturedAt=startedAt
     // The policy binding and encrypted metadata use the SAME fields
     // frozen at shutter click, not values edited while Canvas ran.
-    privateFields.gps=await consentedGPS(privateFields.gps,gpsAtStart,startedAt)
+    privateFields.gps=consentedGPS(privateFields.gps,gpsAtStart,startedAt)
     assertOwner()
     const binding=assignmentAtCapture
       ?await signedCaptureBinding(assignmentAtCapture,capturedAt,privateFields)
@@ -1510,8 +1447,8 @@ watch(activeSession,session=>{
     ++instructionGeneration;assignmentPrivate.value=null
     assignmentPrivateScope.value=''
     privateInstructionState.value='none'
-    category.value='';description.value='';privateTags.value=''
-    gpsTracking.value=false;clearGPS()
+    category.value='';customCategory.value=false;description.value='';privateTags.value=''
+    gpsAttempt++
     message.value='';error.value=''
   }
   if(!session)return
@@ -1519,37 +1456,45 @@ watch(activeSession,session=>{
   void refreshPolicies()
   void nextTick().then(startCamera)
 },{flush:'sync'})
-function onCameraVisibilityChange():void{
-  // Never continue collecting GPS while this PWA is in the background.
-  // A future foreground visit requires fresh explicit permission/fix.
-  if(document.visibilityState!=='visible'){
-    gpsTracking.value=false
-    clearGPS()
-  }
-}
 onMounted(()=>{
-  document.addEventListener('visibilitychange',onCameraVisibilityChange)
+  cameraModeTarget.value=document.getElementById('camera-mode-slot')
+  refreshStaleCameraLocation()
   if(activeSession.value){
     void refreshLocalRecordingDrafts(true)
     void refreshPolicies()
     void nextTick().then(startCamera)
   }
 })
+watch(availableCaptureModes,modes=>{
+  if(!modes.includes(captureMode.value)&&modes[0]&&!recording.value&&!busy.value)
+    captureMode.value=modes[0]
+})
 watch(selectedAssignment,()=>{
   captureContextGeneration++
-  gpsTracking.value=false
-  clearGPS()
+  category.value='';customCategory.value=false;description.value='';privateTags.value=''
+  gpsAttempt++
   if(recording.value)discardRecording()
   void loadPrivateInstructions()
 },{flush:'sync'})
+watch([()=>route.query.settings,activeSession,captureControlsBusy],([value])=>{
+  if(value!=='1'||!activeSession.value||captureControlsBusy.value)return
+  openCameraSheet('settings')
+  if(cameraSheet.value==='settings'){
+    const query={...route.query};delete query.settings
+    void router.replace({path:route.path,query})
+  }
+},{immediate:true,flush:'post'})
 watch(()=>route.query.assignmentId,()=>{
   captureContextGeneration++
-  gpsTracking.value=false
-  clearGPS()
+  gpsAttempt++
   if(recording.value)discardRecording()
   void refreshPolicies()
 },{flush:'sync'})
-watch(videoAudioEnabled,()=>{
+watch(()=>JSON.stringify(activeAssignmentPreset.value),()=>{
+  captureContextGeneration++
+  if(recording.value)discardRecording()
+},{flush:'sync'})
+watch([effectiveVideoAudio,effectiveVideoQuality],()=>{
   // Disabling video sound must revoke an already active microphone track;
   // a note about "next session" would otherwise create false privacy.
   if(disposed||!activeSession.value||captureMode.value!=='video'
@@ -1559,8 +1504,7 @@ watch(videoAudioEnabled,()=>{
   void nextTick().then(startCamera)
 })
 watch(captureMode,()=>{
-  gpsTracking.value=false
-  clearGPS()
+  gpsAttempt++
   closePrivateRecordingReview()
   closeCamera()
   if(!disposed&&activeSession.value){
@@ -1568,10 +1512,11 @@ watch(captureMode,()=>{
     void nextTick().then(startCamera)
   }
 })
+onBeforeRouteLeave((_to,from)=>{
+  dockTabMemory.save(tabMemoryLease,'camera',{route:from.fullPath,mode:captureMode.value})
+})
 onUnmounted(()=>{
-  document.removeEventListener('visibilitychange',onCameraVisibilityChange)
-  gpsTracking.value=false
-  clearGPS()
+  gpsAttempt++
   cameraSheet.value=null
   clearCameraShellActions(cameraHeaderOwner)
   if(recordingClockTimer!==null){clearInterval(recordingClockTimer);recordingClockTimer=null}
@@ -1583,177 +1528,111 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <section class="foundation-content camera-fieldwork" data-testid="camera-fieldwork">
-    <h1 class="camera-screen-title">Камера</h1>
-    <div v-if="!activeSession" class="foundation-card">
-      <p>Для съёмки нужен анонимный аккаунт.</p>
-      <RouterLink to="/settings">Создать или восстановить аккаунт</RouterLink>
+<section class="approved-camera app" data-testid="camera-fieldwork">
+<svg aria-hidden="true" style="width:0;height:0;position:absolute;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<symbol id="i-grid" viewbox="0 0 24 24"><rect height="18" rx="2" width="18" x="3" y="3"></rect><path d="M9 3v18M15 3v18M3 9h18M3 15h18"></path></symbol>
+<symbol id="i-flip" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></symbol>
+<symbol id="i-settings" viewbox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15.1l1.2 1.4-2.1 2.1-1.5-1a8 8 0 0 1-2 .9l-.4 1.9h-3l-.5-1.9a8 8 0 0 1-2-.9l-1.6 1-2-2 1.1-1.5a8 8 0 0 1-.8-2L4 12.6v-3l1.9-.5a8 8 0 0 1 .8-2L5.6 5.6l2-2 1.6 1.1a8 8 0 0 1 2-.8l.5-1.9h3l.4 1.9a8 8 0 0 1 2 .8l1.5-1.1 2.1 2-1.2 1.5a8 8 0 0 1 .8 2l1.9.5v3l-1.9.5a8 8 0 0 1-.9 2z"></path></symbol>
+<symbol id="i-eye-off" viewbox="0 0 24 24"><path d="M3 3l18 18M10.6 10.7a2 2 0 0 0 2.7 2.7"></path><path d="M7.3 5.4A11.9 11.9 0 0 1 12 4.4c4.5 0 8 3 10 7.6a16.8 16.8 0 0 1-3 4.3M16.5 18a12 12 0 0 1-4.5 1.6C7.5 19.6 4 16.6 2 12a15.9 15.9 0 0 1 3-4.2"></path></symbol>
+<symbol id="i-camera" viewbox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v12H3z"></path><circle cx="12" cy="14" r="4"></circle></symbol>
+<symbol id="i-folder" viewbox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h8v13H3z"></path></symbol>
+<symbol id="i-list" viewbox="0 0 24 24"><rect height="18" rx="2" width="16" x="4" y="3"></rect><path d="M8 9h8M8 14h8"></path></symbol>
+<symbol id="i-users" viewbox="0 0 24 24"><circle cx="9" cy="8" r="3"></circle><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"></path></symbol>
+<symbol id="i-user" viewbox="0 0 24 24"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a8 8 0 0 1 16 0v2"></path></symbol>
+<symbol id="i-filter" viewbox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"></path></symbol>
+<symbol id="i-map" viewbox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"></path></symbol>
+<symbol id="i-check" viewbox="0 0 24 24"><path d="m4 12 5 5L20 6"></path></symbol>
+<symbol id="i-x" viewbox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"></path></symbol>
+<symbol id="i-chevron" viewbox="0 0 24 24"><path d="m9 5 7 7-7 7"></path></symbol>
+<symbol id="i-info" viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 10v6M12 7h.01"></path></symbol>
+<symbol id="i-plus" viewbox="0 0 24 24"><path d="M12 4v16M4 12h16"></path></symbol>
+<symbol id="i-zoom" viewbox="0 0 24 24"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 6 6"></path></symbol>
+<symbol id="i-share" viewbox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M4 14v7h16v-7"></path></symbol>
+<symbol id="i-wifi-off" viewbox="0 0 24 24"><path d="M3 3l18 18M2 8a17 17 0 0 1 7-3M14 5a17 17 0 0 1 8 3M5 12a11 11 0 0 1 8-2M17 12a11 11 0 0 1 2 1M8 16a5 5 0 0 1 4-1M12 21h.01"></path></symbol>
+
+<symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 2 4 13h7l-1 9 10-12h-7z"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
+<symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
+</svg>
+<Teleport :to="cameraModeTarget??'body'" :disabled="!cameraModeTarget">
+<nav class="approved-camera mode-tabs" :aria-label="t('Режим съёмки')" data-testid="camera-mode-tabs">
+  <button v-for="mode in (['photo','video','audio'] as const)" :key="mode" type="button"
+    :class="{active:captureMode===mode}" :aria-pressed="captureMode===mode"
+    :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy||!availableCaptureModes.includes(mode)" @click="captureMode=mode">
+    {{ mode==='photo'?t('Фото'):mode==='video'?t('Видео'):t('Аудио') }}
+  </button>
+</nav>
+</Teleport>
+<div class="camera-main" :aria-label="t('Камера')">
+  <section class="stage" :aria-label="t('Предпросмотр камеры')">
+    <div v-show="captureMode!=='audio'" class="finder" id="finder" data-testid="camera-viewfinder"
+      :style="{aspectRatio:photoAspect.replace(':',' / ')}">
+      <video ref="video" id="live-video" :class="{mirrored:previewMirrored}" autoplay muted playsinline
+        :aria-label="t('Живой предпросмотр камеры')"></video>
+      <div v-show="gridVisible" class="grid-overlay" id="grid" aria-hidden="true"></div>
+      <i class="finder-corner tl"></i><i class="finder-corner tr"></i>
+      <i class="finder-corner bl"></i><i class="finder-corner br"></i>
+      <div v-if="recording&&captureMode==='video'" class="record-badge" id="record-badge"
+        data-testid="camera-record-badge" :title="t('Максимальная длительность: ')+recordingMaxSeconds+t(' с')">
+        <span class="rec-dot"></span><span id="record-time">{{recordingTime}}</span>
+      </div>
+      <div v-if="cameraZoomRange&&cameraZoom>1.01" class="zoom-indicator" id="zoom-indicator"
+        data-testid="camera-zoom-indicator">{{cameraZoom.toFixed(1)}}×</div>
+      <div v-if="photoFlashRevision>0" :key="photoFlashRevision" class="snap-flash show" id="snap-flash"
+        data-testid="camera-snap-flash" aria-hidden="true"></div>
     </div>
-    <template v-else>
-      <nav class="camera-mode-tabs" aria-label="Режим съёмки" data-testid="camera-mode-tabs">
-        <button v-for="mode in (['photo','video','audio'] as const)" :key="mode"
-          type="button" :aria-pressed="captureMode===mode"
-          :class="{selected:captureMode===mode}"
-          :data-testid="'camera-mode-tab-'+mode"
-          :disabled="recording||busy||starting" @click="captureMode=mode">
-          {{mode==='photo'?'Фото':mode==='video'?'Видео':'Аудио'}}
-        </button>
-      </nav>
-      <div class="camera-stage" data-testid="camera-stage">
-      <div class="camera-viewfinder" data-testid="camera-viewfinder"
-        :class="{'is-audio':captureMode==='audio'}"
-        :style="{aspectRatio:captureMode==='audio'?'auto':photoAspect.replace(':',' / ')}">
-        <!-- Keep the video node and active stream mounted beneath blind mode. -->
-        <div class="video-frame" v-show="captureMode!=='audio'">
-          <video ref="video" playsinline muted autoplay aria-label="Предпросмотр камеры"/>
-        </div>
-        <!-- Camera 1.2 fixed corner guides belong only to visual media;
-             they do not alter or appear in the encrypted JPEG itself. -->
-        <template v-if="captureMode!=='audio'">
-          <i class="camera-finder-corner tl" aria-hidden="true"></i>
-          <i class="camera-finder-corner tr" aria-hidden="true"></i>
-          <i class="camera-finder-corner bl" aria-hidden="true"></i>
-          <i class="camera-finder-corner br" aria-hidden="true"></i>
-        </template>
-        <div v-if="photoFlashRevision>0&&captureMode==='photo'"
-          :key="photoFlashRevision" class="camera-snap-flash" aria-hidden="true"
-          data-testid="camera-snap-flash"></div>
-        <div v-if="recording&&captureMode==='video'"
-          class="camera-record-badge" data-testid="camera-record-badge">
-          <span class="camera-record-dot" aria-hidden="true"></span>
-          <time>{{Math.floor(recordingElapsed/60).toString().padStart(2,'0')}}:{{(recordingElapsed%60).toString().padStart(2,'0')}}</time>
-        </div>
-        <span v-if="captureMode==='photo'&&cameraZoomRange&&cameraZoom>1.01"
-          class="camera-photo-zoom-indicator" data-testid="camera-zoom-indicator">
-          {{cameraZoom.toFixed(1)}}×
-        </span>
-        <div v-if="captureMode==='photo'&&gridVisible"
-          class="camera-grid-3x3" aria-hidden="true" data-testid="camera-grid">
-          <span></span><span></span><span></span><span></span>
-        </div>
-        <div v-if="captureMode==='audio'" class="camera-audio-view"
-          :class="{recording}" data-testid="camera-audio-view" aria-label="Диктофон">
-          <span class="camera-audio-emblem" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>
-            </svg>
-          </span>
-          <div class="camera-audio-bars" aria-hidden="true">
-            <i v-for="n in 9" :key="n"></i>
-          </div>
-          <strong>Диктофон</strong>
-          <small>Только аудио, без видеозаписи</small>
-          <time v-if="recording" data-testid="camera-audio-time">
-            {{Math.floor(recordingElapsed/60).toString().padStart(2,'0')}}:{{(recordingElapsed%60).toString().padStart(2,'0')}}
-          </time>
-        </div>
-        <!-- The approved blind cover obscures the WHOLE app, not only the
-             video surface. Teleport leaves MediaStream/MediaRecorder untouched. -->
-        <Teleport to="body">
-        <div v-if="blindMode" class="camera-blind-overlay" data-testid="camera-blind-overlay" role="dialog" aria-modal="true" aria-label="Слепой режим" @keydown="onBlindKeydown">
-          <span class="camera-blind-emblem" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="1.15" aria-hidden="true">
-<path d="M3 3l18 18M10.6 10.7a2 2 0 0 0 2.7 2.7"></path><path d="M7.3 5.4A11.9 11.9 0 0 1 12 4.4c4.5 0 8 3 10 7.6a16.8 16.8 0 0 1-3 4.3M16.5 18a12 12 0 0 1-4.5 1.6C7.5 19.6 4 16.6 2 12a15.9 15.9 0 0 1 3-4.2"></path>
-            </svg>
-          </span>
-          <h2>Слепой режим</h2>
-          <p>Что-бы другие не видели, что вы делаете 👻</p>
-          <time v-if="recording" data-testid="camera-blind-time">
-            {{Math.floor(recordingElapsed/60).toString().padStart(2,'0')}}:{{(recordingElapsed%60).toString().padStart(2,'0')}}
-          </time>
-          <div class="camera-blind-controls">
-          <button v-if="captureMode==='photo'" type="button" class="camera-blind-shutter"
-            data-testid="camera-blind-shutter" aria-label="Сделать снимок"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
-            @click="capture"><span></span></button>
-          <button v-else-if="!recording" type="button" class="camera-blind-shutter video"
-            data-testid="camera-blind-shutter"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
-            aria-label="Начать запись" @click="beginRecording"><span></span></button>
-          <button v-else type="button" class="camera-blind-shutter recording"
-            data-testid="camera-blind-shutter" aria-label="Остановить запись" @click="endRecording"><span></span></button>
-          <p class="camera-blind-note">{{captureMode==='photo'?'Если клавиши громкости недоступны — нажмите кнопку':captureMode==='audio'?'Нажмите для начала или завершения аудиозаписи':'Нажмите для начала или завершения видеозаписи'}}</p>
-          </div>
-          <button type="button" class="camera-blind-return"
-            @click="toggleBlindMode">Вернуться назад</button>
-        </div>
-        </Teleport>
+    <div v-if="captureMode==='audio'" class="audio-stage" id="audio-stage" :class="{recording}"
+      data-testid="camera-audio-view" :aria-label="t('Диктофон — запись без видео')">
+      <span class="audio-emblem"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg></span>
+      <div class="audio-bars" aria-hidden="true"><i v-for="bar in 9" :key="bar"></i></div>
+      <strong>{{ t('Диктофон') }}</strong><small>{{ t('Только аудио, без видеозаписи') }}</small>
+      <span v-if="recording" class="audio-elapsed" id="audio-elapsed">{{recordingTime}}</span>
+    </div>
+    <p v-if="!blindMode&&(message||error)" class="toast" :class="{error}" :role="error?'alert':'status'"
+      :data-testid="error?'camera-capture-error':'camera-recording-status'" id="capture-feedback">{{ t(error||message) }}</p>
+  </section>
+  <section class="bottom-controls" :aria-label="t('Управление съёмкой')">
+    <div class="gps-line">
+      <button v-show="gpsStatusVisible" type="button" class="gps-pill" id="gps-status"
+        :class="{ready:!!gps}" :disabled="captureControlsBusy" data-testid="camera-gps-pill" @click="openCameraSheet('settings',true)">
+        <span class="gps-dot" aria-hidden="true"></span>
+        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+t(' м · ')+formatCoordinatePair(gps):gpsError?t('GPS недоступен'):gpsLoading?t('GPS: поиск…'):gpsTracking?t('GPS: ожидание'):t('GPS выключен')}}</span>
+      </button>
+    </div>
+    <div class="capture-row">
+      <button type="button" class="context-action" data-testid="camera-open-assignment"
+        :disabled="captureControlsBusy" @click="openCameraSheet('assignment')" :aria-label="t('Задание и данные снимка')">
+        <svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><strong>{{ t('Задание') }}</strong>
+      </button>
+      <div class="shutter-wrap">
+        <button type="button" class="shutter" id="shutter" :class="{video:captureMode!=='photo',audio:captureMode==='audio',recording}"
+          :aria-label="captureMode==='photo'?t('Сделать снимок'):recording?t('Остановить запись'):t('Начать запись')"
+          :disabled="shutterDisabled" @click="useShutter"><span></span></button>
       </div>
-      <!-- The approved Camera toast is part of the preview stage, never
-           another row below the 124px capture controls / fixed Dock. -->
-      <p v-if="message" role="status" class="camera-toast" data-testid="camera-capture-feedback">{{message}}</p>
-      <p v-if="error" role="alert" class="camera-toast camera-toast-error" data-testid="camera-capture-error">{{error}}</p>
-      </div>
-      <div class="camera-stage-controls" data-testid="camera-stage-controls" v-show="!blindMode">
-        <div v-if="gpsStatusVisible"
-          class="camera-gps-indicator" data-testid="camera-gps-indicator">
-          <button type="button" class="camera-gps-pill"
-            data-testid="camera-gps-pill" aria-label="Открыть настройки GPS"
-            :disabled="recording||busy" @click="openCameraSheet('settings',true)">
-            <span class="camera-gps-dot" :class="{ready:!!gps}" aria-hidden="true"></span>
-            <span>{{gps?'GPS · ±'+Math.round(gps.accuracyMeters)+' м'
-              :gpsLoading?'GPS: поиск…'
-              :gpsError?'GPS недоступен'
-              :(!gpsTracking&&!requiredFields?.requiredGps)?'GPS выключен':'GPS: ожидание'}}</span>
-          </button>
-        </div>
-        <div class="camera-control-trio">
-          <button type="button" class="camera-side-action" data-testid="camera-open-assignment"
-            :disabled="recording||busy" @click="openCameraSheet('assignment')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="4" y="3" width="16" height="18" rx="2"/>
-              <path d="M8 9h8M8 14h8"/>
-            </svg><strong>Задание</strong>
-          </button>
-          <button v-if="captureMode==='photo'" type="button" class="camera-shutter"
-            aria-label="Сделать снимок"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType" @click="capture">
-              <span class="camera-shutter-fill" aria-hidden="true"></span>
-              <span class="camera-screen-title">Сделать снимок</span>
-            </button>
-          <button v-else-if="!recording" type="button"
-            class="camera-shutter camera-shutter-record"
-            data-testid="camera-start-recording" aria-label="Начать запись"
-            :disabled="!stream||starting||busy||cameraZoomBusy||torchBusy||gpsLoading||!canCaptureType"
-            @click="beginRecording">
-              <span class="camera-shutter-fill" aria-hidden="true"></span>
-              <span class="camera-screen-title">Начать запись {{captureMode==='video'?'видео':'аудио'}}</span>
-            </button>
-          <button v-else type="button" class="camera-shutter camera-shutter-record active"
-            data-testid="camera-stop-recording" aria-label="Остановить запись"
-            @click="endRecording">
-              <span class="camera-shutter-fill" aria-hidden="true"></span>
-              <span class="camera-screen-title">Остановить запись</span>
-            </button>
-          <button type="button" class="camera-side-action" data-testid="camera-open-settings"
-            :disabled="recording||busy" @click="openCameraSheet('settings')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="m19.4 15.1 1.2 1.4-2.1 2.1-1.5-1a8 8 0 0 1-2 .9l-.4 1.9h-3l-.5-1.9a8 8 0 0 1-2-.9l-1.6 1-2-2 1.1-1.5a8 8 0 0 1-.8-2L4 12.6v-3l1.9-.5a8 8 0 0 1 .8-2L5.6 5.6l2-2 1.6 1.1a8 8 0 0 1 2-.8l.5-1.9h3l.4 1.9a8 8 0 0 1 2 .8l1.5-1.1 2.1 2-1.2 1.5a8 8 0 0 1 .8 2l1.9.5v3l-1.9.5a8 8 0 0 1-.9 2z"/>
-            </svg><strong>Настройки</strong>
-          </button>
-        </div>
-      </div>
-      <div v-if="cameraSheet" class="camera-sheet-backdrop"
-        data-testid="camera-sheet-backdrop" @click="closeCameraSheet"></div>
-      <div class="camera-details" v-show="cameraSheet!==null" data-testid="camera-details">
-        <div v-show="cameraSheet==='settings'" class="foundation-card camera-config-card"
-          :class="{'is-camera-sheet':cameraSheet==='settings'}"
+      <button type="button" class="context-action" data-testid="camera-open-settings"
+        :disabled="captureInProgress" @click="openCameraSheet('settings')" :aria-label="t('Настройки камеры и пресеты')">
+        <svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><strong>{{ t('Настройки') }}</strong>
+      </button>
+    </div>
+  </section>
+</div>
+<Teleport to="body">
+      <div class="approved-camera sheet-layer" v-if="cameraSheet" data-testid="camera-details" @click.self="closeCameraSheet">
+        <section v-if="cameraSheet==='settings'" class="sheet camera-config-card"
           data-testid="camera-settings-panel"
-          :role="cameraSheet==='settings'?'dialog':undefined"
-          :aria-modal="cameraSheet==='settings'?'true':undefined"
-          :aria-label="cameraSheet==='settings'?'Настройки камеры':undefined"
-          @keydown.esc.stop.prevent="closeCameraSheet"
-          @keydown.tab="trapCameraSheetFocus($event,'settings')">
-          <span v-if="cameraSheet==='settings'" class="camera-sheet-handle" aria-hidden="true"></span>
-          <header v-if="cameraSheet==='settings'" class="camera-sheet-heading">
-            <strong>Настройки камеры</strong>
+          role="dialog" aria-modal="true" aria-labelledby="camera-settings-title"
+          @keydown.tab="trapCameraFocus">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <header class="sheet-heading">
+            <strong id="camera-settings-title">{{ t('Настройки камеры') }}</strong>
             <button type="button" class="camera-sheet-close"
-              data-testid="camera-sheet-close" aria-label="Закрыть настройки"
+              data-testid="camera-sheet-close" :aria-label="t('Закрыть настройки')"
               @click="closeCameraSheet">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -1761,11 +1640,15 @@ onUnmounted(()=>{
               </svg>
             </button>
           </header>
-          <h2 v-else>Настройки камеры</h2>
-          <div class="camera-source-body">
-          <section class="camera-preset-section" data-testid="camera-presets">
-            <h3>Пресеты камеры</h3>
-            <div class="sheet-pill-row" role="group" aria-label="Пресеты камеры"
+          <div v-if="starting" class="sheet-body camera-source-body">
+            <p role="status" class="sheet-note">{{ t('Ожидаем доступ к камере или микрофону.') }}</p>
+            <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>
+          </div>
+          <div v-else class="sheet-body camera-source-body">
+          <section class="sheet-section camera-preset-section" data-testid="camera-presets">
+            <span class="section-title">{{ t('Пресеты камеры') }}</span>
+            <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>
+            <div class="sheet-pill-row" role="group" :aria-label="t('Пресеты камеры')"
               data-testid="camera-preset-select" :data-selected-preset="selectedPresetId">
               <button v-for="preset in cameraPresetCatalog.presets" :key="preset.id"
                 type="button" class="preset-pill" :class="{selected:selectedPresetId===preset.id}"
@@ -1773,262 +1656,136 @@ onUnmounted(()=>{
                 :disabled="presetBusy||busy||recording"
                 @click="selectedPresetId=preset.id;pickCameraPreset()">{{preset.name}}</button>
             </div>
-            <label class="camera-source-field" for="camera-preset-name">Название пресета<input id="camera-preset-name" v-model="presetName" maxlength="36"
+            <label class="sheet-field" for="camera-preset-name">{{ t('Название пресета') }}<input id="camera-preset-name" v-model="presetName" maxlength="36"
               autocomplete="off" :disabled="presetBusy||busy||recording"
               data-testid="camera-preset-name"></label>
-            <div class="camera-preset-actions">
-              <button type="button" data-testid="camera-preset-save"
+            <div class="sheet-actions">
+              <button type="button" class="sheet-btn primary" data-testid="camera-preset-save"
                 :disabled="presetBusy||busy||recording||!presetName.trim()"
-                @click="writeCameraPreset('save')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg> Сохранить пресет</button>
-              <button type="button" data-testid="camera-preset-add"
-                :disabled="presetBusy||busy||recording||!presetName.trim()"
-                @click="writeCameraPreset('add')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> Добавить пресет</button>
+                @click="writeCameraPreset('save')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg> {{ t('Сохранить пресет') }}</button>
+              <button type="button" class="sheet-btn" data-testid="camera-preset-add"
+                :disabled="presetBusy||captureControlsBusy"
+                @click="writeCameraPreset('add')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> {{ t('Добавить пресет') }}</button>
             </div>
             <p v-if="presetNotice" data-testid="camera-preset-status"
-              role="status" class="muted">{{presetNotice}}</p>
-            <p class="muted">Пресеты шифруются на этом устройстве. 
-              Не содержат GPS, названия заданий или данных съёмки.</p>
+              role="status" class="sheet-note">{{ t(presetNotice) }}</p>
+            <p class="sheet-note">{{ t('Параметры ниже можно сохранять в выбранный пресет.') }}</p>
           </section>
 
-        <section class="camera-preset-options" aria-label="Фото">
-          <h3>Фото</h3>
-          <label class="camera-source-field" for="camera-photo-aspect">Пропорции<select id="camera-photo-aspect" v-model="photoAspect" :disabled="busy||recording"
+        <section class="sheet-section" :aria-label="t('Фото')">
+          <span class="section-title">{{ t('Фото') }}</span>
+          <label class="sheet-field" for="camera-photo-aspect">{{ t('Пропорции') }}<select id="camera-photo-aspect" v-model="photoAspect" :disabled="busy||recording"
             data-testid="camera-photo-aspect">
             <option value="1:1">1:1</option>
             <option value="4:3">4:3</option>
             <option value="3:2">3:2</option>
             <option value="16:9">16:9</option>
           </select></label>
-          <label class="camera-source-field" for="camera-photo-quality">Качество фото<select id="camera-photo-quality" v-model="photoQuality" :disabled="busy||recording"
+          <label class="sheet-field" for="camera-photo-quality">{{ t('Качество фото') }}<select id="camera-photo-quality" v-model="photoQuality" :disabled="busy||recording"
             data-testid="camera-photo-quality">
-            <option value="maximum">Максимальное</option>
-            <option value="high">Высокое</option>
-            <option value="medium">Среднее</option>
-            <option value="low">Низкое</option>
+            <option value="maximum">{{ t('Максимальное') }}</option>
+            <option value="high">{{ t('Высокое') }}</option>
+            <option value="medium">{{ t('Среднее') }}</option>
+            <option value="low">{{ t('Низкое') }}</option>
           </select></label>
           <template v-if="cameraZoomRange&&captureMode==='photo'">
-            <label class="camera-source-field" for="camera-photo-zoom">Масштаб: {{cameraZoom.toFixed(1)}}×<input id="camera-photo-zoom" type="range" data-testid="camera-photo-zoom"
+            <label class="sheet-slider" for="camera-photo-zoom">
+              <span class="slider-head">{{ t('Масштаб') }} <strong>{{cameraZoom.toFixed(1)}}×</strong></span><input id="camera-photo-zoom" type="range" data-testid="camera-photo-zoom"
               :min="cameraZoomRange.min" :max="cameraZoomRange.max"
               :step="cameraZoomRange.step" :value="cameraZoom"
               :disabled="cameraZoomBusy||busy||recording||starting"
               @change="setCameraZoom"></label>
           </template>
-          <p v-else class="muted" data-testid="camera-photo-zoom-unavailable">
+          <p v-else class="sheet-note" data-testid="camera-photo-zoom-unavailable">
             Масштаб доступен только при поддержке подключённой камеры.
           </p>
-        <label class="camera-appearance-setting setting-toggle"><span>Сетка кадрирования 3х3<small>Не показывается на готовых кадрах.</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
-          <label class="camera-appearance-setting setting-toggle"><span>Фонарик<small v-if="!torchSupported">Доступен только при поддержке подключённой камеры.</small></span><input type="checkbox" data-testid="camera-photo-torch"
+        <label class="camera-appearance-setting setting-toggle"><span><strong>{{ t('Сетка кадрирования 3х3') }}</strong><small>{{ t('Не показывается на готовых кадрах.') }}</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
+          <label class="camera-appearance-setting setting-toggle"><span><strong>{{ t('Фонарик') }}</strong><small>{{ t('Если поддерживается устройством') }}</small></span><input type="checkbox" data-testid="camera-photo-torch"
               :checked="torchOn"
               :disabled="!torchSupported||torchBusy||busy||recording||starting"
               @change="setTorchFromSettings"></label>
         </section>
-        <section class="camera-preset-options" aria-label="Видео">
-          <h3>Видео</h3>
-          <label class="camera-source-field" for="camera-video-quality">Качество видео<select id="camera-video-quality" v-model="videoQuality"
+        <section class="sheet-section" :aria-label="t('Видео')">
+          <span class="section-title">{{ t('Видео') }}</span>
+          <label class="sheet-field" for="camera-video-quality">{{ t('Качество видео') }}<select id="camera-video-quality" v-model="videoQuality"
             :disabled="busy||recording||starting" data-testid="camera-video-quality">
             <option value="480p">480p</option>
             <option value="720p">720p</option>
             <option value="1080p">1080p</option>
           </select></label>
-          <p class="muted">Разрешение запрашивается при следующем включении камеры.
+          <p class="sheet-note">Разрешение запрашивается при следующем включении камеры.
             Фактическое разрешение зависит от устройства.</p>
-          <label class="camera-appearance-setting setting-toggle"><span>Записывать звук в видео<small>При отключении микрофон освобождается; для аудио требуется отдельное разрешение.</small></span><input type="checkbox" v-model="videoAudioEnabled"
-              :disabled="busy||recording||starting" data-testid="camera-video-audio"></label>
-          <label class="sheet-slider" for="camera-video-duration"><span class="slider-head">Максимальная длительность видео <strong>{{cameraDurationLabel(videoMaxSeconds)}}</strong></span><input id="camera-video-duration" v-model.number="videoMaxSeconds"
+          <label class="sheet-slider" for="camera-video-duration"><span class="slider-head">{{ t('Максимальная длительность видео') }} <strong>{{cameraDurationLabel(videoMaxSeconds)}}</strong></span><input id="camera-video-duration" v-model.number="videoMaxSeconds"
             type="range" min="5" max="300" step="5" :disabled="busy||recording"
             data-testid="camera-video-duration"></label>
+          <label class="setting-toggle"><span><strong>{{ t('Записывать звук в видео') }}</strong><small>{{ t('Используется разрешённый микрофон.') }}</small></span><input type="checkbox" v-model="videoAudioEnabled"
+              :disabled="captureControlsBusy" data-testid="camera-video-audio"></label>
         </section>
-        <section class="camera-preset-options" aria-label="Аудио">
-          <h3>Аудио</h3>
-          <label class="camera-source-field" for="camera-audio-bitrate">Качество аудио<select id="camera-audio-bitrate" v-model.number="audioTargetBitrate"
+        <section class="sheet-section" :aria-label="t('Аудио')">
+          <span class="section-title">{{ t('Аудио') }}</span>
+          <label class="sheet-field" for="camera-audio-bitrate">{{ t('Качество аудио') }}<select id="camera-audio-bitrate" v-model.number="audioTargetBitrate"
             :disabled="recording||busy" data-testid="camera-audio-bitrate">
             <option v-for="rate in AUDIO_TARGET_BITRATES" :key="rate" :value="rate">
-              {{ rate/1000 }} кбит/с
+              {{ rate/1000 }} {{ t('кбит/с') }}
             </option>
           </select></label>
-          <label class="sheet-slider" for="camera-audio-duration"><span class="slider-head">Максимальная длительность аудио <strong>{{cameraDurationLabel(audioMaxSeconds)}}</strong></span><input id="camera-audio-duration" v-model.number="audioMaxSeconds"
+          <label class="sheet-slider" for="camera-audio-duration"><span class="slider-head">{{ t('Максимальная длительность аудио') }} <strong>{{cameraDurationLabel(audioMaxSeconds)}}</strong></span><input id="camera-audio-duration" v-model.number="audioMaxSeconds"
             type="range" min="5" max="3000" step="5" :disabled="busy||recording"
             data-testid="camera-audio-duration"></label>
-          <p class="muted">Аудио записывается без видеопотока. Фактический битрейт зависит от браузера и кодека.</p>
+          <p class="sheet-note">{{ t('Аудио записывается без видеопотока. Фактический битрейт зависит от браузера и кодека.') }}</p>
         </section>
-        <section class="camera-preset-options" data-testid="camera-geolocation-section">
-          <h3>Геолокация</h3>
-        <label class="camera-appearance-setting setting-toggle"><span>Отслеживать GPS<small>Только после разрешения пользователя. На iOS PWA
-            фоновое отслеживание не гарантируется.</small></span><input type="checkbox" data-testid="camera-gps-tracking"
+        <section class="sheet-section" data-testid="camera-geolocation-section">
+          <span class="section-title">{{ t('Геолокация') }}</span>
+        <label class="setting-toggle" :class="{'setting-disabled':requiredFields?.requiredGps}"><span><strong>{{ t('Отслеживать GPS') }}</strong><small>{{requiredFields?.requiredGps?t('Включено обязательно по правилам задания'):t('Можно выключить для следующей съёмки')}}</small></span><input type="checkbox" data-testid="camera-gps-tracking"
             :checked="gpsTracking||!!requiredFields?.requiredGps"
-            :disabled="!!requiredFields?.requiredGps||gpsLoading||busy||recording"
+            :disabled="!!requiredFields?.requiredGps||busy||recording"
             @change="toggleGPSTracking"></label>
-        <p v-if="requiredFields?.requiredGps" class="muted"
+        <p v-if="requiredFields?.requiredGps" class="sheet-note"
           data-testid="camera-gps-required">
           Отслеживание геолокации требуется подписанными правилами задания.
-          Для получения координат нажмите «Получить GPS».
+          Для получения координат нажмите «Определить координаты».
         </p>
-        <label class="camera-appearance-setting setting-toggle"><span>Показывать GPS над кнопкой «Снять»<small>Только видимость индикатора; не изменяет GPS-согласие и требования задания.</small></span><input type="checkbox" v-model="gpsStatusVisible" data-testid="camera-gps-visibility"></label>
-        <p v-if="desiredGpsTracking&&!gpsTracking&&!gps" class="muted"
+        <label class="setting-toggle"><span><strong>{{ t('Показывать GPS над кнопкой «Снять»') }}</strong><small>{{ t('Это не влияет на запись координат.') }}</small></span><input type="checkbox" v-model="gpsStatusVisible" data-testid="camera-gps-visibility"></label>
+        <p v-if="desiredGpsTracking&&!gpsTracking&&!gps" class="sheet-note"
           data-testid="camera-preset-gps-consent">
           Для GPS из пресета требуется новое разрешение. Нажмите «Определить координаты».
         </p>
-        <div class="camera-gps-state" data-testid="camera-gps-settings-status">
-          <p role="status">{{gps?'GPS · ±'+Math.round(gps.accuracyMeters)+' м':'GPS не получен'}}</p>
-          <button type="button" :disabled="gpsLoading||busy||recording"
-            @click="obtainGPS">{{gpsLoading?'Определяем…':'Определить координаты'}}</button>
+        <div class="info-stat" data-testid="camera-gps-settings-status">
+          <span>{{latestLocation&&!gps?t('Последняя позиция'):t('Текущий статус')}}</span>
+          <b role="status">{{latestLocation?formatGPS(latestLocation):gpsError?t('GPS недоступен'):gpsLoading?t('Определяем…'):gpsTracking?t('Ожидает координаты'):t('Выключен')}}</b>
         </div>
+        <button type="button" class="sheet-btn" :disabled="gpsLoading||captureControlsBusy" data-testid="camera-gps-locate" @click="obtainGPS">
+          <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg> {{gpsLoading?t('Определяем…'):t('Определить координаты')}}
+        </button>
+        <p v-if="gpsError" class="sheet-note" role="status">{{ t(gpsErrorText) }}</p>
+        <p class="sheet-note">{{ t('Геолокация запрашивается с разрешения устройства. Браузер может приостанавливать GPS при сворачивании приложения.') }}</p>
         </section>
-        <section class="camera-preset-options" data-testid="camera-permissions">
-          <h3>Разрешения устройства</h3>
-          <div class="camera-preset-actions">
-            <button type="button" data-testid="camera-permission-camera"
+        <section class="sheet-section" data-testid="camera-permissions">
+          <span class="section-title">{{ t('Разрешения устройства') }}</span>
+          <div class="sheet-actions">
+            <button type="button" class="sheet-btn" data-testid="camera-permission-camera"
               :disabled="permissionBusy||busy||recording||starting"
-              @click="requestDevicePermission('camera')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg> Разрешить камеру</button>
-            <button type="button" data-testid="camera-permission-microphone"
+              @click="requestDevicePermission('camera')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg> {{ t('Разрешить камеру') }}</button>
+            <button type="button" class="sheet-btn" data-testid="camera-permission-microphone"
               :disabled="permissionBusy||busy||recording||starting"
-              @click="requestDevicePermission('microphone')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg> Разрешить микрофон</button>
+              @click="requestDevicePermission('microphone')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg> {{ t('Разрешить микрофон') }}</button>
           </div>
-          <p class="muted">Камера нужна для фото и видео; микрофон — для аудио и видео со звуком.
+          <p class="sheet-note">Камера нужна для фото и видео; микрофон — для аудио и видео со звуком.
             Браузер запросит разрешение отдельно.</p>
           <p v-if="devicePermissionStatus" role="status"
-            data-testid="camera-permission-status">{{devicePermissionStatus}}</p>
+            data-testid="camera-permission-status">{{ t(devicePermissionStatus) }}</p>
         </section>
-        <section class="camera-preset-options"><h3>Политики заданий</h3>
-        <button type="button" :disabled="policyLoading||busy" @click="refreshPolicies">
-          {{ policyLoading?'Проверка…':'Обновить задания' }}
-        </button>
-        <p class="muted">Доступны только проверенные подписанные политики. При съёмке без сети используется последний подтверждённый снимок политики; сервер повторно проверит права при загрузке.</p>
-        <p v-if="policyNotice" class="muted" role="status">{{ policyNotice }}</p>
-        </section>
-
-          </div>
-        </div>
-        <div v-show="cameraSheet==='assignment'" class="foundation-card camera-assignment-card"
-          :class="{'is-camera-sheet':cameraSheet==='assignment'}"
-          data-testid="camera-assignment-panel"
-          :role="cameraSheet==='assignment'?'dialog':undefined"
-          :aria-modal="cameraSheet==='assignment'?'true':undefined"
-          :aria-label="cameraSheet==='assignment'?'Задание и данные съёмки':undefined"
-          @keydown.esc.stop.prevent="closeCameraSheet"
-          @keydown.tab="trapCameraSheetFocus($event,'assignment')">
-          <span v-if="cameraSheet==='assignment'" class="camera-sheet-handle" aria-hidden="true"></span>
-          <header v-if="cameraSheet==='assignment'" class="camera-sheet-heading">
-            <strong>Задание и данные съёмки</strong>
-            <button type="button" class="camera-sheet-close"
-              data-testid="camera-sheet-close" aria-label="Закрыть задание"
-              @click="closeCameraSheet">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <path d="M5 5 19 19M19 5 5 19"/>
-              </svg>
-            </button>
-          </header>
-          <h2 v-else>Задание и данные съёмки</h2>
-<div class="camera-source-body"><section class="camera-source-section"><span class="section-title">Задание</span>
-        <label class="camera-source-field" for="camera-assignment">Выбрать задание
-        <select id="camera-assignment" v-model="selectedAssignment" :disabled="busy||recording">
-          <option value="">Личная запись (без задания)</option>
-          <option v-for="policy in policies" :key="policy.assignmentId"
-            :value="policy.assignmentId">
-            Задание {{ policy.assignmentId.slice(0,8) }} · политика {{ policy.policyRevision }}
-          </option>
-        </select></label>
-        <div v-if="selectedAssignment" class="camera-private-instructions instruction"
-          data-testid="camera-private-instructions">
-          <template v-if="privateInstructionState==='ready'&&visiblePrivateInstructions">
-            <p v-if="visiblePrivateInstructions.instructions" class="muted">
-              Общие: {{ visiblePrivateInstructions.instructions }}
-            </p>
-            <p v-if="currentMediaInstruction" data-testid="camera-media-instruction"
-              class="muted">
-              {{ captureMode==='photo'?'Для фото':captureMode==='video'?'Для видео':'Для аудио' }}:
-              {{ currentMediaInstruction }}
-            </p>
-            <p v-else class="muted">Отдельных инструкций для выбранного типа нет.</p>
-          </template>
-          <p v-else-if="privateInstructionState==='loading'" role="status" class="muted">
-            Расшифровка инструкций…
-          </p>
-          <p v-else class="muted" role="status">
-            Приватные инструкции недоступны в проверенном кэше.
-            Откройте карточку задания, чтобы проверить и расшифровать их.
-          </p>
-        </div>
-        <p v-if="!selectedAssignment" class="instruction">Личная съёмка без требований задания.</p>
-        <p v-if="captureMode!=='photo'" class="muted">
-          Видео и аудио доступны только если владелец подписал разрешение
-          соответствующего типа. Подтверждение записи связывается с
-          версией правил и зашифрованным MediaFile; время — заявление
-          устройства, не аппаратная аттестация.
-        </p>
-        <p v-if="requiredFields" role="status" class="muted" data-testid="camera-media-requirements">
-          Подписанные требования: категория {{ requiredFields.requiredCategory?'обязательна':'необязательна' }},
-          описание минимум {{ requiredFields.descriptionMinLength }} символов,
-          GPS {{ requiredFields.requiredGps?'обязателен':'необязателен' }}.
-        </p>
-        <p v-if="requiredFields?.requiredGps" class="camera-policy-required tag"
-          data-testid="camera-required-gps">GPS обязателен по правилам задания</p>
-        <p v-if="requiredFields?.requiredCategory" class="camera-policy-required tag"
-          data-testid="camera-required-category">Категория обязательна по правилам задания</p>
-        <p v-if="requiredAdvanced" class="muted" data-testid="camera-advanced-rules">
-          Категории (публичный список правил): {{ requiredAdvanced.allowedCategories.join(', ')||'любые' }};
-          обязательные теги: {{ requiredAdvanced.requiredTags.join(', ')||'нет' }}.
-        </p>
-
-        </section>
-        <section class="camera-source-section" data-testid="camera-capture-fields"><span class="section-title">Данные следующих снимков</span>
-        <label class="camera-source-field" for="camera-category">Категория
-        <select v-if="requiredAdvanced?.allowedCategories.length" id="camera-category"
-          v-model="category" data-testid="camera-category-select"
-          :required="!!requiredFields?.requiredCategory">
-          <option value="">Без категории</option>
-          <option v-for="name in requiredAdvanced.allowedCategories" :key="name"
-            :value="name">{{name}}</option>
-        </select>
-        <input v-else id="camera-category" v-model="category" type="text" maxlength="64"
-          :required="!!requiredFields?.requiredCategory"
-          autocomplete="off" placeholder="Например, репортаж"></label>
-        <label class="camera-source-field" for="camera-description">Описание съёмки
-        <textarea id="camera-description" v-model="description" maxlength="4000"
-          rows="3" placeholder="Приватное описание (необязательно)"/></label>
-        <label class="camera-source-field" for="camera-tags">Теги (через запятую)
-        <input id="camera-tags" v-model="privateTags" type="text" autocomplete="off"
-          data-testid="camera-tags" placeholder="например, репортаж, событие" maxlength="600"></label>
-        </section>
-        <section class="camera-source-section"><span class="section-title">Геолокация</span>
-        <div class="action-row">
-          <button type="button" :disabled="gpsLoading||busy" @click="obtainGPS">
-            {{ gpsLoading?'Определение GPS…':'Получить GPS' }}
-          </button>
-          <button v-if="gps||gpsLoading" type="button" @click="clearGPS">
-            Убрать GPS
-          </button>
-        </div>
-        <p v-if="gps" role="status" class="muted">
-          GPS получен · точность ±{{ Math.round(gps.accuracyMeters) }} м
-        </p>
-        <p v-if="gpsError" role="alert" class="error-text">{{ gpsError }}</p>
-        <p class="muted">GPS запрашивается только по нажатию. Категория, описание и координаты шифруются на устройстве и не попадают на сервер открытым текстом.</p>
-
-        </section>
-          <div v-if="cameraSheet==='assignment'" class="camera-sheet-footer">
-            <button type="button" :disabled="!canConfirmCameraAssignment"
-              data-testid="camera-assignment-finish"
-              class="camera-source-btn primary" @click="finishCameraAssignment">Готово</button>
-          </div>
-        </div>
-        </div>
-      </div>
-      <p v-if="recording" role="status" class="status-text" data-testid="camera-recording-status">
-        Идёт запись с {{ recordingStartedAt?new Date(recordingStartedAt).toLocaleTimeString():'' }}. От 5 до {{ recordingMaxSeconds }} секунд, не более 128 MiB.
-      </p>
-      <section v-if="localDrafts.length" class="foundation-card"
+      <section v-if="localDrafts.length" class="sheet-section"
         data-testid="camera-encrypted-draft-recovery">
-        <h2>Сохранённые зашифрованные фрагменты</h2>
-        <p class="muted">После прерывания доступны только для приватного просмотра на этом устройстве. Частичный файл может не воспроизводиться из-за формата браузера. Ничего не отправляется в облако автоматически.</p>
+        <h2>{{ t('Сохранённые зашифрованные фрагменты') }}</h2>
+        <p class="sheet-note">{{ t('После прерывания доступны только для приватного просмотра на этом устройстве. Частичный файл может не воспроизводиться из-за формата браузера. Ничего не отправляется в облако автоматически.') }}</p>
         <ul>
           <li v-for="draft in localDrafts" :key="draft.recordingId"
             :data-testid="'camera-encrypted-draft-'+draft.recordingId">
-            {{ draft.kind==='audio'?'Аудио':'Видео' }} ·
-            {{ draft.chunkCount }} фрагментов ·
-            {{ Math.ceil(draft.plainBytes/1024) }} КиБ ·
-            {{ draft.state==='writing'?'Возможна незавершённая запись в другой вкладке':draft.state==='interrupted'?'Прервана':'Не отправлена' }}
+            {{ draft.kind==='audio'?t('Аудио'):t('Видео') }} ·
+            {{ draft.chunkCount }} {{ t('фрагментов') }} ·
+            {{ Math.ceil(draft.plainBytes/1024) }} {{ t('КиБ') }} ·
+            {{ draft.state==='writing'?t('Возможна незавершённая запись в другой вкладке'):draft.state==='interrupted'?t('Прервана'):t('Не отправлена') }}
             <div class="action-row">
               <button v-if="draft.state==='writing'" type="button"
                 :disabled="recording||busy" @click="checkAbandonedPrivateRecordingDraft(draft.recordingId)">
@@ -2047,16 +1804,122 @@ onUnmounted(()=>{
         </ul>
         <div v-if="privateReviewUrl" data-testid="camera-private-draft-preview">
           <audio v-if="privateReviewKind==='audio'" controls :src="privateReviewUrl"
-            aria-label="Приватный предпросмотр аудиофрагментов"/>
+            :aria-label="t('Приватный предпросмотр аудиофрагментов')"/>
           <video v-else controls playsinline :src="privateReviewUrl"
-            aria-label="Приватный предпросмотр видеофрагментов"/>
-          <button type="button" @click="closePrivateRecordingReview">Закрыть предпросмотр</button>
+            :aria-label="t('Приватный предпросмотр видеофрагментов')"/>
+          <button type="button" @click="closePrivateRecordingReview">{{ t('Закрыть предпросмотр') }}</button>
         </div>
       </section>
       <p v-if="localDraftError" role="alert" class="error-text"
-        data-testid="camera-draft-error">{{ localDraftError }}</p>
-    </template>
-  </section>
+        data-testid="camera-draft-error">{{ t(localDraftError) }}</p>
+          </div>
+        </section>
+        <section v-else class="sheet camera-assignment-card"
+          data-testid="camera-assignment-panel"
+          role="dialog" aria-modal="true" aria-labelledby="camera-assignment-title"
+          @keydown.tab="trapCameraFocus">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <header class="sheet-heading">
+            <strong id="camera-assignment-title">{{ t('Задание и данные съёмки') }}</strong>
+            <button type="button" class="camera-sheet-close"
+              data-testid="camera-sheet-close" :aria-label="t('Закрыть задание')"
+              @click="closeCameraSheet">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M5 5 19 19M19 5 5 19"/>
+              </svg>
+            </button>
+          </header>
+          <div class="sheet-body camera-source-body">
+            <div class="sheet-section">
+              <span class="section-title">{{ t('Задание') }}</span>
+              <label class="sheet-field">
+                Выбрать задание
+                <select id="camera-assignment" v-model="selectedAssignment" :disabled="captureControlsBusy"
+                  @change="rememberCaptureAssignment">
+                  <option value="">{{ t('Личная съёмка') }}</option>
+                  <option v-for="policy in policies" :key="policy.assignmentId" :value="policy.assignmentId">
+                    {{selectedAssignment===policy.assignmentId&&visiblePrivateInstructions
+                      ?visiblePrivateInstructions.title:assignmentTitles[policy.assignmentId]??t('Задание #')+policy.assignmentId.slice(0,8)}}
+                  </option>
+                </select>
+              </label>
+              <div class="instruction" id="task-instructions" data-testid="camera-private-instructions">
+                <template v-if="selectedAssignment&&visiblePrivateInstructions">
+                  <div v-if="visiblePrivateInstructions.instructions">{{visiblePrivateInstructions.instructions}}</div>
+                  <div v-if="currentMediaInstruction" data-testid="camera-media-instruction">{{currentMediaInstruction}}</div>
+                </template>
+                <span v-else-if="policyNotice" role="status">{{ t(policyNotice) }}</span>
+                <span v-else-if="selectedAssignment" role="status">
+                  {{privateInstructionState==='loading'?t('Загружаем инструкции…'):t('Инструкции задания недоступны.')}}
+                </span>
+                <span v-else>{{ t('Личная съёмка без требований задания.') }}</span>
+              </div>
+              <span v-if="requiredFields?.requiredGps" class="tag" data-testid="camera-required-gps">
+                GPS обязателен по правилам задания
+              </span>
+              <span v-if="requiredFields?.requiredCategory" class="tag" data-testid="camera-required-category">
+                Категория обязательна по правилам задания
+              </span>
+            </div>
+            <div class="sheet-section" data-testid="camera-capture-fields">
+              <span class="section-title">{{ t('Данные следующих снимков') }}</span>
+              <label class="sheet-field" for="camera-category">Категория
+                <select v-if="requiredAdvanced?.allowedCategories.length" id="camera-category"
+                  v-model="category" data-testid="camera-category-select" :required="!!requiredFields?.requiredCategory">
+                  <option value="">{{ t('Без категории') }}</option>
+                  <option v-for="name in requiredAdvanced.allowedCategories" :key="name" :value="name">{{name}}</option>
+                </select>
+                <select v-else id="camera-category" :value="customCategory?'custom':''" data-testid="camera-category-select"
+                  @change="customCategory=($event.target as HTMLSelectElement).value==='custom';if(!customCategory)category=''">
+                  <option value="">{{ t('Без категории') }}</option>
+                  <option value="custom">{{category||t('Ввести категорию…')}}</option>
+                </select>
+              </label>
+              <label v-if="customCategory&&!requiredAdvanced?.allowedCategories.length" class="sheet-field">
+                Название категории
+                <input v-model="category" type="text" maxlength="64" autocomplete="off">
+              </label>
+              <label class="sheet-field">
+                Описание съёмки
+                <textarea id="camera-description" v-model="description" maxlength="4000"
+                  rows="3" :placeholder="t('Информация для будущих кадров')"/>
+              </label>
+              <label v-if="requiredAdvanced?.requiredTags.length" class="sheet-field">
+                Обязательные теги
+                <input id="camera-tags" v-model="privateTags" type="text" autocomplete="off" data-testid="camera-tags"
+                  :placeholder="requiredAdvanced.requiredTags.join(', ')" maxlength="600">
+              </label>
+              <p class="sheet-note">{{ t('Категория, ракурс и описание применяются к следующим материалам.') }}</p>
+            </div>
+            <p v-if="cameraAssignmentIssue&&error" class="sheet-note" role="status">{{cameraAssignmentIssue}}</p>
+            <button type="button" class="sheet-btn primary" data-testid="camera-assignment-finish"
+              :disabled="!!cameraAssignmentIssue" @click="finishCameraAssignment">{{ t('Готово') }}</button>
+          </div>
+        </section>
+      </div>
+      <div v-if="blindMode" class="approved-camera privacy-cover" id="privacy-cover"
+        data-testid="camera-blind-overlay" role="dialog" aria-modal="true" aria-labelledby="camera-blind-title"
+        @keydown="onBlindKeydown">
+        <span class="eye-icon"><svg class="ico" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
+        <h2 id="camera-blind-title">{{ t('Слепой режим') }}</h2>
+        <p>{{ t('Что-бы другие не видели, что вы делаете 👻') }}</p>
+        <div v-if="recording" class="blind-timer" id="blind-timer">
+          <span class="rec-dot" aria-hidden="true"></span><span id="blind-record-time">{{recordingTime}}</span>
+        </div>
+        <div class="blind-controls">
+          <button type="button" class="blind-shutter" id="blind-shutter" data-testid="camera-blind-shutter"
+            :class="{video:captureMode!=='photo',audio:captureMode==='audio',recording}" :disabled="shutterDisabled"
+            :aria-label="captureMode==='photo'?t('Снять в слепом режиме'):recording?t('Остановить запись'):captureMode==='audio'?t('Начать запись аудио'):t('Начать запись видео')"
+            @click="useShutter"><span></span></button>
+          <p class="blind-note" id="blind-note">
+            {{captureMode==='photo'?t('Если клавиши громкости недоступны — нажмите кнопку'):
+              captureMode==='audio'?t('Нажмите для начала или завершения аудиозаписи'):t('Нажмите для начала или завершения видеозаписи')}}
+          </p>
+        </div>
+        <button type="button" class="blind-back" @click="toggleBlindMode">{{ t('Вернуться назад') }}</button>
+      </div>
+</Teleport>
+</section>
 </template>
-
-<style scoped src="../features/photo-sync/ui/CameraFieldwork.css"></style>
+<style scoped src="../ui/approved/camera.css"></style>

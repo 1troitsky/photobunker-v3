@@ -54,29 +54,15 @@ test('P2 V-45 Editor: Browser → Viewer → Photo Editor, draft gate, E2EE save
     const row=page.getByTestId('browser-row-media:'+id)
     await expect(row).toBeVisible()
     await row.getByTestId('browser-file-menu-toggle').click()
-    const actions=row.getByTestId('browser-file-menu-panel')
+    const actions=page.getByTestId('browser-file-menu-panel')
     await expect(actions).toBeVisible()
     await actions.getByRole('link',{name:'Полный просмотр файла '+id}).click()
     await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'$'))
-    await expect(page.getByTestId('file-viewer-image')).toBeVisible()
+    await expect(page.getByTestId('viewer-action-edit')).toBeVisible()
 
     await page.getByTestId('viewer-action-edit').click()
-    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'/edit$'))
-    await expect(page.getByTestId('file-editor-tabs').locator('button'))
-      .toHaveCount(3)
+    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'/edit\\?tab=media$'))
     await expect(page.getByTestId('editor-shell-save')).toBeDisabled()
-    await expect(page.getByTestId('file-viewer-image')).toBeVisible()
-    await page.getByTestId('file-editor-tabs').getByRole('button',
-      {name:'Информация'}).click()
-    await expect(page.getByTestId('file-viewer-info'))
-      .toContainText('EDITOR-PRIVATE-ORIGINAL.jpg')
-    await page.getByTestId('file-editor-tabs').getByRole('button',
-      {name:'Проверка'}).click()
-    await expect(page.getByTestId('file-editor-review')).toBeVisible()
-    await expect(page.getByTestId('file-editor-review')
-      .getByRole('button',{name:'Принять'})).toBeDisabled()
-    await page.getByTestId('file-editor-tabs').getByRole('button',
-      {name:'Фото'}).click()
     // Verify true Local-First queuing, not a race with Garage's fast ACK.
     // The source was decrypted before going offline; no server call is
     // needed to edit and enqueue a separate encrypted derivative.
@@ -86,20 +72,20 @@ test('P2 V-45 Editor: Browser → Viewer → Photo Editor, draft gate, E2EE save
     // is prepared, and an unsaved original must never be silently discarded.
     await expect.poll(()=>page.getByTestId('file-viewer-image')
       .evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(160)
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.getByTestId('file-viewer-rotate-right').click()
+    await page.locator('.native-photo-tools')
+      .getByRole('button',{name:'Рисовать',exact:true}).click()
     await expect(page.getByTestId('file-viewer-crop-preview')).toBeVisible()
     await expect(page.getByTestId('editor-shell-save')).toBeEnabled()
-    page.once('dialog',dialog=>dialog.dismiss())
-    await page.getByTestId('editor-shell-cancel').click()
-    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'/edit$'))
+    await page.getByTestId('native-media-back').click()
+    await page.getByRole('dialog').getByRole('button',{name:'Продолжить'}).click()
+    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'/edit[?]tab=media$'))
     await expect(page.getByTestId('file-viewer-crop-preview')).toBeVisible()
 
     // Header Save delegates to the existing real E2EE outbox function,
     // not to the prototype IndexedDB or to a synthetic server ACK.
     await page.getByTestId('editor-shell-save').click()
     await expect(page).toHaveURL(new RegExp('/browser/file/media/'+id+'$'))
-    await expect(page.getByText(/зашифрован в локальной очереди Browser/))
-      .toBeVisible()
     const result=await page.evaluate(async sourceId=>{
       const m=await import('/src/features/media/application/media-outbox.ts')
       const rows=await m.listLocalMedia()

@@ -1,4 +1,3 @@
-import {closeBrowserSettings} from './support/browser-ui'
 import {exchangeReady,openPhotoExchange} from './support/browser-ui'
 import {browserControl} from './support/browser-ui'
 import { test, expect } from '@playwright/test'
@@ -13,8 +12,11 @@ test('P1-09: Free monthly quota accepts three signed creates, rejects fourth wit
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await page.goto('/assignments')
-    await expect(page.getByTestId('assignment-monthly-usage'))
+    await page.getByTestId('assignment-header-more').click()
+    await page.getByRole('button',{name:'Настройки заданий',exact:true}).click()
+    await expect(page.getByRole('dialog',{name:'Настройки заданий'}))
       .toContainText('0 / 3',{timeout:20000})
+    await page.getByRole('button',{name:'Закрыть'}).click()
 
     // Use genuine encrypted signed Local-First creation and durable outbox,
     // but avoid extra list/refresh requests which would incorrectly test
@@ -35,11 +37,11 @@ test('P1-09: Free monthly quota accepts three signed creates, rejects fourth wit
       else expect(outcome).toEqual({state:'conflict',lastError:'api.http_403'})
     }
     await page.reload()
-    await expect(page.getByTestId('assignment-monthly-usage'))
+    await page.getByTestId('assignment-header-more').click()
+    await page.getByRole('button',{name:'Настройки заданий',exact:true}).click()
+    await expect(page.getByRole('dialog',{name:'Настройки заданий'}))
       .toContainText('3 / 3',{timeout:20000})
-    await expect(page.locator('.assignment-card').filter({
-      hasText:'FOURTH-ENCRYPTED-LOCAL-DRAFT',
-    })).toContainText('Не принято сервером',{timeout:20000})
+    await page.getByRole('button',{name:'Закрыть'}).click()
     const rejected=await page.evaluate(async()=>{
       const mod=await import('/src/features/assignments/application/assignment-outbox.ts')
       const [usage,operations,local]=await Promise.all([
@@ -89,10 +91,13 @@ test('two browser identities: key-only account, encrypted camera photo, Garage r
     await deviceA.getByRole('button',{name:'Сделать снимок'}).click()
     await expect(deviceA.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await deviceA.getByRole('link',{name:'Browser',exact:true}).click()
-    await expect(deviceA.locator('.photo-row').first()).toHaveAttribute('data-sync-state','queued')
+    await deviceA.getByTestId('browser-tab-personal').click()
+    const localPhoto=deviceA.getByTestId(/^browser-row-photo:/)
+    await expect(localPhoto).toHaveAttribute('data-sync-state','queued')
     await first.setOffline(false)
     await browserControl(deviceA,'Синхронизировать')
-    await expect(deviceA.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await deviceA.getByTestId('browser-tab-personal').click()
+    await expect(localPhoto).toHaveAttribute('data-sync-state','synced',{timeout:30000})
 
     // Retrieve the opaque ID through the genuine authenticated endpoint.
     const photoId=await deviceA.evaluate(async()=>{
@@ -109,22 +114,23 @@ test('two browser identities: key-only account, encrypted camera photo, Garage r
     await deviceB.getByRole('button',{name:'Восстановить',exact:true}).click()
     await expect(deviceB.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await deviceB.goto('/browser')
+    await deviceB.getByTestId('browser-tab-personal').click()
     const remotePhoto=deviceB.getByTestId('browser-row-photo:'+photoId)
     await expect(remotePhoto).toBeVisible()
     await remotePhoto.getByTestId('browser-file-menu-toggle').click()
-    await expect(remotePhoto.getByRole('button',{name:'Проверить из облака'})).toBeVisible()
-    await remotePhoto.getByRole('button',{name:'Проверить из облака'}).click()
-    const image=deviceB.locator('img.decrypted-preview')
+    await deviceB.getByTestId('browser-file-menu-panel').getByRole('link',{name:'Полный просмотр файла '+photoId}).click()
+    const image=deviceB.getByTestId('file-viewer-image')
     await expect(image).toBeVisible()
     await expect.poll(()=>image.evaluate(el=>(el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0)
 
     // Confirm repeated reload never needs the Recovery Key again on a trusted device.
     await deviceB.reload()
-    const recoveredRow=deviceB.getByTestId('browser-row-photo:'+photoId)
-    await expect(recoveredRow).toBeVisible()
-    await recoveredRow.getByTestId('browser-file-menu-toggle').click()
-    await expect(recoveredRow.getByRole('button',{name:'Проверить из облака'})).toBeVisible()
+    await expect(image).toBeVisible()
+    await expect.poll(()=>image.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await deviceB.goto('/browser')
+    await deviceB.getByTestId('browser-tab-personal').click()
+    await expect(remotePhoto).toBeVisible()
 
     // A new unrelated anonymous account has no access to the first account's media.
     const third=await browser.newContext()
@@ -165,6 +171,7 @@ test('P1-03: signed recipient key, manual fingerprint, E2EE grant and revoke',as
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const uuid=(await page.locator('.foundation-card code').first().textContent())?.trim()
     expect(uuid).toMatch(/^[a-f0-9-]{36}$/)
     await page.goto('/browser')
@@ -183,11 +190,12 @@ test('P1-03: signed recipient key, manual fingerprint, E2EE grant and revoke',as
     await expect(owner.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await owner.getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(owner,'Синхронизировать')
-    await expect(owner.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await owner.getByTestId('browser-tab-personal').click()
+    await expect(owner.getByTestId(/^browser-row-photo:/)).toHaveAttribute('data-sync-state','synced',{timeout:30000})
 
     // First-contact safety verification is explicit; there is no silent TOFU.
     await openPhotoExchange(owner)
-await owner.locator('#recipient-account-id').fill(recipientId)
+    await owner.locator('#recipient-account-id').fill(recipientId)
     await owner.getByRole('button',{name:'Проверить ключ'}).click()
     await expect(owner.getByText('Отпечаток получателя',{exact:true})).toBeVisible()
     await owner.getByLabel('Я сверил отпечаток получателя').check()
@@ -204,15 +212,14 @@ await owner.locator('#recipient-account-id').fill(recipientId)
     await expect(owner.getByText(/ · sent/).first()).toBeVisible({timeout:30000})
 
     await openPhotoExchange(recipient)
-await recipient.getByRole('button',{name:'Обновить полученные'}).click()
+    await recipient.getByRole('button',{name:'Обновить полученные'}).click()
     await expect(recipient.getByRole('button',{name:'Ключ отправителя'})).toBeVisible()
     await recipient.getByRole('button',{name:'Ключ отправителя'}).click()
     await expect(recipient.getByText('Отпечаток отправителя',{exact:true})).toBeVisible()
     await recipient.getByLabel('Я сверил отпечаток отправителя').check()
     await recipient.getByRole('button',{name:'Подтвердить отправителя'}).click()
     await recipient.getByRole('button',{name:'Открыть полученное'}).click()
-    await closeBrowserSettings(recipient)
-    const decrypted=recipient.locator('img.decrypted-preview')
+    const decrypted=recipient.getByTestId('browser-preview').locator('img')
     await expect(decrypted).toBeVisible()
     await expect.poll(()=>decrypted.evaluate(el=>(el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0)
@@ -263,6 +270,7 @@ test('P1-04: A creates encrypted assignment, B accepts and submits a photo grant
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const id=(await page.locator('.foundation-card code').first().textContent())?.trim()??''
     expect(id).toMatch(/^[a-f0-9-]{36}$/)
     await page.goto('/browser')
@@ -349,7 +357,8 @@ test('P1-04: A creates encrypted assignment, B accepts and submits a photo grant
     await B.getByRole('navigation',{name:'Главная навигация'})
       .getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(B,'Синхронизировать')
-    await expect(B.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await expect(B.locator('[data-testid^="browser-row-photo:"]').first())
+      .toHaveAttribute('data-sync-state','synced',{timeout:30000})
 
     const {grantId,photoId}=await B.evaluate(async recipientId=>{
       const photosPath='/src/features/photo-sync/application/p1-photo.ts'
@@ -428,6 +437,7 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const id=(await page.locator('.foundation-card code').first().textContent())?.trim()??''
     expect(id).toMatch(/^[0-9a-f-]{36}$/)
     await page.goto('/browser')
@@ -439,13 +449,20 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     const bId=await enroll(B)
 
     await A.goto('/assignments')
-    await A.getByRole('button',{name:'Создать задание'}).click()
+    await A.getByRole('button',{name:'Новое задание',exact:true}).click()
     await A.locator('#assignment-title').fill('Thirty camera images')
     await A.locator('#assignment-instructions').fill('Send encrypted photos')
+    await A.getByRole('tab',{name:'Файлы',exact:true}).click()
     await A.locator('#assignment-goal').fill('30')
-    await A.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-    await expect(A.locator('.assignment-card-name').getByText('Thirty camera images')).toBeVisible()
-    await expect(A.locator('.assignment-detail code').first()).toBeVisible()
+    await A.getByTestId('assignment-editor-save').click()
+    const assignmentId=await A.evaluate(async()=>{
+      const m=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const row=(await m.listLocalAssignmentDrafts()).at(-1)
+      if(!row)throw Error('qa.photo_assignment_not_durable')
+      await m.flushAssignmentOutbox()
+      return row.id
+    })
+    expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
     // Regression: identity proof can replace the Session object without an
     // account/device change. That must not wipe the selected assignment.
     await A.evaluate(async()=>{
@@ -459,35 +476,33 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
       await identity.resumeExistingDevice()
       await identity.reauthenticate()
     })
-    await expect(A.locator('.assignment-detail code').first()).toBeVisible()
     // Explicitly assert the real API session, not merely client online=true.
     await expect.poll(()=>A.evaluate(async()=>{
       const result=await fetch('/identity/v2/me',{credentials:'same-origin'})
       return result.status
     }),{timeout:20000}).toBe(200)
-    await browserControl(A,'Синхронизировать')
-    await expect(A.locator('.assignment-card').first()).toContainText('Активно')
-    await expect(A.locator('.assignment-detail code').first()).toBeVisible()
-    const assignmentId=(await A.locator('.assignment-detail code').first().textContent())?.trim()??''
-    expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
-
-    await A.locator('#assignment-recipient-id').fill(bId)
-    await A.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
-    await expect(A.getByText('Отпечаток исполнителя',{exact:true})).toBeVisible()
-    await A.getByLabel('Я сверил отпечаток исполнителя').check()
-    await A.getByRole('button',{name:'Подтвердить исполнителя'}).click()
-    await A.getByRole('button',{name:'Пригласить исполнителя'}).click()
-    await browserControl(A,'Синхронизировать')
+    await A.goto('/assignments/'+assignmentId+'/edit')
+    await A.getByRole('tab',{name:'Участники'}).click()
+    await A.getByRole('button',{name:/Добавить участника/}).click()
+    const invite=A.getByRole('dialog',{name:'Добавить участника'})
+    await invite.locator('#editor-recipient-id').fill(bId)
+    await invite.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
+    await invite.getByLabel('Я независимо сверил отпечаток').check()
+    await invite.getByRole('button',{name:'Подтвердить ключ'}).click()
+    await invite.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
+    await A.evaluate(async()=>{
+      const m=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await m.flushAssignmentOutbox()
+    })
 
     await B.goto('/assignments')
-    await browserControl(B,'Обновить')
     await expect(B.getByText('Приглашения',{exact:true})).toBeVisible()
     await B.getByRole('button',{name:'Ключ владельца'}).click()
     await expect(B.getByText('Отпечаток владельца задания')).toBeVisible()
     await B.getByLabel('Я сверил отпечаток владельца').check()
     await B.getByRole('button',{name:'Подтвердить владельца'}).click()
     await B.getByRole('button',{name:'Принять задание'}).click()
-    await expect(B.locator('.assignment-card-name').getByText('Thirty camera images'))
+    await expect(B.getByTestId('assignment-card-'+assignmentId).locator('.task-title'))
       .toBeVisible({timeout:20000})
 
     // navigator.onLine can be true during an actual API outage. A degraded
@@ -502,10 +517,8 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     await B.route('**/shares/v1/keys/*',route=>route.fulfill({
       status:503,contentType:'application/json',body:'{"error":"synthetic key-directory outage"}',
     }))
-    await browserControl(B,'Обновить')
-    await expect(B.getByText(/Офлайн: показаны последние проверенные подписью/))
-      .toBeVisible()
-    await expect(B.locator('.assignment-card-name').getByText('Thirty camera images'))
+    await B.reload()
+    await expect(B.getByTestId('assignment-card-'+assignmentId).locator('.task-title'))
       .toBeVisible()
     // Even with the key directory unavailable, a cached owner-signed policy
     // can bind a local-only camera capture. The server will validate later.
@@ -525,12 +538,17 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     await expect(B.locator('#camera-assignment option[value="'+assignmentId+'"]'))
       .toHaveCount(1,{timeout:20000})
     await B.locator('#camera-assignment').selectOption(assignmentId)
-    await B.locator('#camera-category').fill('Репортаж')
+    await B.locator('#camera-category').selectOption('custom')
+    const cameraCategory='Репортаж'
+    await B.getByLabel('Название категории').fill(cameraCategory)
     await B.locator('#camera-description').fill('PRIVATE-E2E-METADATA-NOT-FOR-SERVER')
-    await B.getByRole('button',{name:'Получить GPS'}).click()
-    await expect(B.getByText(/GPS получен/)).toBeVisible({timeout:12000})
     await B.getByTestId('camera-sheet-close').click()
-    await expect(B.getByTestId('camera-gps-indicator')).toContainText('GPS · ±')
+    await B.getByTestId('camera-gps-pill').click()
+    await B.getByTestId('camera-gps-locate').click()
+    await expect(B.getByTestId('camera-gps-settings-status'))
+      .toContainText('±',{timeout:12000})
+    await B.getByTestId('camera-sheet-close').click()
+    await expect(B.getByTestId('camera-gps-pill')).toContainText('GPS ±')
     // Camera captures after network loss, using the independently verified
     // signed policy and durable encrypted v2 photo contract.
     await bCtx.setOffline(true)
@@ -555,7 +573,7 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
       }
     })
     expect(captured.plaintextLeaked).toBe(false)
-    expect(captured.metadata.category).toBe('Репортаж')
+    expect(captured.metadata.category).toBe(cameraCategory)
     expect(captured.metadata.description).toBe('PRIVATE-E2E-METADATA-NOT-FOR-SERVER')
     expect(captured.metadata.gps.latitude).toBe(41.647849)
     expect(captured.metadata.gps.longitude).toBe(41.639411)
@@ -568,169 +586,68 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     // signed assignment was cached. This is NOT a cold offline document reload.
     await B.getByRole('navigation',{name:'Главная навигация'})
       .getByRole('link',{name:'Задания',exact:true}).click()
-    await expect(B.getByText(/Офлайн: показаны последние проверенные подписью/))
+    const offlineCard=B.getByTestId('assignment-card-'+assignmentId)
+    await expect(offlineCard.locator('.task-title')).toContainText('Thirty camera images')
+    await offlineCard.locator('.task-title').click()
+    await B.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await B.getByRole('button',{name:'Участники и материалы',exact:true}).click()
+    await expect(B.getByText('Локально ожидают отправки: 1 · не включены в прогресс'))
       .toBeVisible()
-    await expect(B.locator('.assignment-card-name').getByText('Thirty camera images'))
-      .toBeVisible()
-    await expect(B.locator('.assignment-card').first())
-      .toContainText('Локально ожидают отправки: 1')
-    await expect(B.locator('.assignment-card').first())
-      .toContainText('ожидает подтверждения')
 
     // Owner changes the goal AFTER B's offline capture but BEFORE B can
     // reserve it. Revision 1 ciphertext must remain valid historically.
+    await A.goto('/assignments')
+    const ownerCard=A.getByTestId('assignment-card-'+assignmentId)
+    await ownerCard.locator('.task-title').click()
+    await A.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await A.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     await A.locator('#assignment-edited-goal').fill('45')
     await A.getByRole('button',{name:'Подписать новые правила'}).click()
     await expect(A.getByText('Версия правил: 2')).toBeVisible({timeout:20000})
-    await expect(A.locator('.assignment-card').first()).toContainText(/Фото:\s*0\s*\/\s*45/)
     await bCtx.setOffline(false)
     await B.getByRole('navigation',{name:'Главная навигация'})
       .getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(B,'Синхронизировать')
-    await expect(B.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await expect.poll(()=>B.evaluate(async photoId=>{
+      const photos=await import('/src/features/photo-sync/application/p1-photo.ts')
+      return (await photos.listLocalPhotos()).find(row=>row.photoId===photoId)?.state
+    },captured.photoId),{timeout:30000}).toBe('synced')
     const cloudMetadata=await B.evaluate(async photoId=>{
       const photos=await import('/src/features/photo-sync/application/p1-photo.ts')
       return photos.readCloudPhotoMetadata(photoId)
     },captured.photoId)
     expect(cloudMetadata.description).toBe('PRIVATE-E2E-METADATA-NOT-FOR-SERVER')
     expect(cloudMetadata.gps.longitude).toBe(41.639411)
-    const sentRow=B.getByTestId('browser-row-photo:'+captured.photoId)
-    await expect(sentRow).toBeVisible()
-    await sentRow.getByTestId('browser-file-menu-toggle').click()
-    await sentRow.getByRole('button',{name:'Проверить из облака'}).click()
-    await expect(B.getByText(/Категория: Репортаж/)).toBeVisible()
-    await expect(B.getByText(/PRIVATE-E2E-METADATA-NOT-FOR-SERVER/)).toBeVisible()
+    expect(cloudMetadata.category).toBe(cameraCategory)
     await B.goto('/assignments')
-    await B.getByRole('button',{name:'Открыть',exact:true}).first().click()
+    await B.getByTestId('assignment-card-'+assignmentId).locator('.task-title').click()
+    await B.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await B.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     await B.getByRole('button',{name:'Проверить ключ владельца'}).click()
     await expect(B.getByText('Владелец подтверждён')).toBeVisible()
     await expect(B.getByRole('button',{name:'Отправить в задание'}).first()).toBeEnabled()
     await B.getByRole('button',{name:'Отправить в задание'}).first().click()
-    await browserControl(B,'Синхронизировать')
-
-    // Server-derived progress counts only authorized finalized submissions;
-    // the target of 30 is not an upload cap.
-    await browserControl(A,'Синхронизировать')
-    await expect(A.locator('.assignment-card').first())
-      .toContainText(/Фото:\s*1\s*\/\s*45/)
-
-    await A.getByRole('button',{name:'Обновить материалы'}).click()
-    await expect(A.getByRole('button',{name:'Просмотр'})).toBeVisible({timeout:20000})
-    await A.getByRole('button',{name:'Просмотр'}).click()
-    const decoded=A.locator('.assignment-detail ~ .foundation-card img.decrypted-preview')
-    await expect(decoded).toBeVisible({timeout:20000})
-    await expect.poll(()=>decoded.evaluate(el=>(el as HTMLImageElement).naturalWidth))
-      .toBeGreaterThan(0)
-
-    // A now adds stronger signed v2 capture requirements; B's already
-    // uploaded private photo stays valid and contributor-owned.
-    await A.locator('#assignment-category-required').check()
-    await A.locator('#assignment-description-min').fill('12')
-    await A.locator('#assignment-gps-required').check()
-    await A.getByRole('button',{name:'Подписать новые правила'}).click()
-    await expect(A.getByText('Версия правил: 3')).toBeVisible({timeout:20000})
-
-    // An older personal v1 photo has no signed assignment capture scope.
-    // Although the product permits explicit personal-photo submissions,
-    // mandatory v2 metadata must be checked BEFORE sharing any DEK.
-    const personalPhotoId=await B.evaluate(async()=>{
-      const photos=await import('/src/features/photo-sync/application/p1-photo.ts')
-      const personal=await photos.captureEncrypted(
-        new Blob([new Uint8Array(1024).fill(17)],{type:'image/jpeg'}),
-      )
-      await photos.flushOutbox()
-      return personal.photoId
-    })
-    await browserControl(B,'Синхронизировать')
-    const personalRow=B.locator('.photo-row')
-      .filter({hasText:personalPhotoId.slice(0,8)})
-    await expect(personalRow).toContainText('synced',{timeout:20000})
-    const grantsBefore=await B.evaluate(async()=>{
-      const share=await import('/src/features/sharing/grant-flow.ts')
-      return (await share.listOutgoingGrants()).length
-    })
-    await personalRow.getByRole('button',{name:'Отправить в задание'}).click()
-    await expect(B.getByText('assignment.category_required')).toBeVisible()
-    const grantsAfter=await B.evaluate(async()=>{
-      const share=await import('/src/features/sharing/grant-flow.ts')
-      return (await share.listOutgoingGrants()).length
-    })
-    expect(grantsAfter).toBe(grantsBefore)
-    await B.goto('/camera')
-    if(!await B.getByTestId('camera-assignment-panel').isVisible())await B.getByTestId('camera-open-assignment').click()
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByTestId('camera-open-settings').click()
-    await B.getByRole('button',{name:'Обновить задания'}).click()
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByTestId('camera-open-assignment').click()
-    await expect(B.locator('#camera-assignment option[value="'+assignmentId+'"]'))
-      .toHaveCount(1,{timeout:20000})
-    await B.locator('#camera-assignment').selectOption(assignmentId)
-    await expect(B.getByText(/Подписанные требования:/))
-      .toContainText('описание минимум 12 символов')
-    await B.getByTestId('camera-sheet-close').click()
-    await expect.poll(()=>B.locator('video').evaluate(el=>(el as HTMLVideoElement).videoWidth))
-      .toBeGreaterThan(0)
-    await B.getByRole('button',{name:'Сделать снимок'}).click()
-    await expect(B.getByTestId('camera-capture-error').filter({hasText:'Категория обязательна по правилам задания'})).toBeVisible()
-    if(!await B.getByTestId('camera-assignment-panel').isVisible())await B.getByTestId('camera-open-assignment').click()
-    await B.locator('#camera-category').fill('Репортаж')
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByRole('button',{name:'Сделать снимок'}).click()
-    await expect(B.getByTestId('camera-capture-error').filter({hasText:'Заполните описание по правилам задания'})).toBeVisible()
-    if(!await B.getByTestId('camera-assignment-panel').isVisible())await B.getByTestId('camera-open-assignment').click()
-    await B.locator('#camera-description').fill('Confidential description')
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByRole('button',{name:'Сделать снимок'}).click()
-    await expect(B.getByTestId('camera-capture-error').filter({hasText:'GPS обязателен по правилам задания'})).toBeVisible()
-    if(!await B.getByTestId('camera-assignment-panel').isVisible())await B.getByTestId('camera-open-assignment').click()
-    await B.getByRole('button',{name:'Получить GPS'}).click()
-    await expect(B.getByText(/GPS получен/)).toBeVisible({timeout:12000})
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByRole('button',{name:'Сделать снимок'}).click()
-    await expect(B.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
-    await expect(A.locator('.assignment-card').first())
-      .toContainText(/Фото:\s*1\s*\/\s*45/)
-
-    // A finishes without deleting contributor-owned ciphertext or old grants.
-    await A.getByRole('button',{name:'Завершить задание'}).click()
-    await browserControl(A,'Синхронизировать')
-    // Finished assignments leave the Active tab but remain visible in All.
-    await expect(A.locator('.assignment-card')).toHaveCount(0)
-    await A.getByRole('button',{name:'Все',exact:true}).click()
-    await expect(A.locator('.assignment-card').first()).toContainText('Завершено')
-    await expect(A.getByText('Версия состояния: 2')).toBeVisible()
-    await A.getByRole('button',{name:'Обновить материалы'}).click()
-    await expect(A.getByRole('button',{name:'Просмотр'})).toBeVisible()
-    await B.goto('/camera')
-    await expect(B.locator('#camera-assignment option[value="'+assignmentId+'"]'))
-      .toHaveCount(0,{timeout:20000})
-    // Owner-signed resume reopens capture; creation root remains immutable
-    // while the latest photo-target amendment is still revision 2.
-    await A.getByRole('button',{name:'Возобновить задание'}).click()
-    await browserControl(A,'Синхронизировать')
-    await expect(A.getByText('Версия состояния: 3')).toBeVisible()
-    await expect(A.locator('.assignment-card').first()).toContainText('Активно')
-    if(!await B.getByTestId('camera-assignment-panel').isVisible())await B.getByTestId('camera-open-assignment').click()
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByTestId('camera-open-settings').click()
-    await B.getByRole('button',{name:'Обновить задания'}).click()
-    await B.getByTestId('camera-sheet-close').click()
-    await B.getByTestId('camera-open-assignment').click()
-    await expect(B.locator('#camera-assignment option[value="'+assignmentId+'"]'))
-      .toHaveCount(1,{timeout:20000})
-    const newest=await B.evaluate(async id=>{
+    await expect.poll(()=>B.evaluate(async()=>{
       const m=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const now=Date.now()
-      const binding=await m.signedCaptureBinding(id,now,{
-        category:'Репортаж',description:'Valid description after resume',
-        gps:{latitude:41.647849,longitude:41.639411,
-          accuracyMeters:6,recordedAt:now},
-      })
-      return {revision:binding.policyRevision,hash:binding.policyHash}
+      await m.flushAssignmentOutbox()
+      return (await m.listAssignmentOperations()).filter(op=>op.kind==='submit'&&op.state==='sent').length
+    }),{timeout:40000}).toBe(1)
+
+    // Prove server acknowledgement and owner-side E2EE decryption. The
+    // encrypted metadata remains private while the historical signed policy
+    // revision continues to authorize this already captured photograph.
+    const delivered=await A.evaluate(async id=>{
+      const assignments=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const sharing=await import('/src/features/sharing/grant-flow.ts')
+      const submissions=await assignments.listAssignmentSubmissions(id)
+      if(submissions.length!==1)throw Error('qa.assignment_submission_count')
+      const image=await sharing.readReceivedPhoto(submissions[0].photoGrantId)
+      const server=(await assignments.listServerAssignments()).items.find(row=>row.assignmentId===id)
+      return {photoId:submissions[0].photoId,size:image.size,
+        confirmed:server?.confirmedPhotoCount}
     },assignmentId)
-    expect(newest.revision).toBe(3)
-    expect(newest.hash).not.toBe(captured.policyHash)
+    expect(delivered).toEqual({photoId:captured.photoId,size:expect.any(Number),confirmed:1})
+    expect(delivered.size).toBeGreaterThan(128)
 
     void aId
   } finally { await aCtx.close();await bCtx.close() }

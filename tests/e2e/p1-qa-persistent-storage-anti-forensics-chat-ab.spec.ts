@@ -173,22 +173,23 @@ test('P1 #378 genuine encrypted offline media stays private in persistent browse
     const importPanel = mediaImportViews(page)
     await expect(importPanel.getByTestId('media-import-file')).toBeEnabled()
     await context.setOffline(true)
-    await openImportTools(importPanel.page())
-    await importPanel.locator('#media-import-category').fill(category)
-    await importPanel.locator('#media-import-description').fill(description)
-    await importPanel.locator('#media-import-tags').fill(tag)
-    await openImportSheet(importPanel.getByTestId('media-import-file').page())
-    await importPanel.getByTestId('media-import-file').setInputFiles({
+    await openImportTools(page)
+    await page.locator('#media-import-category').fill(category)
+    await page.locator('#media-import-description').fill(description)
+    await page.locator('#media-import-tags').fill(tag)
+    await openImportSheet(page)
+    await page.getByTestId('media-import-file').setInputFiles({
       name: filename,
       mimeType: 'audio/wav',
       buffer: Buffer.from(payload.repeat(16), 'utf8'),
     })
-    await expect(importPanel.getByText(/Файл зашифрован и сохранён/)).toBeVisible()
-    await openImportTools(page)
-    const localRow = importPanel.locator('.photo-row').filter({ hasText: 'queued' }).first()
+    await expect(page.getByTestId('browser-v3')
+      .getByText('Файл зашифрован и сохранён на устройстве.')).toBeVisible()
+    const tools=await openImportTools(page)
+    const localRow = tools.locator('.photo-row').filter({ hasText: 'queued' }).first()
     await expect(localRow).toBeVisible()
     await localRow.getByRole('button', { name: 'Открыть' }).click()
-    const decoded = importPanel.getByTestId('media-decrypted-preview')
+    const decoded = tools.getByTestId('media-decrypted-preview')
     await expect(decoded).toContainText(filename)
     await expect(decoded).toContainText(description)
     const blobUrl = await decoded.locator('audio').getAttribute('src')

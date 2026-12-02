@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import {englishText} from './ui-language'
 import { implementedSearchTargets, searchSettings, settingsSearchEntries } from './settings-search'
 
 describe('Fieldwork Settings search: exact implemented field links only', () => {
@@ -93,6 +94,15 @@ describe('Fieldwork Settings search: exact implemented field links only', () => 
       .toBe('/settings/security?field=key')
     expect(searchSettings('неактивность').find(item => item.id==='inactivity')?.to)
       .toBe('/settings/security?field=inactivity')
+  })
+  it('translates every visible search entry and finds English display phrases',()=>{
+    for(const entry of settingsSearchEntries){
+      for(const value of [entry.label,entry.group,entry.description]){
+        expect(englishText(value)).not.toMatch(/[А-Яа-яЁё]/u)
+      }
+      expect(searchSettings(englishText(entry.label)).some(row=>row.id===entry.id)).toBe(true)
+    }
+    expect(searchSettings('secure clearing').some(row=>row.id==='storage-cache')).toBe(true)
   })
   it('never treats messages as a nested Contacts settings route', () => {
     expect(settingsSearchEntries.some(entry => entry.id === 'messages')).toBe(false)

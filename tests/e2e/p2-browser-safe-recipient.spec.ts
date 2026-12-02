@@ -1,5 +1,5 @@
 import {openMediaExchange} from './helpers/browser-import'
-import {browserControl,browserHeader} from './support/browser-ui'
+import {browserHeader} from './support/browser-ui'
 import {expect,test} from '@playwright/test'
 
 test('P2 safe-only: source-bound signed E2EE grant decrypts ONLY masked JPEG and revokes read',async({browser})=>{
@@ -77,7 +77,7 @@ test('P2 safe-only: source-bound signed E2EE grant decrypts ONLY masked JPEG and
       .evaluate((img:HTMLImageElement)=>img.naturalWidth),
       {timeout:30000}).toBe(320)
     await ownerContext.setOffline(true)
-    await owner.getByTestId('file-viewer-create-crop').click()
+    await owner.getByRole('navigation',{name:'Инструменты фото'}).getByRole('button',{name:'Маски'}).click()
     await expect(owner.getByTestId('file-viewer-photo-blackout-editor'))
       .toBeVisible({timeout:30000})
     await owner.getByTestId('file-viewer-add-blackout').click()
@@ -93,9 +93,8 @@ test('P2 safe-only: source-bound signed E2EE grant decrypts ONLY masked JPEG and
       return (await m.listLocalMedia()).length
     })
     expect(before).toBe(1)
-    await owner.getByTestId('file-viewer-save-crop').click()
-    await expect(owner.getByTestId('file-viewer-crop-status'))
-      .toContainText('Копия отмечена как кандидат Safe',{timeout:30000})
+    await owner.getByTestId('editor-shell-save').click()
+    await expect(owner).toHaveURL(new RegExp('/browser/file/media/'+original.id+'$'),{timeout:30000})
     const edited=await owner.evaluate(async sourceId=>{
       const media=await import('/src/features/media/application/media-outbox.ts')
       const rows=await media.listLocalMedia()
@@ -216,26 +215,20 @@ test('P2 safe-only: source-bound signed E2EE grant decrypts ONLY masked JPEG and
     // their own assignment and the separately E2EE-encrypted masked JPEG.
     // The signature cannot prove that a distinct contributor performed it.
     await owner.goto('/assignments')
-    await owner.getByRole('button',{name:'Создать задание'}).click()
+    await owner.getByRole('button',{name:'Новое задание',exact:true}).click()
     await owner.locator('#assignment-title').fill('Private masked editorial assignment')
     await owner.locator('#assignment-instructions')
       .fill('Original and safe copy remain encrypted; not public')
-    await owner.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-    // Creation is Local-First. Read the durable owner-assigned UUID BEFORE
-    // triggering sync; otherwise a refresh racing the local AES-GCM write
-    // can temporarily replace the card with an empty server snapshot.
-    await expect(owner.getByText(
-      'Задание зашифровано и принято локально. Синхронизация — в очереди.'
-    )).toBeVisible({timeout:30000})
-    const detail=owner.locator('.assignment-detail code').first()
-    await expect(detail).toBeVisible({timeout:30000})
-    const assignmentId=(await detail.textContent())?.trim()??''
+    await owner.getByTestId('assignment-editor-save').click()
+    // The Native editor atomically signs the assignment root and policy,
+    // then returns to the current Local-First list.
+    const card=owner.getByTestId(/^assignment-card-/)
+      .filter({hasText:'Private masked editorial assignment'})
+    await expect(card).toBeVisible({timeout:30000})
+    const assignmentId=(await card.getAttribute('data-testid'))!
+      .slice('assignment-card-'.length)
     expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
-    await expect(owner.getByRole('button',{name:'Синхронизировать'}))
-      .toBeEnabled({timeout:30000})
-    await browserControl(owner,'Синхронизировать')
-    // A button click/optimistic card is not a signed server receipt.
-    // Require BOTH a sent operation and the actual authenticated listing.
+    // Require BOTH the background ACK and the authenticated listing.
     await expect.poll(()=>owner.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       const rows=await a.listAssignmentOperations()
@@ -248,9 +241,10 @@ test('P2 safe-only: source-bound signed E2EE grant decrypts ONLY masked JPEG and
       const rows=await a.listAllServerAssignments()
       return rows.some(row=>row.assignmentId===id)
     },assignmentId),{timeout:30000}).toBe(true)
-    // The same originally selected card must survive background hydration.
-    await expect(detail).toHaveText(assignmentId,{timeout:30000})
-    await owner.getByTestId('open-fieldwork-editor').click()
+    // The same card must survive background hydration.
+    await expect(card).toBeVisible({timeout:30000})
+    await card.locator('.task-title').click()
+    await owner.getByTestId('edit-assignment-from-menu').click()
     await expect(owner.getByTestId('fieldwork-assignment-editor'))
       .toBeVisible()
     await owner.getByRole('tab',{name:'Правила'}).click()

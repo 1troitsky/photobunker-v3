@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import {t} from '../ui/fieldwork/ui-language'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
 import {saveRecoveryKeyWithSystemDialog} from '../ui/fieldwork/recovery-key-save'
 import {getPending} from '../features/identity/infrastructure/storage'
@@ -13,6 +15,9 @@ import {
 } from '../features/identity/application/session'
 
 const router=useRouter()
+const route=useRoute()
+const tabLease=dockTabMemory.lease()
+const showAccess=computed(()=>route.query.section==='access'||route.hash==='#identity-access')
 const generatedKey=ref('')
 const inputKey=ref('')
 const acknowledged=ref(false)
@@ -51,6 +56,9 @@ function beforeHardExit(event:BeforeUnloadEvent):void{
   event.returnValue=''
 }
 onMounted(()=>{
+  const snapshot=dockTabMemory.take(tabLease,'settingsHome')
+  if(activeSession.value&&!showAccess.value&&snapshot&&snapshot.route===route.fullPath)
+    void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===snapshot.route)restoreDockScroll(snapshot.scrollTop)})
   void checkPendingRegistration()
   window.addEventListener('beforeunload',beforeHardExit)
 })
@@ -61,12 +69,12 @@ onUnmounted(()=>{
   savedPendingKey.value=''
   inputKey.value=''
 })
-onBeforeRouteLeave(()=>{
+onBeforeRouteLeave((to,from)=>{
+  // AccountView also owns Recovery Key forms: do not KeepAlive this component.
+  if(activeSession.value&&!showAccess.value&&dockTabMemory.isSwitch(from,to))
+    dockTabMemory.save(tabLease,'settingsHome',{route:from.fullPath,scrollTop:dockScrollTop()})
   if(!hasUnfinishedVisibleKey())return true
-  return window.confirm(
-    'Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. '+
-    'Если ключ сохранён отдельно, вы сможете продолжить регистрацию позже. Выйти?'
-  )
+  return window.confirm(t('Регистрация ещё не завершена. Recovery Key исчезнет с этого экрана. Если ключ сохранён отдельно, вы сможете продолжить регистрацию позже. Выйти?'))
 })
 async function perform(action:()=>Promise<unknown>):Promise<void> {
   busy.value=true;error.value=''
@@ -155,72 +163,74 @@ async function saveGeneratedKey():Promise<void>{
 </script>
 
 <template>
-  <section class="foundation-content">
-    <SettingsHub v-if="activeSession" :online="activeSession.online" />
-    <h1 v-if="!activeSession">Настройки / Доступ</h1>
+  <SettingsHub v-if="activeSession&&!showAccess" />
+  <section v-else class="foundation-content">
+    <RouterLink v-if="activeSession" class="account-welcome-link" to="/settings">{{ t('‹ Настройки') }}</RouterLink>
+    <h1 v-if="!activeSession">{{ t('Настройки / Доступ') }}</h1>
     <RouterLink v-if="!activeSession" to="/welcome" class="account-welcome-link">← Welcome {{brand.name}}</RouterLink>
-    <h2 v-else id="identity-access" class="identity-access-title">Доступ и устройство</h2>
-    <p class="subtitle">Доступ к устройству через ключ восстановления</p>
+    <h1 v-else id="identity-access">{{ t('Устройство и диагностика') }}</h1>
+    <p class="subtitle">{{ t('Доступ к устройству через ключ восстановления') }}</p>
     <div v-if="activeSession" class="foundation-card">
-      <p><strong>Аккаунт:</strong> <code>{{ activeSession.accountId }}</code></p>
-      <p><strong>Устройство:</strong> <code>{{ activeSession.deviceId }}</code></p>
-      <p><strong>Состояние:</strong> {{ activeSession.online ? 'Подтверждённая сессия' : 'Локальный режим; сервер недоступен' }}</p>
+      <p><strong>{{ t('Аккаунт:') }}</strong> <code>{{ activeSession.accountId }}</code></p>
+      <p><strong>{{ t('Устройство:') }}</strong> <code>{{ activeSession.deviceId }}</code></p>
+      <p><strong>{{ t('Состояние:') }}</strong> {{ activeSession.online ? t('Подтверждённая сессия') : t('Локальный режим; сервер недоступен') }}</p>
       <div class="action-row">
-        <button type="button" :disabled="busy" @click="reconnect">Проверить сессию</button>
-        <button type="button" :disabled="busy" @click="signOut">Выйти</button>
+        <button type="button" :disabled="busy" @click="reconnect">{{ t('Проверить сессию') }}</button>
+        <button type="button" :disabled="busy" @click="signOut">{{ t('Выйти') }}</button>
       </div>
     </div>
     <template v-else>
       <div class="foundation-card">
-        <h2>Создать анонимный аккаунт</h2>
-        <p class="muted">Без email, телефона и пароля. Ключ восстановления не хранится на сервере.</p>
+        <h2>{{ t('Создать анонимный аккаунт') }}</h2>
+        <p class="muted">{{ t('Без email, телефона и пароля. Ключ восстановления не хранится на сервере.') }}</p>
         <button type="button" :disabled="busy||pendingChecking||pendingRegistration||!!generatedKey"
-          @click="begin">Создать ключ</button>
-        <p v-if="pendingChecking" role="status" class="muted">Проверяем незавершённую регистрацию на устройстве…</p>
+          @click="begin">{{ t('Создать ключ') }}</button>
+        <p v-if="pendingChecking" role="status" class="muted">{{ t('Проверяем незавершённую регистрацию на устройстве…') }}</p>
         <div v-if="pendingRegistration&&!generatedKey" class="key-area"
           data-testid="account-pending-registration">
-          <p>Регистрация на этом устройстве не завершена. Введите ранее сохранённый Recovery Key, чтобы продолжить. Новый ключ создавать нельзя, пока есть незавершённая регистрация.</p>
-          <label for="pending-registration-key">Сохранённый Recovery Key</label>
+          <p>{{ t('Регистрация на этом устройстве не завершена. Введите ранее сохранённый Recovery Key, чтобы продолжить. Новый ключ создавать нельзя, пока есть незавершённая регистрация.') }}</p>
+          <label for="pending-registration-key">{{ t('Сохранённый Recovery Key') }}</label>
           <textarea id="pending-registration-key" v-model="savedPendingKey" rows="3"
             autocomplete="off" autocorrect="off" spellcheck="false"/>
           <button type="button" data-testid="account-resume-registration"
             :disabled="busy||!savedPendingKey.trim()" @click="resumeRegistration">
-            Завершить незавершённую регистрацию
+            {{ t('Завершить незавершённую регистрацию') }}
           </button>
         </div>
         <div v-if="generatedKey" class="key-area">
-          <label for="generated-key">Account Recovery Key — сохраните вне устройства</label>
+          <label for="generated-key">{{ t('Account Recovery Key — сохраните вне устройства') }}</label>
           <textarea id="generated-key" :value="generatedKey" readonly spellcheck="false" rows="3"/>
-          <button type="button" @click="copyKey">Скопировать</button>
+          <button type="button" @click="copyKey">{{ t('Скопировать') }}</button>
           <button type="button" data-testid="account-save-key"
             :disabled="keyExportBusy||busy"
-            @click="saveGeneratedKey">Сохранить на устройство</button>
-          <label class="checkline"><input v-model="acknowledged" type="checkbox"> Я сохранил ключ восстановления</label>
-          <button type="button" :disabled="busy||!acknowledged" @click="finish">Завершить регистрацию</button>
+            @click="saveGeneratedKey">{{ t('Сохранить на устройство') }}</button>
+          <label class="checkline"><input v-model="acknowledged" type="checkbox"> {{ t('Я сохранил ключ восстановления') }}</label>
+          <button type="button" :disabled="busy||!acknowledged" @click="finish">{{ t('Завершить регистрацию') }}</button>
         </div>
       </div>
       <div class="foundation-card">
-        <h2>Восстановить аккаунт</h2>
+        <h2>{{ t('Восстановить аккаунт') }}</h2>
         <label for="recovery-key">Account Recovery Key</label>
         <textarea id="recovery-key" v-model="inputKey" rows="3" spellcheck="false"
-          autocomplete="off" autocorrect="off" placeholder="Введите сохранённый ключ"/>
-        <button type="button" :disabled="busy||!inputKey" @click="restore">Восстановить</button>
+          autocomplete="off" autocorrect="off" :placeholder="t('Введите сохранённый ключ')"/>
+        <button type="button" :disabled="busy||!inputKey" @click="restore">{{ t('Восстановить') }}</button>
       </div>
     </template>
     <GraceStatusPanel v-if="activeSession" :session="activeSession" />
-    <p v-if="status" role="status" class="status-text">{{ status }}</p>
-    <p v-if="error" role="alert" class="error-text">{{ error }}</p>
-    <p class="muted">Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.</p>
+    <p v-if="status" role="status" class="status-text">{{ t(status) }}</p>
+    <p v-if="error" role="alert" class="error-text">{{ t(error) }}</p>
+    <p class="muted">{{ t('Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.') }}</p>
   </section>
 </template>
 
 <style scoped>
 .account-welcome-link{display:inline-block;margin:12px 0;color:#b6e8c4;font-size:12px;text-decoration:none}
-.identity-access-title {
-  margin: 28px 0 0;
-  font-size: 18px;
-  font-weight: 750;
-  letter-spacing: -.02em;
-  scroll-margin-top: 15px;
-}
+
+
+.foundation-content{padding:16px 18px 30px;font-size:17px}
+.foundation-card{border-radius:20px;padding:16px;background:var(--ui-surface)}
+.foundation-card h2{font-size:20px}
+.foundation-content button{min-height:50px;border:0;border-radius:25px;background:var(--ui-control);font-size:16px;color:var(--ui-text)}
+.foundation-card textarea{border-radius:15px;font-size:16px}
+.account-welcome-link{font-size:15px;color:var(--ui-accent-text)}
 </style>

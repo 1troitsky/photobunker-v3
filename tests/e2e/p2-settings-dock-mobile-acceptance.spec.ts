@@ -48,7 +48,7 @@ test('P2 #214 mobile 320px: three/four/five real Dock routes, offline save, relo
       localStorage.getItem('pb3.appearance.v2')||'null',
     ))).toEqual({
       version:2,dock:['assignments','browser','settings'],launch:'tasks',
-      visual:{theme:'dark',accent:'green',size:'normal',language:'ru'},
+      visual:{theme:'system',accent:'green',size:'normal',language:'auto'},
     })
     // A cold HTTP reload offline is NOT asserted: the separate signed PWA
     // bootstrap/last-known-good functionality has not been accepted.
@@ -107,10 +107,12 @@ test('P2 #214 mobile 320px: three/four/five real Dock routes, offline save, relo
         equal:Math.max(...widths)-Math.min(...widths)<1.1,
         inside:rectangles.every(rect=>rect.left>=-1
           &&rect.right<=window.innerWidth+1),
-        bottom:Math.abs(nav.bottom-window.innerHeight)<5,
+        floating:nav.bottom<=window.innerHeight
+          &&window.innerHeight-nav.bottom>=5
+          &&window.innerHeight-nav.bottom<30,
       }
     })
-    expect(geometry).toEqual({count:5,equal:true,inside:true,bottom:true})
+    expect(geometry).toEqual({count:5,equal:true,inside:true,floating:true})
   }finally{await context.close()}
 })
 

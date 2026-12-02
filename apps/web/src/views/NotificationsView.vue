@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
+import {t} from '../ui/fieldwork/ui-language'
+import { computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeRouteLeave,useRouter } from 'vue-router'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
+import {icons} from '../ui/approved/notifications-icons'
 import { notificationShellActions, clearNotificationShellActions } from '../features/notifications/application/notification-shell-actions'
 import { activeSession } from '../features/identity/application/session'
 import {
@@ -13,7 +17,11 @@ import {
   syncServerNotifications, resolveNotificationTarget,
 } from '../features/notifications/application/server-event-sync'
 
+defineOptions({name:'NotificationsView'})
 const router=useRouter()
+const tabActive=ref(true)
+let activationEpoch=0
+const tabMemoryLease=dockTabMemory.lease()
 const headerOwner={}
 function openNotificationSettings():void{void router.push('/notifications/settings')}
 const tab=ref<'all'|'unread'>('all')
@@ -55,7 +63,7 @@ function scope():string{
     s.pkg.accountSpki,s.pkg.revision].join('|'):''
 }
 function current(owner:string,token:number):boolean{
-  return run===token&&scope()===owner
+  return tabActive.value&&run===token&&scope()===owner
 }
 const shown=computed(()=>rows.value.filter(row=>notificationIsVisible(row.kind,preferences.value)))
 // Expanded events stay visible even after the local read acknowledgment. On
@@ -71,7 +79,7 @@ const browserOnline=ref(typeof navigator==='undefined'||navigator.onLine!==false
 let connectivityGeneration=0
 const canSync=computed(()=>activeSession.value?.online===true&&browserOnline.value)
 function time(ms:number):string{
-  return new Intl.DateTimeFormat('ru-RU',{
+  return new Intl.DateTimeFormat(displayedLanguage.value,{
     day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',
   }).format(ms)
 }
@@ -80,6 +88,7 @@ async function readLocal(token:number,owner:string):Promise<void>{
   if(current(owner,token))rows.value=items
 }
 async function reload():Promise<void>{
+  if(!tabActive.value)return
   const owner=scope(),token=++run
   fenceBusy(owner)
   rows.value=[];expanded.value=null;error.value=''
@@ -137,7 +146,7 @@ async function refresh(token=run,owner=scope()):Promise<void>{
       // not evidence that anything was marked read or lost.
       if(current(owner,token)&&canSync.value)
         error.value='Не удалось обновить уведомления. Показаны сохранённые уведомления.'
-    }finally{syncing.value=false}
+    }finally{if(current(owner,token))syncing.value=false}
   })()
   refreshTask=task
   try{await task}
@@ -167,9 +176,9 @@ async function returnToList():Promise<void>{
   // keyboard focus to the same event, or to the Unread tab if opening
   // marked the event read and removed it from that filtered list.
   const list=document.querySelector<HTMLElement>('[data-testid="notifications-list"]')
-  const item=Array.from(list?.querySelectorAll<HTMLElement>('li')??[])
+  const item=Array.from(list?.querySelectorAll<HTMLElement>('article')??[])
     .find(row=>row.getAttribute('data-testid')==='notification-'+opened)
-  const summary=item?.querySelector<HTMLButtonElement>('.notification-summary')
+  const summary=item?.querySelector<HTMLButtonElement>('.inbox-event')
   const fallback=document.querySelector<HTMLButtonElement>('[data-testid="notifications-unread"]')
   ;(summary??fallback)?.focus({preventScroll:true})
 }
@@ -211,12 +220,13 @@ async function openTarget(row:LocalNotification):Promise<void>{
       error.value='Доступ к событию больше не подтверждён. Проверьте приглашение или файл.'
   }finally{finishBusy(owner,generation)}
 }
-function canOpen(row:LocalNotification):boolean{
-  return canSync.value&&row.targetId!==null&&
+function hasTargetAction(row:LocalNotification):boolean{
+  return row.targetId!==null&&
     ['new-file','assignment-invite','team-invite'].includes(row.kind)
 }
 // Header never operates on a stale notification view after it is unmounted.
-watch([unread,busy],()=>{
+watch([tabActive,unread,busy],()=>{
+  if(!tabActive.value){clearNotificationShellActions(headerOwner);return}
   notificationShellActions.value={
     owner:headerOwner,canMarkAll:unread.value>0&&!busy.value,
     markAll,settings:openNotificationSettings,
@@ -232,164 +242,76 @@ function browserOnlineAgain():void{
   ++connectivityGeneration
   if(browserOnline.value)wake()
 }
-watch(activeSession,()=>{void reload()})
-onMounted(()=>{
-  void reload()
+watch(activeSession,()=>{if(tabActive.value)void reload()})
+let notificationsTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
+onBeforeRouteLeave(()=>{
+  dockTabMemory.save(tabMemoryLease,'notifications',{tab:tab.value,expanded:expanded.value,scrollTop:dockScrollTop()})
+})
+function resumeNotifications():void{
+  tabActive.value=true
+  notificationsTabMounted=true
+  const epoch=activationEpoch
+  browserOnline.value=typeof navigator==='undefined'||navigator.onLine!==false
+  ++connectivityGeneration;tickClock()
+  const saved=dockTabMemory.read(tabMemoryLease,'notifications'),owner=scope()
+  if(saved)tab.value=saved.tab
+  if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>notificationsTabMounted&&dockTabMemory.valid(tabMemoryLease)&&scope()===owner)
+  void reload().then(async()=>{
+    if(!saved||epoch!==activationEpoch||!dockTabMemory.valid(tabMemoryLease)||!notificationsTabMounted||scope()!==owner)return
+    if(saved.expanded&&shown.value.some(row=>row.id===saved.expanded))expanded.value=saved.expanded
+    await nextTick()
+    if(epoch===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&notificationsTabMounted&&scope()===owner)tabScrollRestore?.finish()
+  })
   window.addEventListener('offline',browserOffline)
   window.addEventListener('online',browserOnlineAgain)
   window.addEventListener('focus',tickClock)
   clockTimer=setInterval(tickClock,60_000)
-})
-onUnmounted(()=>{
+}
+function suspendNotifications():void{
+  if(!tabActive.value)return
+  tabActive.value=false;activationEpoch++;connectivityGeneration++
+  notificationsTabMounted=false;tabScrollRestore?.cancel();tabScrollRestore=undefined
   clearNotificationShellActions(headerOwner)
   ++run;rows.value=[];expanded.value=null
+  preferences.value={...defaultNotificationPreferences};error.value='';loading.value=false;syncing.value=false
+  // An old sync may finish its existing encrypted durable write, but may
+  // not publish rows or a navigation target to the inactive component.
   busyOwner='';busyGeneration++;busy.value=false
   window.removeEventListener('offline',browserOffline)
   window.removeEventListener('online',browserOnlineAgain)
   window.removeEventListener('focus',tickClock)
   if(clockTimer!==null){clearInterval(clockTimer);clockTimer=null}
-})
+}
+onMounted(resumeNotifications)
+onActivated(()=>{if(!tabActive.value)resumeNotifications()})
+onDeactivated(suspendNotifications)
+onBeforeUnmount(suspendNotifications)
 </script>
 
 <template>
-  <section class="foundation-content notifications-page" data-testid="notifications-page">
-    <header class="notifications-heading">
-      <h1>Уведомления</h1>
-    </header>
-    <nav class="notifications-tabs" aria-label="Фильтр уведомлений">
-      <button type="button" :class="{selected:tab==='all'}"
-        :aria-current="tab==='all'?'page':undefined"
-        data-testid="notifications-all" @click="tab='all'">Все</button>
-      <button type="button" :class="{selected:tab==='unread'}"
-        :aria-current="tab==='unread'?'page':undefined"
-        data-testid="notifications-unread" @click="tab='unread'">
-        Непрочитанные <span v-if="unread">({{ unread }})</span>
-      </button>
-    </nav>
-    <div v-if="!activeSession" class="foundation-card" data-testid="notifications-signed-out">
-      <p>Для уведомлений нужен анонимный аккаунт.</p>
-      <RouterLink to="/settings">Создать или восстановить аккаунт</RouterLink>
+<section class="approved-notifications content" data-testid="notifications-page"><div class="page-wrap inbox-page"><div class="inbox-top"><h1 class="inbox-heading">{{ t('Уведомления') }}</h1><div class="inbox-tabs" role="tablist" :aria-label="t('Фильтр уведомлений')"><button type="button" role="tab" :aria-selected="tab==='all'" data-testid="notifications-all" @click="tab='all'">{{ t('Все') }}</button><button type="button" role="tab" :aria-selected="tab==='unread'" data-testid="notifications-unread" @click="tab='unread'">{{ t('Непрочитанные') }}</button></div></div><p v-if="activeSession&&!browserOnline" class="explanation" role="status">{{ t('Локальный режим. Показаны сохранённые зашифрованные уведомления.') }}</p><div class="inbox-body"><div class="inbox-list" data-testid="notifications-list">
+<div v-if="!activeSession" class="inbox-empty" data-testid="notifications-signed-out">{{ t('Для уведомлений нужен анонимный аккаунт.') }} <RouterLink to="/welcome">{{ t('Войти') }}</RouterLink></div>
+<article v-for="row in visible" :key="row.id" class="event-card"
+  :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id,
+    'show-unread-dot':row.readAt===null&&notificationBadgeVisible(row.kind,preferences,clock)}"
+  :data-testid="'notification-'+row.id">
+<button class="inbox-event" :class="{'is-unread':row.readAt===null,'is-expanded':expanded===row.id}" type="button" :aria-expanded="expanded===row.id" :aria-label="t(previewNotification(row).title)" :disabled="busy" @click="expand(row)"><span class="event-icon"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons[row.kind==='team-invite'||row.kind==='assignment-invite'?'users':row.kind==='new-file'?'file':row.kind==='backup'?'database':row.kind==='security'?'shield':'clock']"></svg></span><span class="event-copy"><span class="event-title">{{ t(previewNotification(row).title) }}</span><span class="event-body">{{ t(previewNotification(row).description) }}</span><span class="event-meta">{{time(row.occurredAt)}}</span></span><span class="event-go"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.chevron"></svg></span></button>
+<template v-if="expanded===row.id">
+  <section class="event-content" :aria-label="t('Подробности: ')+t(previewNotification(row).title)" data-testid="notification-details">
+    <div v-if="canSync&&hasTargetAction(row)" class="object-actions">
+      <button type="button" class="object-action primary" :disabled="busy" data-testid="notification-open" @click="openTarget(row)">{{ t('Проверить и открыть') }}</button>
     </div>
-    <template v-else>
-      <p v-if="!canSync" class="notifications-hint">
-        Локальный режим. Показаны сохранённые зашифрованные уведомления.
-      </p>
-      <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-      <p v-if="loading" role="status">Открываем зашифрованную историю…</p>
-      <p v-else-if="!visible.length" class="notifications-empty" data-testid="notifications-empty">
-        {{ tab==='unread'?'Непрочитанных уведомлений нет.':'Уведомлений пока нет.' }}
-      </p>
-      <ul v-else class="notifications-list" data-testid="notifications-list">
-        <li v-for="row in visible" :key="row.id"
-          :class="{read:row.readAt!==null,expanded:expanded===row.id}"
-          :data-testid="'notification-'+row.id">
-          <button type="button" class="notification-summary"
-            :aria-expanded="expanded===row.id" :disabled="busy"
-            @click="expand(row)">
-            <span class="notification-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <template v-if="row.kind==='assignment-invite'||row.kind==='team-invite'">
-                  <circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M18 8v8m-4-4h8"/>
-                </template>
-                <template v-else-if="row.kind==='assignment-deadline'">
-                  <circle cx="12" cy="13" r="9"/><path d="M12 8v5l3 2M9 2h6"/>
-                </template>
-                <template v-else-if="row.kind==='new-file'">
-                  <path d="M3 6h7l2 3h9v11H3zM12 12v5m-2.5-2.5h5"/>
-                </template>
-                <template v-else-if="row.kind==='media-review'">
-                  <rect x="3" y="4" width="18" height="16" rx="2"/>
-                  <path d="m7 12 3 3 7-7"/>
-                </template>
-                <template v-else-if="row.kind==='file-expiry'">
-                  <path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14"/>
-                </template>
-                <template v-else-if="row.kind==='backup'">
-                  <ellipse cx="12" cy="5" rx="9" ry="3"/>
-                  <path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>
-                </template>
-                <template v-else-if="row.kind==='subscription'">
-                  <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>
-                </template>
-                <template v-else>
-                  <path d="M12 2 4 5v7c0 5.5 4 8.5 8 10 4-1.5 8-4.5 8-10V5z"/>
-                  <path d="m9 12 2 2 4-4"/>
-                </template>
-              </svg>
-              <span class="notification-dot"
-                :class="{isread:row.readAt!==null||!notificationBadgeVisible(row.kind,preferences,clock)}"></span>
-            </span>
-            <span class="notification-copy">
-              <strong>{{ previewNotification(row).title }}</strong>
-              <small>{{ previewNotification(row).description }}</small>
-            </span>
-            <time :datetime="new Date(row.occurredAt).toISOString()">{{ time(row.occurredAt) }}</time>
-            <span aria-hidden="true" class="notification-chevron">{{ expanded===row.id?'⌃':'⌄' }}</span>
-          </button>
-          <div v-if="expanded===row.id" class="notification-details"
-            data-testid="notification-details">
-            <!-- The approved card already displays the summary in its header.
-                 Do not repeat it as a second, nested content block. -->
-            <button v-if="canOpen(row)" type="button" :disabled="busy"
-              data-testid="notification-open" @click="openTarget(row)">
-              Проверить и открыть
-            </button>
-            <p v-else-if="row.targetId!==null" class="notifications-hint">
-              Для открытия требуется актуальная проверка доступа на сервере.
-            </p>
-            <p v-else class="notifications-hint">
-              Это информационное событие, дополнительных действий нет.
-            </p>
-            <button type="button" class="notification-back-to-list"
-              data-testid="notifications-back-to-list"
-              @click="returnToList">К списку уведомлений</button>
-          </div>
-        </li>
-      </ul>
-      <div class="notifications-footer">
-        <button type="button" :disabled="!canSync||syncing||loading"
-          data-testid="notifications-refresh" @click="refresh()">
-          {{ syncing?'Обновление…':'Обновить' }}
-        </button>
-      </div>
-    </template>
+    <p v-else-if="hasTargetAction(row)" class="explanation">{{ t('Для открытия требуется подключение и проверка доступа.') }}</p>
+    <p v-else class="explanation">{{ t('У этого уведомления нет дополнительных действий.') }}</p>
   </section>
+  <footer class="event-footer">
+    <button class="return-list" type="button" data-testid="notifications-back-to-list" @click="returnToList">
+      <svg viewBox="0 0 24 24" aria-hidden="true" v-html="icons.back"></svg> {{ t('К списку уведомлений') }}
+    </button>
+  </footer>
 </template>
-
-<style scoped>
-.notifications-page{max-width:860px}
-.notifications-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.notifications-tabs{display:flex;margin:20px 0 14px;border-bottom:1px solid var(--outline)}
-.notifications-tabs button{border:0;border-radius:0;background:transparent;color:#aaa;padding:12px 16px;border-bottom:2px solid transparent}
-.notifications-tabs button.selected{color:#fff;border-bottom-color:var(--accent)}
-/* Owner-accepted Notifications Fieldwork 1.5: a single event surface;
-   the unread indicator belongs to the upper-left of the event icon. */
-.notifications-list{list-style:none;margin:0;padding:0;background:transparent}
-.notifications-list li{background:var(--surface);border-radius:9px;overflow:visible;margin-bottom:8px}
-.notifications-list li.read:not(.expanded) .notification-summary{opacity:.60}
-.notification-summary{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent!important;border:0!important;border-radius:9px!important;min-height:88px!important;padding:17px 15px!important}
-.notification-summary:hover{background:#272e29!important}
-.notification-icon{position:relative;display:grid;place-items:center;flex:0 0 31px;width:31px;height:31px;border-radius:8px;background:#343434;color:#bcbcbc}
-.notification-icon svg{width:18px;height:18px;flex:none}
-.notification-dot{position:absolute;top:-4px;left:-4px;width:9px;height:9px;box-sizing:content-box;border-radius:50%;background:var(--accent);border:2px solid var(--surface);z-index:1}
-.notification-dot.isread{background:transparent;border-color:transparent}
-.notification-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
-.notification-copy strong{font-size:13px}
-.notification-copy small,.notification-summary time{font-size:11px;color:#aaa}
-.notification-summary time{white-space:nowrap;align-self:flex-start;margin-top:2px}
-.notification-chevron{color:#999}
-.notification-details{padding:0 16px 16px 32px}
-.notification-details p{margin:0 0 13px;color:#aaa;line-height:1.5}
-.notification-back-to-list{display:block;width:100%;padding:14px 0 3px;margin-top:14px;border:0;border-top:1px solid var(--outline);background:transparent;color:#bbdec4;cursor:pointer;font-size:12px;text-align:left}
-.notifications-hint{font-size:11px;color:#aaa}
-.notifications-empty{padding:35px 15px;text-align:center;color:#aaa}
-.notifications-footer{display:flex;justify-content:flex-end;margin-top:15px}
-@media(max-width:550px){
-  .notifications-heading h1{font-size:24px}
-  .notifications-actions button span{display:none}
-  .notification-summary{gap:8px}
-  .notification-summary time{font-size:10px}
-}
-@media(prefers-reduced-motion:reduce){.notifications-page *{transition:none!important}}
-</style>
+</article><div v-if="activeSession&&!loading&&!visible.length" class="inbox-empty" data-testid="notifications-empty">{{tab==='unread'?t('Непрочитанных уведомлений нет.'):t('Уведомлений пока нет.')}}</div>
+</div></div><p v-if="error" class="explanation" role="alert">{{ t(error) }}</p><button v-if="error" type="button" class="plain-action" data-testid="notifications-refresh" :disabled="!canSync||syncing||loading" @click="refresh()">{{ t('Повторить') }}</button></div></section>
+</template>
+<style scoped src="../ui/approved/notifications.css"></style>

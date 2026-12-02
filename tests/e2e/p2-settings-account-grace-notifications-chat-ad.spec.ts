@@ -14,6 +14,7 @@ test('P2+P3: one Key-Only account keeps verified Free status across Contacts and
 
     // Real server entitlement: a newly created account starts Free.
     // No quote or local cache is allowed to simulate a paid plan.
+    await page.goto('/settings?section=access')
     await expect(page.getByTestId('billing-grace-panel')).toBeVisible()
     await expect(page.getByTestId('billing-grace-verified')).toContainText('План: free', { timeout: 30000 })
     await expect(page.getByTestId('billing-grace-verified'))
@@ -21,22 +22,25 @@ test('P2+P3: one Key-Only account keeps verified Free status across Contacts and
     await expect(page.getByTestId('billing-grace-as-of')).toBeVisible()
 
     // Navigate through the actual P2 Settings → Notifications route.
-    await page.getByTestId('settings-nav-notifications').click()
+    await page.goto('/notifications')
     await expect(page).toHaveURL(/\/notifications$/)
     await expect(page.getByTestId('notifications-page')).toBeVisible()
     await expect(page.getByTestId('notifications-signed-out')).toHaveCount(0)
 
     await dock.getByRole('link', { name: 'Настройки' }).click()
     await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
+    await page.goto('/settings?section=access')
     await expect(page.getByTestId('billing-grace-verified')).toContainText('План: free', { timeout: 30000 })
 
     // Locally encrypted Contacts blacklist is reachable from the same account.
+    await page.goto('/settings')
     await page.getByTestId('settings-nav-contacts-teams').click()
     await expect(page).toHaveURL(/\/contacts$/)
     await expect(page.getByTestId('contacts-blacklist-toggle')).toBeEnabled()
 
     // Return via Shell, request fresh server validation, never invent payment.
     await dock.getByRole('link', { name: 'Настройки' }).click()
+    await page.goto('/settings?section=access')
     await expect(page.getByTestId('billing-grace-refresh')).toBeEnabled()
     await page.getByTestId('billing-grace-refresh').click()
     await expect(page.getByTestId('billing-grace-verified')).toContainText('План: free', { timeout: 30000 })
