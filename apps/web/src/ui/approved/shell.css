@@ -1,0 +1,37 @@
+/* Copied from docs/ux/assignments/style.css. Only preview viewport selectors and the variable root are adapted. */
+.approved-shell{--header-height:calc(64px + env(safe-area-inset-top, 0px));--dock-height:calc(82px + env(safe-area-inset-bottom, 0px));--green:var(--accent);--header:#181818;}
+.app-header { height: var(--header-height); flex: 0 0 var(--header-height); display: flex; align-items: center; gap: 9px; padding: env(safe-area-inset-top, 0px) 14px 0; background: var(--header); border-bottom: 1px solid #303030; }
+.brand-mark { height: 37px; width: 37px; flex: 0 0 37px; display: grid; place-items: center; border-radius: 9px; background: #363636; color: #eee; font-size: 17px; font-weight: 850; letter-spacing: -2px; }
+.brand-state { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; }
+.brand-state strong { font-size: 14px; font-weight: 780; letter-spacing: -.035em; white-space: nowrap; line-height: 1.15; }
+.brand-state small { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; color: #aaa; white-space: nowrap; }
+.state-led { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.state-led.busy { background: #aaa; animation: pulse 1.3s infinite; }
+.state-led.warning { background: #e0a661; }
+.state-led.error { background: #dc7777; }
+@keyframes pulse { 50% { opacity: .28; } }
+.header-actions { display: flex; align-items: center; gap: 0; margin-left: auto; }
+.header-actions button { display: grid; place-items: center; height: 40px; width: 35px; border: 0; padding: 0; background: transparent; border-radius: 5px; color: #dedede; }
+.header-actions button:hover { background: #292929; }
+.header-actions button:last-child { color: var(--green); }
+.header-actions svg { width: 21px; height: 21px; }
+
+/* Scrolling content is the only scrolling region */
+.app-dock { height: var(--dock-height); flex: 0 0 var(--dock-height); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; padding: 9px 2px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--header); border-top: 1px solid #303030; }
+.app-header, .app-dock { border-left: env(safe-area-inset-left, 0px) solid transparent; border-right: env(safe-area-inset-right, 0px) solid transparent; }
+.app-dock a { display: flex; min-width: 0; height: 54px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 2px; border: 0; background: transparent; color: #999; }
+.app-dock a.active { color: var(--green); }
+.app-dock svg { width: 23px; height: 23px; }
+.app-dock small { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* Bottom sheets belong to the app shell. No app-wide navigation on demo sheet actions. */
+
+.app-dock a{text-decoration:none}
+
+svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg { width: 21px; height: 21px; }
+svg { width: 23px; height: 23px; }
+svg { height: 14px; width: 14px; }
+svg { width: 16px; height: 16px; }
+svg { width: 23px; height: 23px; }
+.back-button{border:0;background:none;color:#d3d3d3;width:22px;height:40px;padding:0;text-align:left;font-size:30px;line-height:1}

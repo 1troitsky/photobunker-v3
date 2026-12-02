@@ -14,7 +14,7 @@ function checkRatio(width:number,height:number,ratio:string,turns:0|1|2|3=0){
   expect(preset.top+preset.height).toBeLessThanOrEqual(100)
   const desired=ratio==='1:1'?1:ratio==='4:3'?4/3:16/9
   expect(Math.abs(geom.outputWidth/geom.outputHeight-desired)/desired)
-    .toBeLessThanOrEqual(0.01)
+    .toBeLessThan(0.000001)
   return {preset,geom}
 }
 describe('P2 V-48 photo raster aspect presets',()=>{
@@ -31,7 +31,7 @@ describe('P2 V-48 photo raster aspect presets',()=>{
     expect(result.preset.height).toBe(100)
   })
   it('preserves requested output ratios across orientations and rotations',()=>{
-    for(const dims of [[200,100],[100,200],[1080,1920],[1200,800]]){
+    for(const dims of [[200,100],[100,200],[1080,1920],[1200,800],[1280,960]]){
       for(const preset of ['1:1','4:3','16:9']){
         checkRatio(dims[0]!,dims[1]!,preset)
         checkRatio(dims[0]!,dims[1]!,preset,1)

@@ -14,9 +14,13 @@ export type PrivateAssignmentV2={
   version:2;title:string;instructions:string
   photoInstructions:string;videoInstructions:string;audioInstructions:string
 }
-export type PrivateAssignment=PrivateAssignmentV1|PrivateAssignmentV2
+export type PrivateAssignmentV3=Omit<PrivateAssignmentV2,'version'>&{
+  version:3;teamId:string|null
+}
+export type PrivateAssignment=PrivateAssignmentV1|PrivateAssignmentV2|PrivateAssignmentV3
 
-export function upgradePrivateAssignment(value:PrivateAssignment):PrivateAssignmentV2{
+export function upgradePrivateAssignment(value:PrivateAssignment):PrivateAssignmentV2|PrivateAssignmentV3{
+  if(value.version===3)return value
   return {
     version:2,title:value.title,instructions:value.instructions,
     photoInstructions:value.version===2?value.photoInstructions:'',
@@ -45,18 +49,21 @@ function grantScope(input:{
   return 'pb3.assignment-invite-dek.v1\n'+JSON.stringify({version:1,...input})
 }
 export function validatePrivateAssignment(value:PrivateAssignment):void {
-  if(!value||![1,2].includes(value.version)
+  if(!value||![1,2,3].includes(value.version)
     ||typeof value.title!=='string'||value.title.trim().length<1
     ||value.title.length>120||typeof value.instructions!=='string'
     ||value.instructions.length>4000)
     throw Error('assignment.invalid_text')
-  if(value.version===2){
-    if(Object.keys(value).join('|')!==
-      'version|title|instructions|photoInstructions|videoInstructions|audioInstructions'
+  if(value.version!==1){
+    const keys='version|title|instructions|photoInstructions|videoInstructions|audioInstructions'
+    if(Object.keys(value).join('|')!==(value.version===3?keys+'|teamId':keys)
       ||[value.photoInstructions,value.videoInstructions,value.audioInstructions]
         .some(v=>typeof v!=='string'||v.length>2000))
       throw Error('assignment.invalid_media_instructions')
   }
+  if(value.version===3&&value.teamId!==null
+    &&(typeof value.teamId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.teamId)))
+    throw Error('assignment.invalid_team')
 }
 
 async function unwrapOwnerKey<T>(

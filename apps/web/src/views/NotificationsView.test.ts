@@ -106,16 +106,17 @@ afterEach(()=>{
 describe('Notifications 1.5 encrypted inbox UI',()=>{
   it('keeps owner-encrypted local records readable but disables server controls after browser offline event',async()=>{
     activeSession.value=identity(true)
+    mocks.sync.mockRejectedValueOnce(Error('offline sync'))
     await mount()
     expect(mocks.sync).toHaveBeenCalledTimes(1)
     const refresh=el('notifications-refresh') as HTMLButtonElement
     expect(refresh.disabled).toBe(false)
-    el('notification-'+ID).querySelector<HTMLButtonElement>('button.notification-summary')!.click()
+    el('notification-'+ID).querySelector<HTMLButtonElement>('button.inbox-event')!.click()
     await settle()
     expect(el('notification-open')).not.toBeNull()
     window.dispatchEvent(new Event('offline'))
     await settle()
-    expect(host.textContent).toContain('Локальный режим')
+    expect(el('notification-details').textContent).toContain('Для открытия требуется подключение')
     expect(refresh.disabled).toBe(true)
     expect(host.querySelector('[data-testid="notification-open"]')).toBeNull()
     expect(el('notification-'+ID)).not.toBeNull()
@@ -129,7 +130,7 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
     let complete:((x:{kind:'new-file';targetId:string})=>void)|undefined
     mocks.resolve.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
     await mount()
-    el('notification-'+ID).querySelector<HTMLButtonElement>('button.notification-summary')!.click()
+    el('notification-'+ID).querySelector<HTMLButtonElement>('button.inbox-event')!.click()
     await settle()
     el('notification-open').click()
     await settle()
@@ -148,17 +149,18 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
     expect(mocks.sync).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('offline'))
     await settle()
-    expect(el('notifications-refresh')).toHaveProperty('disabled',true)
+    expect(el('notification-'+ID)).not.toBeNull()
+    expect(mocks.sync).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('online'))
     await settle()
     expect(mocks.sync).toHaveBeenCalledTimes(2)
-    expect(el('notifications-refresh')).toHaveProperty('disabled',false)
-    expect(host.textContent).not.toContain('Локальный режим')
+    expect(el('notification-'+ID)).not.toBeNull()
+    expect(host.querySelector('[data-testid="notifications-refresh"]')).toBeNull()
   })
   it('waits for an old failed sync before retrying the same owner after reconnect',async()=>{
     activeSession.value=identity(true)
-    let release:(()=>void)|undefined
-    mocks.sync.mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve}))
+    let rejectPrevious:((error:Error)=>void)|undefined
+    mocks.sync.mockImplementationOnce(()=>new Promise<void>((_,reject)=>{rejectPrevious=reject}))
     await mount()
     expect(mocks.sync).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('offline'))
@@ -166,10 +168,10 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
     await settle()
     // Do not start a competing sync in the same owner's encrypted inbox.
     expect(mocks.sync).toHaveBeenCalledTimes(1)
-    release?.()
+    rejectPrevious?.(Error('stale sync'))
     await settle()
     expect(mocks.sync).toHaveBeenCalledTimes(2)
-    expect(el('notifications-refresh')).toHaveProperty('disabled',false)
+    expect(host.querySelector('[data-testid="notifications-refresh"]')).toBeNull()
   })
   it('cleans up online/offline listeners on unmount to prevent hidden inbox network requests',async()=>{
     activeSession.value=identity(true)
@@ -185,51 +187,48 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
   it('places an event-kind icon and unread badge in the approved single icon surface',async()=>{
     await mount()
     const item=el('notification-'+ID)
-    expect(item.querySelectorAll('.notification-icon svg')).toHaveLength(1)
-    const badge=item.querySelector('.notification-icon > .notification-dot')
-    expect(badge).not.toBeNull()
-    expect(badge?.classList.contains('isread')).toBe(false)
+    expect(item.querySelectorAll('.event-icon svg')).toHaveLength(1)
+    expect(item.classList.contains('show-unread-dot')).toBe(true)
     item.querySelector('button')!.click()
     await settle()
-    expect(el('notification-'+ID).querySelector('.notification-icon .notification-dot.isread'))
-      .not.toBeNull()
+    expect(el('notification-'+ID).classList.contains('show-unread-dot')).toBe(false)
   })
 
   it('expands as a single approved event card without repeating the summary',async()=>{
     activeSession.value=identity(true)
     await mount()
     const card=el('notification-'+ID)
-    const summary=card.querySelector('.notification-copy small')!
+    const summary=card.querySelector('.event-copy .event-body')!
     expect(summary.textContent).toBe('Проверить доступ.')
-    card.querySelector<HTMLButtonElement>('button.notification-summary')!.click()
+    card.querySelector<HTMLButtonElement>('button.inbox-event')!.click()
     await settle()
     const details=el('notification-details')
     expect(details.textContent).not.toContain('Проверить доступ.')
-    expect(details.querySelectorAll('.notification-details')).toHaveLength(0)
-    expect(details.querySelectorAll('button.notification-back-to-list')).toHaveLength(1)
+    expect(card.querySelectorAll('.event-content')).toHaveLength(1)
+    expect(card.querySelectorAll('footer .return-list')).toHaveLength(1)
     expect(details.querySelectorAll('button[data-testid="notification-open"]')).toHaveLength(1)
-    details.querySelector<HTMLButtonElement>('.notification-back-to-list')!.click()
+    el('notifications-back-to-list').click()
     await settle()
     expect(host.querySelector('[data-testid="notification-details"]')).toBeNull()
-    expect(el('notifications-list').querySelectorAll('li')).toHaveLength(1)
+    expect(el('notifications-list').querySelectorAll('article.event-card')).toHaveLength(1)
   })
   it('returns keyboard focus to the original notification summary after expanding',async()=>{
     await mount()
     const summary=el('notification-'+ID).querySelector<HTMLButtonElement>(
-      '.notification-summary')!
+      '.inbox-event')!
     summary.click()
     await settle()
     el('notifications-back-to-list').click()
     await settle()
     expect(document.activeElement).toBe(summary)
-    expect(el('notifications-list').querySelectorAll('li')).toHaveLength(1)
+    expect(el('notifications-list').querySelectorAll('article.event-card')).toHaveLength(1)
   })
   it('focuses Unread tab if marking the expanded event read removes its row',async()=>{
     await mount()
     el('notifications-unread').click()
     await settle()
     const summary=el('notification-'+ID).querySelector<HTMLButtonElement>(
-      '.notification-summary')!
+      '.inbox-event')!
     summary.click()
     await settle()
     expect(el('notification-details')).not.toBeNull()
@@ -244,7 +243,7 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
     el('notification-'+ID).querySelector('button')!.click()
     await settle()
     const details=el('notification-details')
-    expect(details.textContent).toContain('дополнительных действий нет')
+    expect(details.textContent).toContain('нет дополнительных действий')
     expect(details.textContent).not.toContain('Проверить доступ.')
     expect(details.querySelector('[data-testid="notification-open"]')).toBeNull()
   })
@@ -425,15 +424,17 @@ describe('Notifications 1.5 encrypted inbox UI',()=>{
       {...mocks.rows[0]!,id:'66666666-6666-4666-8666-666666666666',
         kind:'team-invite'},
     ]
+    const now=new Date(),minute=now.getHours()*60+now.getMinutes()
     mocks.preferences.mockResolvedValueOnce({
       version:3,invitations:true,deadlines:true,expiry:true,
-      newFiles:true,reviews:true,backups:true,subscription:true,badges:true,quietEnabled:true,quietStart:0,quietEnd:1439,
+      newFiles:true,reviews:true,backups:true,subscription:true,badges:true,quietEnabled:true,
+      quietStart:(minute+1430)%1440,quietEnd:(minute+10)%1440,
     })
     await mount()
-    expect(host.querySelectorAll('.notification-dot')).toHaveLength(2)
-    // The security dot is always visible; ordinary dots follow local clock.
-    expect(host.querySelector('.notification-dot.isread')).not.toBeNull()
-    expect(host.querySelectorAll('.notification-dot.isread').length).toBeLessThanOrEqual(1)
+    const unread=el('notifications-list').querySelectorAll('article.is-unread')
+    expect(unread).toHaveLength(2)
+    expect(el('notification-'+ID).classList.contains('show-unread-dot')).toBe(true)
+    expect(el('notification-66666666-6666-4666-8666-666666666666').classList.contains('show-unread-dot')).toBe(false)
   })
   it('opens a real notification display settings route',async()=>{
     await mount()

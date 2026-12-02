@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest'
 import {
   emptyWorkspace,addFolder,renameFolder,moveFolder,moveFile,
-  removeEmptyFolder,folderChildren,folderPath,validateWorkspace,moveFiles,
+  removeEmptyFolder,removeFolderTree,folderTree,folderChildren,folderPath,validateWorkspace,moveFiles,
 } from './folders'
 const a='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const b='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -48,6 +48,25 @@ describe('P2 encrypted user folders domain',()=>{
     const removed=removeEmptyFolder(s,b)
     expect(Object.keys(removed.folders)).toEqual([a])
     expect(removeEmptyFolder(removed,a).folders).toEqual({})
+  })
+  it('removes a confirmed subtree and its placements while preserving the parent',()=>{
+    const parent=addFolder(emptyWorkspace(),'Parent',null,a,1)
+    const middle=addFolder(parent,'Middle',a,b,2)
+    const workspace=moveFile(addFolder(middle,'Child',b,c,3),file,b)
+    const tree=folderTree(workspace,b)
+    expect(tree.fileKeys).toEqual([file])
+    const updated=removeFolderTree(workspace,b,tree)
+    expect(Object.keys(updated.folders)).toEqual([a])
+    expect(updated.placements[file]).toBeUndefined()
+    expect(workspace.placements[file]).toBe(b)
+    expect(()=>removeFolderTree(workspace,b,{...tree,parentId:null})).toThrow('browser.folder_contents_changed')
+  })
+  it('keeps a new descendant outside a previously confirmed removal',()=>{
+    const parent=addFolder(emptyWorkspace(),'Parent',null,a,1)
+    const child=addFolder(parent,'Child',a,b,2)
+    const workspace=addFolder(child,'new',b,c,3)
+    expect(()=>removeFolderTree(workspace,a,folderTree(child,a))).toThrow('browser.folder_contents_changed')
+    expect(workspace.folders[b]?.parentId).toBe(a)
   })
   it('moves a selected batch atomically and rejects duplicates or forged IDs',()=>{
     const s=addFolder(emptyWorkspace(),'Folders',null,a,1)

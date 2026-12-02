@@ -33,10 +33,12 @@ Route::prefix('notifications/v1')->middleware('throttle:pb3-notifications')->gro
     Route::get('/events/{eventId}/target',[\App\Http\Controllers\NotificationEventsController::class,'target'])->whereUuid('eventId');
     Route::post('/ack',[\App\Http\Controllers\NotificationEventsController::class,'acknowledge']);
 });
-// Distinct safe, encrypted personal-photo publication, not original media grants.
+// Safe encrypted photo publication with signed field policies and explicit grants.
 Route::prefix('public-cards/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::post('/reserve',[\App\Http\Controllers\PublicCardController::class,'reserve']);
     Route::get('/source/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'sourceInfo'])->whereUuid('id');
+    Route::get('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'showPolicy'])->whereUuid('id');
+    Route::post('/policy/{kind}/{id}',[\App\Http\Controllers\PublicCardController::class,'savePolicy'])->whereUuid('id');
     Route::get('/owned/{id}',[\App\Http\Controllers\PublicCardController::class,'showOwned'])->whereUuid('id');
     Route::put('/owned/{id}/payload',[\App\Http\Controllers\PublicCardController::class,'upload'])->whereUuid('id');
     Route::post('/owned/{id}/revoke',[\App\Http\Controllers\PublicCardController::class,'revoke'])->whereUuid('id');
@@ -72,6 +74,7 @@ Route::prefix('identity/v2')->middleware('throttle:pb3-identity')->group(functio
 });
 
 Route::prefix('photos/v1')->middleware('throttle:pb3-photos')->group(function(){
+    Route::match(['GET','POST'],'/{id}/details',[\App\Http\Controllers\PrivateContentRevisionController::class,'photo'])->whereUuid('id');
     Route::get('/',[PhotoSyncController::class,'index']);
     Route::post('/reserve',[PhotoSyncController::class,'reserve']);
     Route::put('/{photoId}/objects/{assetId}',[PhotoSyncController::class,'upload'])
@@ -165,6 +168,8 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
 
 Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(function(){
     Route::get('/',[AssignmentV1Controller::class,'index']);
+    Route::get('/{assignmentId}/editor',[AssignmentV1Controller::class,'editor'])
+        ->whereUuid('assignmentId')->name('assignments.editor');
     Route::get('/usage',[AssignmentV1Controller::class,'usage']);
     Route::post('/',[AssignmentV1Controller::class,'create']);
     Route::get('/invites/received',[AssignmentV1Controller::class,'inbox']);
@@ -195,6 +200,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
 
 // P1-27: account-signed, encrypted team create/owner list. No implicit DEK grants.
 Route::prefix('teams/v1')->middleware('throttle:pb3-teams')->group(function(){
+    Route::match(['GET','POST'],'/{id}/profile-revision',[\App\Http\Controllers\PrivateContentRevisionController::class,'team'])->whereUuid('id');
     Route::get('/',[TeamV1Controller::class,'index']);
     Route::post('/',[TeamV1Controller::class,'create']);
     Route::get('/{teamId}',[TeamV1Controller::class,'show'])->whereUuid('teamId');
@@ -265,6 +271,10 @@ Route::prefix('browser/v1/archive')->middleware('throttle:pb3-media')->group(fun
     Route::get('/',[BrowserArchiveController::class,'index']);
     Route::post('/actions',[BrowserArchiveController::class,'mutate']);
     Route::post('/inspect',[BrowserArchiveController::class,'inspect']);
+    Route::get('/target/{kind}/{assetId}',[BrowserArchiveController::class,'target'])
+        ->whereIn('kind',['photo','media'])->whereUuid('assetId');
+    Route::post('/{entryId}/cleanup',[BrowserArchiveController::class,'retryCleanup'])
+        ->whereUuid('entryId');
     Route::get('/preferences',[BrowserArchivePreferencesController::class,'show']);
     Route::post('/preferences',[BrowserArchivePreferencesController::class,'update']);
 });

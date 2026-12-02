@@ -4,9 +4,9 @@ import type {Session} from '../../identity/application/session'
 import {b64,unb64} from '../../identity/infrastructure/crypto'
 import {
   emptyWorkspace,validateWorkspace,addFolder,renameFolder,
-  moveFolder,moveFile,moveFiles,removeEmptyFolder,
+  moveFolder,moveFile,moveFiles,removeFolderTree,
 } from '../domain/folders'
-import type {FolderWorkspace} from '../domain/folders'
+import type {FolderTree,FolderWorkspace} from '../domain/folders'
 
 type SealedWorkspace={
   key:string;version:1;revision:number;iv:string;ciphertext:string
@@ -96,7 +96,7 @@ type Change={kind:'add';name:string;parentId:string|null;id:string;at:number}
   |{kind:'move-folder';id:string;parentId:string|null}
   |{kind:'move-file';key:string;folderId:string|null}
   |{kind:'move-files';keys:string[];folderId:string|null}
-  |{kind:'remove-empty';id:string}
+  |{kind:'remove-folder';id:string;tree:FolderTree}
 function apply(s:FolderWorkspace,change:Change):FolderWorkspace{
   switch(change.kind){
     case 'add':return addFolder(s,change.name,change.parentId,change.id,change.at)
@@ -104,7 +104,7 @@ function apply(s:FolderWorkspace,change:Change):FolderWorkspace{
     case 'move-folder':return moveFolder(s,change.id,change.parentId)
     case 'move-file':return moveFile(s,change.key,change.folderId)
     case 'move-files':return moveFiles(s,change.keys,change.folderId)
-    case 'remove-empty':return removeEmptyFolder(s,change.id)
+    case 'remove-folder':return removeFolderTree(s,change.id,change.tree)
   }
 }
 async function commit(s:Session,change:Change):Promise<FolderWorkspace>{

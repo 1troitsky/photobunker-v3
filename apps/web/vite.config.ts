@@ -43,7 +43,10 @@ export default defineConfig(({ mode }) => {
           scope: '/',
           theme_color: configuredBrand.themeColor,
           background_color: '#121212',
-          icons: [
+          icons: configuredBrand.iconUrl === '/favicon/favicon.svg' ? [
+            { src: '/favicon/web-app-manifest-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+            { src: '/favicon/web-app-manifest-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          ] : [
             { src: configuredBrand.iconUrl, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
           ],
         },

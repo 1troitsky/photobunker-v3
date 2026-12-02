@@ -25,6 +25,7 @@ final class TeamV1Controller extends Controller
             'state'=>$row->state,
             'contract'=>$row->contract_json,
             'signature'=>$row->owner_signature,
+            'profileRevisionHash'=>DB::table('team_profile_revisions_v1')->where('team_id',$row->id)->value('contract_hash'),
             'memberCount'=>(int)$row->member_count,
             'membershipRevision'=>(int)$row->membership_revision,
             'keyEpoch'=>(int)$row->key_epoch,

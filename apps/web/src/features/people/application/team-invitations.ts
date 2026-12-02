@@ -1,3 +1,4 @@
+import {readTeamMemberContent,type SignedRevision} from '../../local-storage/application/private-content-revision'
 import Dexie, { type Table } from 'dexie'
 import { activeSession, requireSession } from '../../identity/application/session'
 import type { Session } from '../../identity/application/session'
@@ -780,6 +781,7 @@ export async function openJoinedTeam(invite:TeamInvitation):Promise<JoinedTeam>{
     contract:string;signature:string
     effectiveRole:TeamRole
     latestRoleEvent:{contract:string;signature:string}|null
+    profileRevision?:SignedRevision|null
     invite:{inviteId:string;contract:string;signature:string;contractHash:string;role:string}
   }=await jsonApi('/teams/v1/'+encodeURIComponent(c.teamId)+'/member')
   same(s)
@@ -808,6 +810,7 @@ export async function openJoinedTeam(invite:TeamInvitation):Promise<JoinedTeam>{
     additionalData:enc.encode(grantInfo(c)),tagLength:128,
   },wrapping,unb64(c.envelope.ciphertext,48)))
   let plain:ArrayBuffer
+  let edited:{name:string;description:string}|undefined
   try{
     if(raw.length!==32)throw Error('teams.invalid_member_dek')
     const dek=await crypto.subtle.importKey('raw',raw,
@@ -817,9 +820,11 @@ export async function openJoinedTeam(invite:TeamInvitation):Promise<JoinedTeam>{
       additionalData:enc.encode(profileAAD+c.ownerAccountId+'\n'+c.teamId),
       tagLength:128,
     },dek,unb64(root.privateEnvelope.ciphertext))
+    edited=await readTeamMemberContent(response.profileRevision,c.teamId,c.ownerAccountId,
+      c.teamContractHash,pin.accountSpki,1,dek)
   }finally{raw.fill(0)}
   let data:{name:string;description:string}
-  try{data=JSON.parse(dec.decode(plain)) as typeof data}
+  try{data=edited??JSON.parse(dec.decode(plain)) as typeof data}
   catch{throw Error('teams.member_profile_invalid')}
   if(!data||typeof data.name!=='string'
     ||typeof data.description!=='string'

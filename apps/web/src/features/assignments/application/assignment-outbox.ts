@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { shallowRef } from 'vue'
 import {mixedCreationStage,validMixedCreationIntent} from '../domain/mixed-creation'
 import type {MixedCreationIntent,MixedCreationStage} from '../domain/mixed-creation'
 import { activeSession, requireSession } from '../../identity/application/session'
@@ -8,6 +9,7 @@ import { pinnedPeer } from '../../sharing/key-directory'
 import { listOutgoingGrants } from '../../sharing/grant-flow'
 import { listOutgoingMediaGrants,parseMediaGrantContract } from '../../media/application/media-grants'
 import { listLocalMedia } from '../../media/application/media-outbox'
+import { listLocalTeams } from '../../people/application/team-book'
 import type { MediaCaptureIntent } from '../../media/application/media-outbox'
 import { sealAssignment, resealOwnerAssignment, openOwnerAssignment, wrapAssignmentForRecipient, validatePrivateAssignment, upgradePrivateAssignment } from '../infrastructure/assignment-crypto'
 import type { AssignmentEnvelope, AssignmentInviteEnvelope, PrivateAssignment } from '../infrastructure/assignment-crypto'
@@ -28,7 +30,14 @@ export type {AssignmentMonthlyUsage} from './monthly-usage'
 import type {AssignmentRemovalNotice,CheckedAssignmentRemovalNotice} from './verify-removal-notice'
 import type { AdvancedRules } from '../domain/advanced-rules'
 
-export type AssignmentOperationKind='create'|'invite'|'accept'|'remove-member'|'submit'|'media-submit'|'state'|'policy'|'private'|'schedule'|'retention'
+import {
+  PUBLIC_POLICY_DOMAIN,ZERO_POLICY_HASH,publicPolicyPath,requestPublicPolicy,verifyPublicPolicy,
+} from '../../media/application/public-card-policy'
+import type {
+  PublicPolicyDraft,PublicPolicyKind,PublicPolicyContract,PublicPolicyReceipt,PublicationSource,
+} from '../../media/application/public-card-policy'
+
+export type AssignmentOperationKind='create'|'invite'|'accept'|'remove-member'|'submit'|'media-submit'|'state'|'policy'|'private'|'schedule'|'retention'|'public-card-policy'
 export type AssignmentOperationState='queued'|'retry'|'sent'|'conflict'
 
 export interface AssignmentOperation {
@@ -42,6 +51,7 @@ export interface AssignmentOperation {
   createdAt:number
   lastError?:string
   prerequisiteGrantId?:string
+  prerequisiteOperationId?:string
 }
 export interface LocalAssignment {
   id:string
@@ -725,6 +735,8 @@ class AssignmentDB extends Dexie {
   capturePolicies!:Table<CachedCapturePolicy,string>
   privateSummaries!:Table<CachedPrivateAssignment,string>
   revocations!:Table<CachedVerifiedRemoval,string>
+  publicPolicies!:Table<{key:string;receipt:PublicPolicyReceipt|null},string>
+  publicSources!:Table<{key:string;scope:PublicationSource},string>
   constructor(){
     super('pb3-assignment-operation-outbox-v1')
     this.version(1).stores({
@@ -753,6 +765,7 @@ class AssignmentDB extends Dexie {
       privateSummaries:'&key, accountId, assignmentId',
       revocations:'&key, accountId, assignmentId',
     })
+    this.version(5).stores({publicPolicies:'&key',publicSources:'&key'})
   }
 }
 const db=new AssignmentDB()
@@ -773,6 +786,7 @@ function domain(kind:AssignmentOperationKind):string{
     private:'pb3.assignment-private.v2\n',
     schedule:'pb3.assignment-schedule.v1\n',
     retention:'pb3.assignment-retention.v1\n',
+    'public-card-policy':PUBLIC_POLICY_DOMAIN,
   }
   return signedDomains[kind]
 }
@@ -795,7 +809,12 @@ async function signedOperation(
   requirementGrantId?:string,
 ):Promise<AssignmentOperation>{
   const s=requireSession()
-  const contract=JSON.stringify(payload)
+  const json=JSON.stringify(payload)
+  // AssignmentContract::signed checks PHP json_encode bytes. Policy v6
+  // includes category/tag labels, so match its Unicode escaping before signing.
+  const contract=kind==='policy'&&payload.version===6
+    ?json.replace(/[\u007f-\uffff]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'))
+    :json
   const signingDomain=kind==='media-submit'
     ?mediaSubmissionSigningDomain(payload.version)
     :kind==='policy'&&payload.version===6
@@ -822,12 +841,27 @@ async function persist(op:AssignmentOperation):Promise<void>{
   void flushAssignmentOutbox()
 }
 
+async function requireAssignableTeam(teamId:string):Promise<void>{
+  if(!(await listLocalTeams()).some(team=>team.teamId===teamId&&team.delivery!=='conflict'))
+    throw Error('Выберите доступную команду.')
+}
+
 export async function queueAssignmentCreation(input:{
   title:string;instructions:string;photoGoal:number|null;endsAt?:number|null
   photoInstructions?:string;videoInstructions?:string;audioInstructions?:string
+  teamId?:string
   mixedCreation?:MixedCreationIntent
+  initialSchedule?:AssignmentSchedule
+  initialRetention?:AssignmentRetention
+  initialPublicPolicy?:PublicPolicyDraft
+  initialPolicy?:MixedCreationIntent&CaptureRequirements&{
+    photoAdvanced:AdvancedRules
+    videoRequirements?:CaptureRequirements;audioRequirements?:CaptureRequirements
+    videoAdvanced?:AdvancedRules;audioAdvanced?:AdvancedRules
+  }
 }):Promise<string>{
   const s=requireSession()
+  if(input.teamId)await requireAssignableTeam(input.teamId)
   // Freeze what the user explicitly chose *before* asynchronous encryption.
   const intent=input.mixedCreation?{
     allowedMedia:[...input.mixedCreation.allowedMedia],
@@ -839,12 +873,34 @@ export async function queueAssignmentCreation(input:{
   if(input.photoGoal!==null&&(!Number.isInteger(input.photoGoal)
     ||input.photoGoal<1||input.photoGoal>9999))throw Error('assignment.invalid_goal')
   const id=crypto.randomUUID(),operationId=crypto.randomUUID()
-  const startsAt=Date.now(),endsAt=input.endsAt??null
-  const data:PrivateAssignment=input.photoInstructions===undefined
-    ?{version:1,title:input.title.trim(),instructions:input.instructions}
-    :{version:2,title:input.title.trim(),instructions:input.instructions,
-      photoInstructions:input.photoInstructions,videoInstructions:input.videoInstructions??'',
-      audioInstructions:input.audioInstructions??''}
+  const startsAt=Date.now(),endsAt=input.initialSchedule?null:input.endsAt??null
+  const schedule=input.initialSchedule,retention=input.initialRetention,policy=input.initialPolicy
+  if(schedule&&!validAssignmentSchedule(schedule))throw Error('assignment.invalid_schedule')
+  if(retention&&!validAssignmentRetention(retention))throw Error('assignment.invalid_retention')
+  const scheduleEnd=schedule?schedule.endsAt:endsAt
+  if(retention&&[retention.filesAccessUntil,retention.assignmentAccessUntil].some(date=>
+    date!==null&&(date<=startsAt||(scheduleEnd!==null&&date<scheduleEnd))))
+    throw Error('assignment.retention_deadline_not_allowed')
+  if(policy&&(intent||!validCaptureRequirements({
+    requiredCategory:policy.requiredCategory,
+    descriptionMinLength:policy.descriptionMinLength,
+    requiredGps:policy.requiredGps,
+  })
+    ||(policy.videoRequirements&&!validCaptureRequirements(policy.videoRequirements))
+    ||(policy.audioRequirements&&!validCaptureRequirements(policy.audioRequirements))
+    ||!validAllowedMedia(policy.allowedMedia)
+    ||!progressGoal(policy.videoGoal,999)||!progressGoal(policy.audioGoal,999)
+    ||(policy.videoGoal!==null&&!policy.allowedMedia.includes('video'))
+    ||(policy.audioGoal!==null&&!policy.allowedMedia.includes('audio'))))
+    throw Error('assignment.invalid_capture_requirements')
+  const text={title:input.title.trim(),instructions:input.instructions}
+  const media={
+    photoInstructions:input.photoInstructions??'',videoInstructions:input.videoInstructions??'',
+    audioInstructions:input.audioInstructions??'',
+  }
+  const data:PrivateAssignment=input.teamId
+    ?{version:3,...text,...media,teamId:input.teamId}
+    :input.photoInstructions===undefined?{version:1,...text}:{version:2,...text,...media}
   const privateEnvelope=await sealAssignment(s.pkg,id,data)
   const payload={
     version:1,assignmentId:id,operationId,ownerAccountId:s.accountId,
@@ -853,12 +909,55 @@ export async function queueAssignmentCreation(input:{
     allowedMedia:['photo'],privateEnvelope,
   }
   const op=await signedOperation('create','/assignments/v1',payload)
+  const operations=[op]
+  const rootPolicyHash=hex(await digest(new TextEncoder().encode(op.contract)))
+  const addInitial=async(kind:'policy'|'schedule'|'retention',version:number,contract:Record<string,unknown>)=>{
+    const next=await signedOperation(kind,'/assignments/v1/'+id+'/'+kind,{
+      version,operationId:crypto.randomUUID(),assignmentId:id,ownerAccountId:s.accountId,
+      rootPolicyHash,...contract,
+    })
+    next.prerequisiteOperationId=operations[operations.length-1]!.id
+    next.createdAt=op.createdAt+operations.length
+    operations.push(next)
+  }
+  // Install capture requirements before exposing the configured time window.
+  if(policy){
+    await addInitial('policy',6,{
+      previousPolicyHash:rootPolicyHash,fromPolicyRevision:1,toPolicyRevision:2,
+      photoGoal:input.photoGoal,allowedMedia:policy.allowedMedia,
+      requiredCategory:policy.requiredCategory,descriptionMinLength:policy.descriptionMinLength,
+      requiredGps:policy.requiredGps,videoGoal:policy.videoGoal,audioGoal:policy.audioGoal,
+      videoRequirements:policy.videoRequirements??NO_CAPTURE_REQUIREMENTS,
+      audioRequirements:policy.audioRequirements??NO_CAPTURE_REQUIREMENTS,
+      photoAdvanced:normalizeAdvancedRules(policy.photoAdvanced),
+      videoAdvanced:normalizeAdvancedRules(policy.videoAdvanced??EMPTY_ADVANCED_RULES),
+      audioAdvanced:normalizeAdvancedRules(policy.audioAdvanced??EMPTY_ADVANCED_RULES),
+    })
+  }
+  if(schedule&&(schedule.startsAt!==startsAt||schedule.endsAt!==endsAt||!schedule.blockBeforeStart))
+    await addInitial('schedule',1,{
+      previousScheduleHash:rootPolicyHash,fromScheduleRevision:1,toScheduleRevision:2,
+      startsAt:schedule.startsAt,endsAt:schedule.endsAt,
+      blockBeforeStart:schedule.blockBeforeStart,blockAfterEnd:schedule.blockAfterEnd,
+    })
+  if(retention&&(retention.filesAccessUntil!==null||retention.assignmentAccessUntil!==null))
+    await addInitial('retention',1,{
+      previousRetentionHash:rootPolicyHash,fromRetentionRevision:1,toRetentionRevision:2,
+      filesAccessUntil:retention.filesAccessUntil,assignmentAccessUntil:retention.assignmentAccessUntil,
+      deleteOriginals:false,
+    })
+  if(input.initialPublicPolicy){
+    const next=await signedPublicPolicy('assignment',id,input.initialPublicPolicy)
+    next.prerequisiteOperationId=operations[operations.length-1]!.id
+    next.createdAt=op.createdAt+operations.length
+    operations.push(next)
+  }
   // Account-sign the durable public *intent* against this exact immutable
   // root contract. Without this, tampering with IndexedDB could make the
   // unlocked client sign an unrequested video/audio policy after reconnect.
   const mixedContract=intent?JSON.stringify({
     version:1,assignmentId:id,ownerAccountId:s.accountId,
-    rootHash:hex(await digest(new TextEncoder().encode(op.contract))),
+    rootHash:rootPolicyHash,
     allowedMedia:intent.allowedMedia,
     videoGoal:intent.videoGoal,audioGoal:intent.audioGoal,
   }):undefined
@@ -871,15 +970,72 @@ export async function queueAssignmentCreation(input:{
     await db.assignments.put({
       id,ownerAccountId:s.accountId,createdAt:startsAt,
       state:'queued',privateEnvelope,photoGoal:input.photoGoal,
-      startsAt,endsAt,
+      startsAt:schedule?.startsAt??startsAt,endsAt:scheduleEnd,
       ...(intent?{mixedCreation:intent,
         mixedCreationContract:mixedContract,
         mixedCreationSignature:mixedSignature}:{}),
     })
-    await db.operations.put(op)
+    await db.operations.bulkPut(operations)
   })
   void flushAssignmentOutbox()
   return id
+}
+
+async function signedPublicPolicy(kind:PublicPolicyKind,id:string,draft:PublicPolicyDraft,
+  revision=0,previousHash=ZERO_POLICY_HASH):Promise<AssignmentOperation>{
+  return signedOperation('public-card-policy',publicPolicyPath(kind,id),{
+    version:1,kind,subjectId:id,accountId:requireSession().accountId,
+    revision:revision+1,previousHash,enabled:draft.enabled,fields:{...draft.fields},
+  })
+}
+async function localPublicPolicy(kind:PublicPolicyKind,id:string){
+  const s=requireSession()
+  const path=publicPolicyPath(kind,id)
+  const ops=await db.operations.where('accountId').equals(s.accountId).sortBy('createdAt')
+  assertSame(s)
+  return ops.reverse().find(op=>op.kind==='public-card-policy'&&op.path===path&&op.state!=='conflict')
+}
+export async function readPublicPolicyDraft(kind:PublicPolicyKind,id:string):Promise<{
+  contract:PublicPolicyContract|null;pending:boolean;hash:string
+}>{
+  const s=requireSession()
+  const local=await localPublicPolicy(kind,id)
+  if(local&&(local.state!=='sent'||!s.online||!navigator.onLine)){
+    const contract=await verifyPublicPolicy(local,kind,id)
+    assertSame(s)
+    return {contract,pending:local.state!=='sent',hash:hex(await digest(new TextEncoder().encode(local.contract)))}
+  }
+  const key=s.accountId+publicPolicyPath(kind,id)
+  const online=s.online&&navigator.onLine
+  const policy=online?(await requestPublicPolicy(kind,id)).policy:(await db.publicPolicies.get(key))?.receipt
+  const contract=policy?await verifyPublicPolicy(policy,kind,id):null
+  const hash=policy?hex(await digest(new TextEncoder().encode(policy.contract))):ZERO_POLICY_HASH
+  assertSame(s)
+  if(policy&&hash!==policy.hash)throw Error('public_card.invalid_policy')
+  if(online)await db.publicPolicies.put({key,receipt:policy??null})
+  return {contract,pending:false,hash}
+}
+export async function cachedPublicSource(kind:'photo'|'media',id:string,scope?:PublicationSource){
+  const s=requireSession()
+  const key=s.accountId+publicPolicyPath(kind,id)
+  if(scope)await db.publicSources.put({key,scope})
+  const row=scope??(await db.publicSources.get(key))?.scope
+  assertSame(s)
+  return row&&row.expiresAt>Date.now()?row:undefined
+}
+export async function queuePublicPolicy(kind:PublicPolicyKind,id:string,draft:PublicPolicyDraft,
+  revision:number,previousHash:string):Promise<string>{
+  const s=requireSession()
+  const op=await signedPublicPolicy(kind,id,draft,revision,previousHash)
+  assertSame(s)
+  await db.transaction('rw',db.operations,async()=>{
+    const ops=await db.operations.where('accountId').equals(s.accountId).toArray()
+    if(ops.some(row=>row.path===op.path&&(row.state==='queued'||row.state==='retry')))
+      throw Error('public_card.policy_pending')
+    await db.operations.add(op)
+  })
+  void flushAssignmentOutbox()
+  return op.id
 }
 
 export async function listLocalAssignmentDrafts():Promise<LocalAssignment[]> {
@@ -1146,31 +1302,51 @@ export async function listServerAssignmentUsage():Promise<import('./monthly-usag
   return parseAssignmentMonthlyUsage(value)
 }
 
+// Reuse verified ancestry only inside this unlocked session. Every fresh
+// listing still verifies its signatures and rejects revision rollback.
+const verifiedHistoryBySession=new WeakMap<ReturnType<typeof requireSession>,Map<string,AssignmentListing>>()
 export async function listServerAssignments(after?:string):Promise<{
+  items:AssignmentListing[];nextCursor:string|null
+}>{
+  const q=after?'?after='+encodeURIComponent(after):''
+  return readAssignmentListings('/assignments/v1'+q)
+}
+export async function getServerAssignmentForEdit(id:string):Promise<AssignmentListing>{
+  const {items}=await readAssignmentListings('/assignments/v1/'+encodeURIComponent(id)+'/editor',id)
+  return items[0]!
+}
+async function readAssignmentListings(path:string,editorId?:string):Promise<{
   items:AssignmentListing[];nextCursor:string|null
 }>{
   const s=requireSession()
   if(!s.online)throw new Error('assignment.offline')
-  const q=after?'?after='+encodeURIComponent(after):''
-  const result=await jsonApi<{items:AssignmentListing[];nextCursor:string|null}>(
-    '/assignments/v1'+q)
+  const result=await jsonApi<{items:AssignmentListing[];nextCursor:string|null}>(path)
   assertSame(s)
+  if(editorId!==undefined&&(result.items.length!==1||result.items[0]?.assignmentId!==editorId
+    ||result.items[0]?.ownerAccountId!==s.accountId))
+    throw Error('assignment.editor_snapshot_mismatch')
+  let checked=verifiedHistoryBySession.get(s)
+  if(!checked){checked=new Map();verifiedHistoryBySession.set(s,checked)}
   for(const item of result.items){
     await verifySignedAssignmentPolicy(item)
-    if((item.privateRevision??1)>1){
+    const previous=checked.get(item.assignmentId)
+    assertSignedPolicyProgress(previous,item)
+    const privateChanged=(item.privateRevision??1)>1&&item.privateRevision!==previous?.privateRevision
+    const scheduleChanged=(item.scheduleRevision??1)>1&&item.scheduleRevision!==previous?.scheduleRevision
+    const retentionChanged=(item.retentionRevision??1)>1&&item.retentionRevision!==previous?.retentionRevision
+    if(privateChanged||scheduleChanged||retentionChanged){
       const trustedSpki=item.ownerAccountId===s.accountId
         ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyPrivateHistory(item,trustedSpki)
+      if(privateChanged)await verifyPrivateHistory(item,trustedSpki)
+      if(scheduleChanged)await verifyScheduleHistory(item,trustedSpki)
+      if(retentionChanged)await verifyRetentionHistory(item,trustedSpki)
     }
-    if((item.scheduleRevision??1)>1){
-      const trustedSpki=item.ownerAccountId===s.accountId
-        ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyScheduleHistory(item,trustedSpki)
-    }
-    if((item.retentionRevision??1)>1){
-      const trustedSpki=item.ownerAccountId===s.accountId
-        ?s.pkg.accountSpki:(await pinnedPeer(item.ownerAccountId)).accountSpki
-      await verifyRetentionHistory(item,trustedSpki)
+    assertSignedPolicyProgress(checked.get(item.assignmentId),item)
+    checked.delete(item.assignmentId)
+    checked.set(item.assignmentId,{...item,privateEnvelope:structuredClone(item.privateEnvelope)})
+    if(checked.size>128){
+      const oldest=checked.keys().next().value
+      if(oldest!==undefined)checked.delete(oldest)
     }
   }
   assertSame(s)
@@ -1259,6 +1435,16 @@ export async function listCachedAssignmentSnapshots():Promise<AssignmentListing[
   assertSame(s)
   // These are historical signed snapshots, NOT fresh server ACL or receipts.
   return verified
+}
+
+export async function getCachedAssignmentForEdit(id:string):Promise<AssignmentListing|undefined>{
+  const s=requireSession()
+  const key=s.accountId+'/'+id
+  const [row,removed]=await Promise.all([db.capturePolicies.get(key),db.revocations.get(key)])
+  assertSame(s)
+  if(removed||row?.listing.ownerAccountId!==s.accountId)return
+  await verifySignedAssignmentPolicy(row.listing,true)
+  if(assignmentOpenAt(row.listing,Date.now()))return row.listing
 }
 
 export async function listVerifiedCapturePolicies():Promise<AssignmentListing[]>{
@@ -1521,12 +1707,11 @@ export async function queueAssignmentPrivateTextChange(
     throw Error('assignment.private_edit_pending')
   const old=await openOwnerAssignment(session.pkg,assignmentId,
     listing.privateEnvelope,effectiveAssignmentEnvelope(listing))
-  // A v1 client must never silently discard newer encrypted media instructions.
-  if(old.version===2&&next.version!==2)
+  if(old.version>next.version)
     throw Error('assignment.private_text_downgrade')
-  const validated:PrivateAssignment=next.version===2
-    ?{...upgradePrivateAssignment(next),title:next.title.trim()}
-    :{version:1,title:next.title.trim(),instructions:next.instructions}
+  if(next.version===3&&next.teamId&&next.teamId!==(old.version===3?old.teamId:null))
+    await requireAssignableTeam(next.teamId)
+  const validated:PrivateAssignment={...next,title:next.title.trim()}
   validatePrivateAssignment(validated)
   if(JSON.stringify(upgradePrivateAssignment(old))
     ===JSON.stringify(upgradePrivateAssignment(validated)))
@@ -2362,6 +2547,7 @@ async function advanceMixedCreations():Promise<void>{
 
 let running:Promise<void>|null=null
 let rerun=false
+export const assignmentCreationStatusVersion=shallowRef(0)
 export function flushAssignmentOutbox():Promise<void>{
   if(running){rerun=true;return running}
   running=(async()=>{
@@ -2379,8 +2565,20 @@ async function flushPass():Promise<void>{
   const s=activeSession.value
   if(!s?.online||!navigator.onLine)return
   const ops=await db.operations.where('accountId').equals(s.accountId).sortBy('createdAt')
+  const prerequisites=new Set(ops.map(op=>op.prerequisiteOperationId))
   for(const op of ops.filter(p=>p.state==='queued'||p.state==='retry')){
     if(activeSession.value!==s)return
+    const creation=op.kind==='create'||op.prerequisiteOperationId!==undefined
+    const assignmentId=creation?(op.kind==='public-card-policy'
+      ?(JSON.parse(op.contract) as PublicPolicyContract).subjectId
+      :(JSON.parse(op.contract) as {assignmentId:string}).assignmentId):null
+    if(op.prerequisiteOperationId){
+      const preceding=await db.operations.get(op.prerequisiteOperationId)
+      if(preceding?.state==='conflict'){
+        await db.operations.update(op.id,{state:'conflict',lastError:'assignment.creation_prerequisite_rejected'})
+      }
+      if(preceding?.state!=='sent')continue
+    }
     if(op.prerequisiteGrantId){
       const shared=op.kind==='media-submit'
         ?(await listOutgoingMediaGrants()).find(g=>g.id===op.prerequisiteGrantId)
@@ -2388,13 +2586,18 @@ async function flushPass():Promise<void>{
       if(!shared || shared.state!=='sent')continue
     }
     try{
-      await jsonApi(op.path,'POST',{contract:op.contract,signature:op.signature})
+      const reply=await jsonApi<{hash?:string;revision?:number}>(op.path,'POST',{contract:op.contract,signature:op.signature})
+      if(op.kind==='public-card-policy'&&(reply.hash!==hex(await digest(new TextEncoder().encode(op.contract)))
+        ||reply.revision!==(JSON.parse(op.contract) as PublicPolicyContract).revision))
+        throw Error('public_card.invalid_policy')
       assertSame(s)
-      await db.operations.update(op.id,{state:'sent',lastError:undefined})
-      if(op.kind==='create'){
-        const c=JSON.parse(op.contract) as {assignmentId:string}
-        await db.assignments.update(c.assignmentId,{state:'sent'})
-      }
+      if(assignmentId&&!prerequisites.has(op.id)){
+        await db.transaction('rw',db.operations,db.assignments,async()=>{
+          await db.operations.update(op.id,{state:'sent',lastError:undefined})
+          await db.assignments.update(assignmentId,{state:'sent'})
+        })
+        assignmentCreationStatusVersion.value++
+      }else await db.operations.update(op.id,{state:'sent',lastError:undefined})
     }catch(e){
       const reason=e instanceof Error?e.message:'assignment.network_error'
       await db.operations.update(op.id,{
@@ -2404,14 +2607,13 @@ async function flushPass():Promise<void>{
         state:/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry',
         lastError:/^api\.http_\d+$/.test(reason)?reason:'assignment.retry_required',
       })
-      if(op.kind==='create'){
-        // An unaccepted signed draft stays encrypted and available locally;
-        // its card must not misleadingly remain "in queue" after a terminal
-        // entitlement/ACL conflict. Never delete the draft on HTTP 403.
-        const c=JSON.parse(op.contract) as {assignmentId:string}
-        await db.assignments.update(c.assignmentId,{
-          state:/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry',
-        })
+      if(assignmentId){
+        const state=/^api\.http_(403|409|410|422)$/.test(reason)?'conflict':'retry'
+        const draft=await db.assignments.get(assignmentId)
+        if(draft&&draft.state!==state){
+          await db.assignments.update(assignmentId,{state})
+          assignmentCreationStatusVersion.value++
+        }
       }
       if(!navigator.onLine)return
     }

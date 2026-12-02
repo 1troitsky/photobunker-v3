@@ -7,7 +7,9 @@ test.use({trace:'off',screenshot:'off',video:'off'})
 test('MVP: encrypted photo assignment, contacts, team invitation and notification delivery',async({browser})=>{
   test.setTimeout(180000)
   const ownerContext=await browser.newContext(),recipientContext=await browser.newContext()
+  const guestContext=await browser.newContext()
   const owner=await ownerContext.newPage(),recipient=await recipientContext.newPage()
+  const guest=await guestContext.newPage()
   async function enroll(page:Page):Promise<string>{
     await page.goto('/welcome/create')
     await page.getByRole('button',{name:'Создать Recovery Key'}).click()
@@ -22,13 +24,15 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
   }
   async function addContact(page:Page,id:string,name:string):Promise<void>{
     await page.goto('/contacts')
+    await page.getByRole('tab',{name:/Контакты \(/}).click()
     await page.getByTestId('contacts-lookup-id').fill(id)
-    await page.getByRole('button',{name:'Проверить ключ',exact:true}).click()
+    await page.getByTestId('contacts-lookup-id').press('Enter')
+    await page.locator('.search-result').getByRole('button',{name:'Добавить в контакты',exact:true}).click()
     await page.getByTestId('contacts-fingerprint-ack').check()
     await page.getByRole('button',{name:'Подтвердить отпечаток',exact:true}).click()
     await expect(page.getByText('Ключ подтверждён на этом устройстве.')).toBeVisible()
     await page.getByTestId('contacts-alias').fill(name)
-    await page.getByRole('button',{name:'Добавить в контакты',exact:true}).click()
+    await page.getByRole('dialog',{name:'Добавить контакт'}).getByRole('button',{name:'Добавить в контакты',exact:true}).click()
     await expect(page.getByTestId('contacts-row-'+id)).toContainText(name)
   }
   try{
@@ -36,7 +40,7 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await addContact(owner,recipientId,'MVP photographer')
     await addContact(recipient,ownerId,'MVP coordinator')
     // Device-local contact settings survive a real page reload.
-    await owner.getByRole('button',{name:'Карточка',exact:true}).click()
+    await owner.getByTestId('contacts-row-'+recipientId).click()
     await owner.getByLabel('Локальное имя', {exact:true}).fill('MVP updated photographer')
     await owner.getByRole('button',{name:'Сохранить имя'}).click()
     await expect(owner.getByText('Локальное имя обновлено.',{exact:true})).toBeVisible()
@@ -44,31 +48,35 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await expect(owner.getByTestId('contacts-row-'+recipientId)).toContainText('MVP updated photographer')
 
     await owner.goto('/assignments')
-    await owner.getByRole('button',{name:'Создать задание',exact:true}).click()
+    await owner.getByRole('button',{name:'Новое задание',exact:true}).click()
     await owner.locator('#assignment-title').fill('MVP photo assignment')
     await owner.locator('#assignment-instructions').fill('Photograph the entrance')
-    await owner.getByRole('button',{name:'Файлы',exact:true}).click()
+    await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
     await owner.locator('#assignment-goal').fill('2')
     await owner.locator('[name="photoShots"]').fill('Front entrance\nSide entrance')
-    await owner.getByRole('button',{name:'Создать зашифрованное задание'}).click()
+    await owner.getByRole('button',{name:'Создать задание',exact:true}).click()
     const card=owner.locator('[data-testid^="assignment-card-"]').filter({hasText:'MVP photo assignment'})
     await expect(card).toBeVisible()
+    await owner.getByRole('button',{name:'Настройки заданий'}).click()
     await owner.getByRole('button',{name:'Синхронизировать',exact:true}).click()
-    await expect(card.getByText('Активно',{exact:true})).toBeVisible()
-    await card.getByRole('button',{name:'Открыть',exact:true}).click()
+    await owner.getByRole('button',{name:'Закрыть',exact:true}).click()
+    await expect(card.getByText('В работе',{exact:true})).toBeVisible()
+    await card.locator('.task-title').click()
     await owner.getByTestId('open-fieldwork-editor').click()
+    await expect(owner).toHaveURL(/\/assignments\/[^/]+\/edit$/)
     const editorPath=new URL(owner.url()).pathname
     await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
     await expect(owner.getByTestId('editor-photo-instructions')).toHaveValue('Front entrance\nSide entrance')
     await owner.reload()
     await owner.getByRole('tab',{name:'Участники',exact:true}).click()
+    await owner.getByRole('button',{name:/Добавить участника/}).click()
     await owner.locator('#editor-recipient-id').fill(recipientId)
     await owner.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
     await owner.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
     await expect(owner.locator('[data-testid^="editor-participant-"]')).toHaveCount(1)
 
     await recipient.goto('/notifications')
-    const assignmentNotice=recipient.locator('.notification-summary').filter({hasText:'Приглашение в задание'})
+    const assignmentNotice=recipient.locator('.inbox-event').filter({hasText:'Приглашение в задание'})
     await expect(assignmentNotice).toBeVisible()
     await assignmentNotice.click()
     await recipient.getByTestId('notification-open').click()
@@ -83,44 +91,130 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await expect(recipient.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await recipient.getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(recipient,'Синхронизировать')
-    await expect(recipient.locator('.photo-row')).toHaveAttribute('data-sync-state','synced')
+    await expect(recipient.locator('[data-testid^="browser-row-photo:"]')).toHaveAttribute('data-sync-state','synced')
+    const rowId=(await recipient.locator('[data-testid^="browser-row-photo:"]').getAttribute('data-testid'))!
+    const photoId=rowId.split(':').at(-1)!
+    const sourcePath='/public-cards/v1/source/photo/'+photoId
+    expect((await recipient.request.get(sourcePath)).status()).toBe(403)
     await recipient.goto('/assignments')
-    await recipientCard.getByRole('button',{name:'Открыть',exact:true}).click()
+    await recipientCard.locator('.task-title').click()
+    await recipient.getByRole('button',{name:'Участники и материалы'}).click()
     await recipient.getByRole('button',{name:'Проверить ключ владельца',exact:true}).click()
     await recipient.getByRole('button',{name:'Отправить в задание',exact:true}).click()
     await expect(recipient.getByText('Зашифрованный grant и отправка задания поставлены в очередь')).toBeVisible()
     await owner.goto('/assignments')
     const received=owner.locator('[data-testid^="assignment-card-"]').filter({hasText:'MVP photo assignment'})
     await expect(received.getByTestId('assignment-media-photo')).toContainText('1 / 2')
-    await received.getByRole('button',{name:'Открыть',exact:true}).click()
+    await received.locator('.task-title').click()
+    await owner.getByRole('button',{name:'Участники и материалы'}).click()
     await owner.getByRole('button',{name:'Просмотр',exact:true}).click()
     await expect(owner.locator('img.decrypted-preview')).toBeVisible()
 
+    async function publishSubmittedPhoto(kind:'photo'|'media',id:string,caption:string):Promise<string>{
+      const path='/public-cards/v1/source/'+kind+'/'+id
+      // An addressed read grant never permits publishing another account's photo.
+      expect((await owner.request.get(path)).status()).toBe(404)
+      const source=await recipient.request.get(path)
+      expect(source.ok()).toBe(true)
+      expect(await source.json()).toMatchObject({
+        submittedPhoto:true,enabled:true,fields:{description:true,gps:false},
+      })
+      await recipient.goto('/browser/file/'+kind+'/'+id)
+      await recipient.getByTestId('viewer-action-publish').click()
+      await expect(recipient.getByTestId('public-card-preview').getByTestId('public-card-image')).toBeVisible()
+      await recipient.getByRole('button',{name:'К публикации',exact:true}).click()
+      await recipient.getByLabel('Публичное описание').fill(caption)
+      const publish=recipient.getByTestId('public-card-publish')
+      await expect(publish).toBeDisabled()
+      await expect(recipient.getByLabel('Разрешить скачивание безопасной копии')).toHaveCount(0)
+      await recipient.getByTestId('public-card-publish-review').check()
+      await publish.click()
+      const link=recipient.getByTestId('public-card-open-link')
+      await expect(link).toBeVisible()
+      const url=(await link.getAttribute('href'))!
+      await guest.goto(url)
+      await expect(guest.getByTestId('public-card-image')).toBeVisible()
+      await expect(guest.getByText(caption)).toBeVisible()
+      await expect(guest.getByRole('button',{name:'Скачать файл'})).toBeDisabled()
+      return url
+    }
+
+    const photoLink=await publishSubmittedPhoto('photo',photoId,'Описание, согласованное автором')
+    await recipient.goto('/browser')
+    await recipient.getByTestId('browser-header-upload').click()
+    const uploader=recipient.getByRole('dialog',{name:'Загрузить файлы'})
+    const jpeg=await recipient.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=canvas.height=32
+      const ctx=canvas.getContext('2d')!
+      ctx.fillStyle='#1ed760'
+      ctx.fillRect(0,0,32,32)
+      return canvas.toDataURL('image/jpeg').split(',')[1]!
+    })
+    await uploader.getByTestId('media-import-file').setInputFiles({
+      name:'Submitted JPEG.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64'),
+    })
+    await expect(uploader).toBeHidden()
+    await recipient.getByTestId('browser-tab-personal').click()
+    const imported=recipient.locator('[data-testid^="browser-row-media:"]').filter({hasText:'Submitted JPEG'})
+    await expect(imported).toHaveAttribute('data-sync-state','synced')
+    const mediaId=(await imported.getAttribute('data-testid'))!.split(':').at(-1)!
+    await recipient.goto('/assignments')
+    await recipientCard.locator('.task-title').click()
+    await recipient.getByRole('button',{name:'Участники и материалы'}).click()
+    await recipient.getByRole('button',{name:'Проверить ключ владельца',exact:true}).click()
+    recipient.once('dialog',dialog=>dialog.accept())
+    await recipient.locator('.photo-row').filter({hasText:mediaId.slice(0,8)})
+      .getByRole('button',{name:'Отправить медиа в задание'}).click()
+    await expect.poll(async()=>{
+      const response=await recipient.request.get('/public-cards/v1/source/media/'+mediaId)
+      return response.ok()&&(await response.json()).submittedPhoto
+    }).toBe(true)
+    await publishSubmittedPhoto('media',mediaId,'Согласованное описание импортированного фото')
+
+    // A change in the assignment rules closes both already known links.
+    await owner.goto(editorPath+'?tab=rules')
+    await owner.locator('[name=publicEnabled]').uncheck()
+    const saved=owner.waitForResponse(response=>response.url().includes('/public-cards/v1/policy/assignment/')
+      &&response.request().method()==='POST')
+    await owner.locator('.primary-save').click()
+    expect((await saved).ok()).toBe(true)
+    await guest.reload()
+    await expect(guest.getByTestId('public-card-image')).toHaveCount(0)
+    await expect(guest.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
+    await guest.goto(photoLink)
+    await expect(guest.getByTestId('public-card-image')).toHaveCount(0)
+    await expect(guest.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
+
     await owner.goto('/contacts')
-    await owner.getByRole('button',{name:/^Команды \(/}).click()
+    await owner.getByRole('tab',{name:/^Команды \(/}).click()
     await owner.getByRole('button',{name:'Создать команду',exact:true}).click()
     await owner.getByTestId('team-name').fill('MVP field team')
-    await owner.getByLabel('Описание',{exact:true}).fill('Photo team')
+    await owner.getByRole('dialog',{name:'Новая команда'}).getByRole('textbox',{name:/^Описание/}).fill('Photo team')
     await owner.getByTestId('team-create-submit').click()
     const team=owner.getByTestId(/^team-row-/).filter({hasText:'MVP field team'})
     await team.getByTestId(/^team-open-/).click()
-    await expect(owner.getByTestId('team-profile-delivery')).toContainText('Подтверждено сервером')
-    await owner.getByTestId('team-profile-settings').click()
+    await expect(owner.getByTestId('team-profile-name')).toHaveText('MVP field team')
     await owner.getByRole('button',{name:'Добавить участника',exact:true}).click()
-    await owner.getByTestId('team-invite-contact').selectOption(recipientId)
+    await owner.getByTestId('team-invite-contact-'+recipientId).click()
     await owner.getByTestId('team-invite-submit').click()
 
     await recipient.goto('/notifications')
-    const teamNotice=recipient.locator('.notification-summary').filter({hasText:'Приглашение в команду'})
+    const teamNotice=recipient.locator('.inbox-event').filter({hasText:'Приглашение в команду'})
     await expect(teamNotice).toBeVisible()
     await teamNotice.click()
     await recipient.getByTestId('notification-open').click()
     await expect(recipient).toHaveURL(/\/contacts$/)
-    await recipient.getByRole('button',{name:/^Команды \(/}).click()
+    await recipient.getByRole('tab',{name:/^Команды \(/}).click()
     await recipient.getByTestId('team-incoming-invites').getByRole('button',{name:'Принять',exact:true}).click()
     await expect(recipient.getByTestId('team-joined-list')).toContainText('MVP field team')
 
     await recipient.goto('/notifications/settings')
+    const delivery=recipient.getByRole('button',{name:'Подробности проверки',exact:true})
+    await delivery.click()
+    await expect(recipient.getByRole('dialog',{name:'Поддержка на этом устройстве'})).toBeVisible()
+    await recipient.keyboard.press('Escape')
+    await expect(delivery).toBeFocused()
     await recipient.getByTestId('notification-setting-newFiles').uncheck()
     await recipient.getByTestId('notification-settings-save').click()
     await expect(recipient.getByText('Сохранено в зашифрованном хранилище этого устройства.',{exact:true})).toBeVisible()
@@ -135,5 +229,5 @@ test('MVP: encrypted photo assignment, contacts, team invitation and notificatio
     await owner.goto(editorPath)
     await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
     await expect(owner.getByTestId('editor-photo-instructions')).toHaveValue('Front entrance\nSide entrance')
-  }finally{await ownerContext.close();await recipientContext.close()}
+  }finally{await Promise.all([ownerContext.close(),recipientContext.close(),guestContext.close()])}
 })

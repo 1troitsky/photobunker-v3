@@ -352,6 +352,7 @@ final class TeamInvitationController extends Controller
             'contract'=>$team->contract_json,'signature'=>$team->owner_signature,
             'invite'=>$this->inviteForMember($invite),
             'effectiveRole'=>$member->role,
+            'profileRevision'=>PrivateContentRevisionController::teamMemberRevision($teamId,(int)$team->key_epoch),
             'latestRoleEvent'=>$event?[
                 'contract'=>$event->contract_json,
                 'signature'=>$event->owner_signature,

@@ -45,6 +45,26 @@ describe('P1-10 multi-media E2EE authenticated chunks',()=>{
       expect(result.metadata.fileName).toBe(f.file.name)
     }
   })
+  it('encrypts manual coordinates and keeps them separate from measured GPS',async()=>{
+    const f=await fixture('photo',512)
+    const point={latitude:41.64781,longitude:41.63692}
+    const {contract,chunks}=await encryptMediaFile(f.file,f.pkg,Date.now()+86_400_000,check,{
+      coordinates:point,tags:['private-point'],
+    })
+    expect(JSON.stringify(contract)).not.toContain('coordinates')
+    expect(JSON.stringify(contract)).not.toContain('41.64781')
+    const bytes=await chunks.at(-1)!.blob.arrayBuffer()
+    expect(new TextDecoder().decode(bytes)).not.toContain('41.64781')
+    const metadata=await decryptMediaMetadataOnly(f.pkg,contract,chunks.at(-1)!.blob,check)
+    expect(metadata).toMatchObject({version:4,coordinates:point,tags:['private-point']})
+    expect(metadata.gps).toBeUndefined()
+    expect(()=>validateMediaPrivateRequirements(metadata,{
+      requiredCategory:false,descriptionMinLength:0,requiredGps:true,
+    })).toThrow('assignment.gps_required')
+    await expect(encryptMediaFile(f.file,f.pkg,Date.now()+86_400_000,check,{
+      coordinates:{...point,latitude:91},
+    })).rejects.toThrow('media.invalid_coordinates')
+  })
   it('rejects wrong owner, tampered ciphertext, swizzled IV, chunk reordering and wrong MIME',async()=>{
     const f=await fixture('audio',4096)
     const blobs=f.chunks.map(x=>x.blob)

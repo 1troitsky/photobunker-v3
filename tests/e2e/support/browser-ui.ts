@@ -1,9 +1,11 @@
-import {openImportTools,openImportSheet} from '../helpers/browser-import'
+import {openBrowserMaintenance,openImportTools,openImportSheet} from '../helpers/browser-import'
 import {expect,type Locator,type Page} from '@playwright/test'
 
 // Exercise the approved Header controls before accessing their actual sheets.
 // No force clicks, hidden aliases, DOM mutation, or simulated network success.
 export async function openBrowserSettings(page:Page):Promise<void>{
+  if(await page.getByTestId('browser-maintenance').isVisible())
+    await page.getByTestId('browser-maintenance-close').click()
   if(await page.getByTestId('browser-import-sheet').isVisible())
     await page.getByTestId('browser-import-sheet-close').click()
   if(!await page.getByTestId('browser-archive-preferences').isVisible())
@@ -11,6 +13,8 @@ export async function openBrowserSettings(page:Page):Promise<void>{
   await expect(page.getByTestId('browser-archive-preferences')).toBeVisible()
 }
 export async function closeBrowserSettings(page:Page):Promise<void>{
+  if(await page.getByTestId('browser-maintenance').isVisible())
+    await page.getByTestId('browser-maintenance-close').click()
   if(await page.getByTestId('browser-archive-preferences').isVisible())
     await page.getByTestId('browser-settings-close').click()
 }
@@ -23,8 +27,8 @@ export async function browserControl(scope:Page|Locator,name:'Синхрониз
   }
   const page=scope,browser=await page.getByTestId('browser-header-settings').count()>0
   if(browser){
-    await openBrowserSettings(page)
-    await page.getByTestId('browser-archive-preferences').locator(':scope > .approved-settings-content > .action-row').getByRole('button',{name,exact:true}).click()
+    await openBrowserMaintenance(page)
+    await page.getByTestId('browser-maintenance').getByRole('button',{name,exact:true}).click()
     await closeBrowserSettings(page)
   }else await page.getByRole('button',{name,exact:true}).click()
 }
@@ -36,7 +40,7 @@ export async function searchBrowser(page:Page,value:string):Promise<void>{
 export async function sortBrowser(page:Page,value:string):Promise<void>{
   await openBrowserSettings(page)
   await page.getByTestId('browser-sort').selectOption(value)
-  await closeBrowserSettings(page)
+  await page.getByRole('dialog',{name:'Настройки Browser'}).getByRole('button',{name:'Применить',exact:true}).click()
 }
 export async function filterBrowser(page:Page,value:'all'|'photo'|'video'|'audio'):Promise<void>{
   if(!await page.getByTestId('browser-filter-'+value).isVisible())
@@ -44,21 +48,21 @@ export async function filterBrowser(page:Page,value:'all'|'photo'|'video'|'audio
   await page.getByTestId('browser-filter-'+value).click()
 }
 export async function syncBrowserFolders(page:Page):Promise<void>{
-  await openBrowserSettings(page)
+  await openBrowserMaintenance(page)
   await page.getByTestId('browser-folder-sync').click()
   await closeBrowserSettings(page)
 }
 
 export async function exchangeReady(page:Page,timeout=20000):Promise<void>{
   const uploading=await page.getByTestId('browser-import-sheet').isVisible()
-  await openBrowserSettings(page)
+  await openBrowserMaintenance(page)
   await expect(page.getByText('Ключ обмена подготовлен')).toBeVisible({timeout})
   await closeBrowserSettings(page)
   if(uploading)await page.getByTestId('browser-header-upload').click()
 }
 export async function openPhotoExchange(page:Page):Promise<void>{
   if(!await page.getByTestId('browser-photo-share-sheet').isVisible())
-    await openBrowserSettings(page)
+    await openBrowserMaintenance(page)
 }
 
 export async function browserHeader(page:Page,action:string):Promise<void>{

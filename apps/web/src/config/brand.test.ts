@@ -23,8 +23,8 @@ describe('configurable branding', () => {
   })
   it('uses an unbranded neutral fallback', () => {
     expect(resolveBrand({})).toMatchObject({
-      name: 'Example Application', slug: 'example-app',
-      iconUrl: '/icons/app.svg', publicUrl: 'https://example.invalid',
+      name: 'PhotoBunker', slug: 'photobunker',
+      iconUrl: '/favicon/favicon.svg', publicUrl: 'https://example.invalid',
     })
   })
   it('updates initial HTML title, favicon, and install theme together', () => {

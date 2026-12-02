@@ -97,6 +97,7 @@ final class TeamKeyEpochController extends Controller
             'ownerAccountId'=>$team->owner_account_id,
             'membershipRevision'=>(int)$team->membership_revision,
             'effectiveRole'=>$member->role,
+            'profileRevision'=>PrivateContentRevisionController::teamMemberRevision($teamId,(int)$team->key_epoch),
             'latestRoleEvent'=>$latestRole?[
                 'contract'=>$latestRole->contract_json,
                 'signature'=>$latestRole->owner_signature,

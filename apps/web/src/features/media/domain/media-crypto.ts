@@ -28,14 +28,16 @@ export type MediaContract={
   chunks:MediaChunkContract[]
 }
 export type StoredMediaChunk=MediaChunkContract & {blob:Blob}
+/** A user-supplied point, distinct from a time-bound device measurement. */
+export type ManualCoordinates=Readonly<{latitude:number;longitude:number}>
 export type MediaPrivateFields=Readonly<{
-  category?:string;description?:string;gps?:GPSFix|null;tags?:string[]
+  category?:string;description?:string;gps?:GPSFix|null;coordinates?:ManualCoordinates;tags?:string[]
 }>
 export type CanonicalMediaPrivateFields=Readonly<{
-  category?:string;description?:string;gps?:GPSFix;tags?:string[]
+  category?:string;description?:string;gps?:GPSFix;coordinates?:ManualCoordinates;tags?:string[]
 }>
 export type MediaMetadata=({
-  version:1|2|3;fileName:string;mime:string;plainBytes:number;createdAt:number
+  version:1|2|3|4;fileName:string;mime:string;plainBytes:number;createdAt:number
 })&CanonicalMediaPrivateFields
 /** Only public owner requirements cross the network; actual values never do. */
 export type MediaRequirements={
@@ -50,6 +52,14 @@ function privateText(value:unknown,max:number,field:string):string|undefined{
     throw Error('media.invalid_'+field)
   return clean
 }
+export function normalizeManualCoordinates(point:ManualCoordinates):ManualCoordinates{
+  if(!point||typeof point!=='object'
+    ||Object.keys(point).sort().join('|')!=='latitude|longitude'
+    ||!Number.isFinite(point.latitude)||Math.abs(point.latitude)>90
+    ||!Number.isFinite(point.longitude)||Math.abs(point.longitude)>180)
+    throw Error('media.invalid_coordinates')
+  return {latitude:point.latitude,longitude:point.longitude}
+}
 export function prepareMediaPrivateFields(
   input:MediaPrivateFields={},recordedAt=Date.now(),
 ):CanonicalMediaPrivateFields{
@@ -58,11 +68,14 @@ export function prepareMediaPrivateFields(
   const category=privateText(input.category,64,'category')
   const description=privateText(input.description,4000,'description')
   const gps=input.gps?normalizeGPS(input.gps,recordedAt):undefined
+  const coordinates=input.coordinates===undefined?undefined:normalizeManualCoordinates(input.coordinates)
+  if(gps&&coordinates)throw Error('media.conflicting_coordinates')
   const tags=normalizePrivateTags(input.tags??[])
   return {
     ...(category?{category}:{}),
     ...(description?{description}:{}),
     ...(gps?{gps}:{}),
+    ...(coordinates?{coordinates}:{}),
     ...(tags.length?{tags}:{}),
   }
 }
@@ -156,8 +169,9 @@ function metadataFor(file:File,mediaType:MediaType,
   validate(cleanName.length>=1&&cleanName.length<=160
     &&!/[\x00-\x1f\x7f]/.test(cleanName),'media.filename_invalid')
   const privateFields=prepareMediaPrivateFields(fields,recordedAt)
+  validate(!privateFields.coordinates||mediaType==='photo','media.coordinates_photo_only')
   return {
-    version:privateFields.tags?.length?3:Object.keys(privateFields).length?2:1,
+    version:privateFields.coordinates?4:privateFields.tags?.length?3:Object.keys(privateFields).length?2:1,
     fileName:cleanName,mime:file.type,
     plainBytes:file.size,createdAt:recordedAt,...privateFields,
   }
@@ -168,9 +182,10 @@ export function parseMediaMetadata(raw:unknown,contract:MediaContract):MediaMeta
   const m=raw as MediaMetadata
   const keys=['createdAt','fileName','mime','plainBytes','version',
     ...(m.version>=2?['category','description','gps']:[]),
-    ...(m.version===3?['tags']:[])]
+    ...(m.version===3||m.version===4?['tags']:[]),
+    ...(m.version===4?['coordinates']:[])]
   validate(Object.keys(m).every(k=>keys.includes(k))
-    &&(m.version===1||m.version===2||m.version===3)
+    &&(m.version===1||m.version===2||m.version===3||m.version===4)
     &&typeof m.fileName==='string'
     &&m.fileName.length>=1&&m.fileName.length<=160
     &&!/[\x00-\x1f\x7f]/.test(m.fileName)
@@ -189,7 +204,9 @@ export function parseMediaMetadata(raw:unknown,contract:MediaContract):MediaMeta
   validate(JSON.stringify(canonical)===JSON.stringify(m)
     &&(m.version!==1||Object.keys(fields).length===0)
     &&(m.version!==2||Object.keys(fields).length>0&&!fields.tags)
-    &&(m.version!==3||!!fields.tags?.length),'media.metadata_invalid')
+    &&(m.version!==3||!!fields.tags?.length)
+    &&(m.version!==4||contract.mediaType==='photo'&&!!fields.coordinates),
+  'media.metadata_invalid')
   return canonical
 }
 

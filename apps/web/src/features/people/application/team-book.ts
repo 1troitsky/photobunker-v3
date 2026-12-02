@@ -6,6 +6,9 @@ import {
   b64, unb64, random, digest, hex, uuid, importSigner, importSpki, sign, verify,
 } from '../../identity/infrastructure/crypto'
 
+import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,readOwnerContent}
+  from '../../local-storage/application/private-content-revision'
+
 const enc=new TextEncoder()
 const dec=new TextDecoder('utf-8',{fatal:true})
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
@@ -27,12 +30,13 @@ type CachedTeam={
 type StoredTeam={key:string;ownerScope:string;iv:string;ciphertext:string}
 type ServerTeam={
   teamId:string;ownerAccountId:string;state:string
-  contract:string;signature:string;memberCount:number
+  contract:string;signature:string;memberCount:number;profileRevisionHash?:string|null
 }
 type ServerPage={items:ServerTeam[];nextCursor:string|null}
 export type TeamView={
   teamId:string;name:string;description:string;memberCount:number;delivery:Delivery
 }
+export type TeamProfile={name:string;description:string}
 
 class TeamDB extends Dexie{
   teams!:Table<StoredTeam,string>
@@ -175,7 +179,12 @@ async function localEntries(s:Session):Promise<CachedTeam[]>{
 export async function listLocalTeams():Promise<TeamView[]>{
   const s=requireSession(),items=await localEntries(s)
   const result:TeamView[]=[]
-  for(const item of items)result.push(await verified(s,item))
+  for(const item of items){
+    const base=await verified(s,item)
+    const edited=await readOwnerContent<TeamProfile>('team',base.teamId,false)
+    if(edited&&!validTeamProfile(edited))throw Error('teams.invalid_profile')
+    result.push(edited?{...base,...edited}:base)
+  }
   same(s)
   return result.sort((a,b)=>a.name.localeCompare(b.name))
 }
@@ -208,6 +217,42 @@ export async function withOwnerTeamDEK<T>(
     same(s)
     return await action(raw,{contract:entry.contract,signature:entry.signature})
   }finally{raw.fill(0)}
+}
+
+export function validTeamProfile(value:unknown):value is TeamProfile{
+  if(!value||typeof value!=='object')return false
+  const {name,description}=value as TeamProfile
+  return Object.keys(value).sort().join('|')==='description|name'
+    &&typeof name==='string'&&name.trim()===name&&name.length>0&&name.length<=64
+    &&typeof description==='string'&&description.trim()===description&&description.length<=1024
+    &&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(name+description)
+}
+export async function saveTeamProfile(
+  teamId:string,profile:TeamProfile,head:NonNullable<Awaited<ReturnType<typeof readContentHead>>>,
+):Promise<'queued'|'synced'>{
+  const s=requireSession()
+  const value={name:profile.name.trim(),description:profile.description.trim()}
+  if(!validTeamProfile(value))throw Error('teams.invalid_name')
+  const {withCurrentOwnerTeamDEK,ownerEpochStatus}=await import('./team-epochs')
+  if(s.online&&navigator.onLine){
+    const live=await ownerEpochStatus(teamId)
+    if(live.rotationRequired||live.keyEpoch!==head.epoch)throw Error('teams.policy_changed')
+  }
+  if(head.epoch===1){
+    await withOwnerTeamDEK(teamId,async(raw,root)=>{
+      if(await hash(root.contract)!==head.baseHash)throw Error('teams.policy_changed')
+      await queueContentEdit('team',teamId,head,value,raw)
+    })
+  }else{
+    await withCurrentOwnerTeamDEK(teamId,async(raw,scope)=>{
+      if(scope.rootContractHash!==head.baseHash||scope.keyEpoch!==head.epoch)throw Error('teams.policy_changed')
+      await queueContentEdit('team',teamId,head,value,raw)
+    })
+  }
+  await flushContentEdits()
+  const state=await contentEditState('team',teamId)
+  if(state==='conflict')throw Error('teams.policy_changed')
+  return state
 }
 
 /** Durably persist encrypted signed operation before any HTTP request. */
@@ -293,6 +338,7 @@ export async function refreshTeams():Promise<TeamView[]>{
         ownerAccountId:item.ownerAccountId,contract:item.contract,
         signature:item.signature,memberCount:item.memberCount,delivery:'synced'}
       await store(s,entry)
+      if(item.profileRevisionHash)await readContentHead('team',item.teamId)
     }
     if(page.nextCursor===null)return listLocalTeams()
     if(!page.items.length||page.items.length!==50

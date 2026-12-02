@@ -10,4 +10,4 @@ services:
         VITE_APP_MARK: ${PB3_APP_MARK:-pb}
         VITE_APP_PUBLIC_URL: ${PB3_PUBLIC_ORIGIN:-http://127.0.0.1:5173}
         VITE_APP_THEME_COLOR: '#1ed760'
-        VITE_APP_ICON_URL: /icons/app.svg
+        VITE_APP_ICON_URL: /favicon/favicon.svg
