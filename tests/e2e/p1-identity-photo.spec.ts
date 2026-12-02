@@ -89,10 +89,13 @@ test('two browser identities: key-only account, encrypted camera photo, Garage r
     await deviceA.getByRole('button',{name:'Сделать снимок'}).click()
     await expect(deviceA.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await deviceA.getByRole('link',{name:'Browser',exact:true}).click()
-    await expect(deviceA.locator('.photo-row').first()).toHaveAttribute('data-sync-state','queued')
+    await deviceA.getByTestId('browser-tab-personal').click()
+    const localPhoto=deviceA.getByTestId(/^browser-row-photo:/)
+    await expect(localPhoto).toHaveAttribute('data-sync-state','queued')
     await first.setOffline(false)
     await browserControl(deviceA,'Синхронизировать')
-    await expect(deviceA.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await deviceA.getByTestId('browser-tab-personal').click()
+    await expect(localPhoto).toHaveAttribute('data-sync-state','synced',{timeout:30000})
 
     // Retrieve the opaque ID through the genuine authenticated endpoint.
     const photoId=await deviceA.evaluate(async()=>{
@@ -109,22 +112,23 @@ test('two browser identities: key-only account, encrypted camera photo, Garage r
     await deviceB.getByRole('button',{name:'Восстановить',exact:true}).click()
     await expect(deviceB.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await deviceB.goto('/browser')
+    await deviceB.getByTestId('browser-tab-personal').click()
     const remotePhoto=deviceB.getByTestId('browser-row-photo:'+photoId)
     await expect(remotePhoto).toBeVisible()
     await remotePhoto.getByTestId('browser-file-menu-toggle').click()
-    await expect(remotePhoto.getByRole('button',{name:'Проверить из облака'})).toBeVisible()
-    await remotePhoto.getByRole('button',{name:'Проверить из облака'}).click()
-    const image=deviceB.locator('img.decrypted-preview')
+    await deviceB.getByTestId('browser-file-menu-panel').getByRole('link',{name:'Полный просмотр файла '+photoId}).click()
+    const image=deviceB.getByTestId('file-viewer-image')
     await expect(image).toBeVisible()
     await expect.poll(()=>image.evaluate(el=>(el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0)
 
     // Confirm repeated reload never needs the Recovery Key again on a trusted device.
     await deviceB.reload()
-    const recoveredRow=deviceB.getByTestId('browser-row-photo:'+photoId)
-    await expect(recoveredRow).toBeVisible()
-    await recoveredRow.getByTestId('browser-file-menu-toggle').click()
-    await expect(recoveredRow.getByRole('button',{name:'Проверить из облака'})).toBeVisible()
+    await expect(image).toBeVisible()
+    await expect.poll(()=>image.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await deviceB.goto('/browser')
+    await deviceB.getByTestId('browser-tab-personal').click()
+    await expect(remotePhoto).toBeVisible()
 
     // A new unrelated anonymous account has no access to the first account's media.
     const third=await browser.newContext()

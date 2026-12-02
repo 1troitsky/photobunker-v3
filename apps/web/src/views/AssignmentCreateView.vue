@@ -288,7 +288,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="replaceOriginal" :disabled="!editable||busy||!allowEdit||!photo||(!replacementAvailable&&!replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>
-  <p class="hint">{{ t('Просмотр регулируется подписанной политикой задания. Дополнительные правила передачи и роли кураторов пока не поддерживаются.') }}</p>
+  <p class="hint">{{ t('Владелец выбирает доступ участников к оригиналам и предпросмотрам в правилах задания.') }}</p>
 </div>
 </section><p v-if="error" class="validation-error" id="form-error" role="alert">{{ t(error) }}</p>
 </div></div>

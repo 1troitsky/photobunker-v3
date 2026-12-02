@@ -154,7 +154,9 @@ final class PhotoSyncV1Test extends TestCase {
         $this->reserve($scoped($capture))->assertConflict();
     }
 
-    public function test_v4_signed_goals_preserve_historical_offline_photo_authority():void {
+    #[\PHPUnit\Framework\Attributes\TestWith([4])]
+    #[\PHPUnit\Framework\Attributes\TestWith([12])]
+    public function test_policy_amendments_preserve_historical_offline_photo_authority(int $version):void {
         // A future photo-only policy edit must never invalidate earlier
         // authorized offline ciphertext. The reservation service verifies
         // the ordered server-held policy hash/revision history.
@@ -164,13 +166,14 @@ final class PhotoSyncV1Test extends TestCase {
         $original='{"version":1,"allowedMedia":["photo"],"photoGoal":30}';
         $rootHash=hash('sha256',$original);
         $revision=json_encode([
-            'version'=>4,'operationId'=>(string)Str::uuid(),
+            'version'=>$version,'operationId'=>(string)Str::uuid(),
             'assignmentId'=>$assignment,'ownerAccountId'=>$this->account,
             'rootPolicyHash'=>$rootHash,'previousPolicyHash'=>$rootHash,
             'fromPolicyRevision'=>1,'toPolicyRevision'=>2,
             'photoGoal'=>45,'allowedMedia'=>['photo','video','audio'],
             'requiredCategory'=>false,'descriptionMinLength'=>0,
             'requiredGps'=>false,'videoGoal'=>2,'audioGoal'=>1,
+            ...($version===12?['allowShare'=>false,'viewMode'=>'preview']:[]),
         ],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $newHash=hash('sha256',$revision);
         DB::table('assignment_records_v1')->insert([

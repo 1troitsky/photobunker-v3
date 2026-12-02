@@ -249,6 +249,28 @@ final class PhotoGrantTest extends TestCase
         $this->assertDatabaseCount('photo_access_grants',2);
     }
 
+    public function test_assignment_capture_is_subject_to_sharing_policy_before_any_submission_or_grant():void
+    {
+        $digest=$this->publishRecipientKey();
+        $id=$this->acceptedAssignment();
+        $assignment=DB::table('assignment_records_v1')->where('id',$id)->first();
+        $upload=json_encode(['version'=>2,'capture'=>['assignmentId'=>$id,
+            'ownerAccountId'=>$assignment->owner_account_id]],JSON_THROW_ON_ERROR);
+        DB::table('photo_records')->where('id',$this->photoId)->update([
+            'contract_json'=>$upload,'contract_hash'=>hash('sha256',$upload),
+        ]);
+        $policy=json_encode(['version'=>12,'assignmentId'=>$id,'ownerAccountId'=>$assignment->owner_account_id,
+            'rootPolicyHash'=>hash('sha256',$assignment->contract_json),'toPolicyRevision'=>2,
+            'viewMode'=>'full','allowShare'=>false],JSON_THROW_ON_ERROR);
+        DB::table('assignment_records_v1')->where('id',$id)->update([
+            'policy_revision'=>2,'latest_policy_contract'=>$policy,
+            'latest_policy_signature'=>$this->signature('recipient',"pb3.assignment-policy.v12\n".$policy),
+        ]);
+        $this->become('owner');
+        $this->postJson('/shares/v1/grants',$this->contract($digest))->assertConflict();
+        $this->assertDatabaseCount('photo_access_grants',0);
+    }
+
     public function test_scoped_photo_grant_blocks_migration_rollback_even_if_revoked():void
     {
         $digest=$this->publishRecipientKey();

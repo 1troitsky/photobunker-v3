@@ -31,7 +31,7 @@ export async function chooseEncryptedFile(input:Locator,files:Parameters<Locator
 /** One live importer, with advanced operations in the real Browser settings. */
 export function mediaImportViews(scope:Page|Locator):Locator{
   const page='page' in scope?scope.page():scope
-  return page.locator('.media-import-p1, .media-import-tools')
+  return page.getByTestId('media-import-https-form').or(page.getByTestId('browser-import-tools'))
 }
 export async function openImportPanel(page:Page):Promise<Locator>{
   await openImportSheet(page)

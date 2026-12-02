@@ -6,7 +6,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import type {AssignmentEditDraft} from '../ui/fieldwork/dock-tab-memory'
 import { onBeforeRouteLeave, useRoute,useRouter } from 'vue-router'
-import { activeSession } from '../features/identity/application/session'
+import { activeSession, reauthenticate } from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
 import {
   flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
@@ -640,7 +640,7 @@ async function removeMember(person:AssignmentParticipant):Promise<void>{
     ||!['pending','accepted'].includes(person.state))return
   // Revocation immediately stops assignment grants; it does NOT delete the
   // contributor's personal files. Re-invitation requires a future protocol.
-  if(!window.confirm(t('Исключить исполнителя из задания? Доступ по разрешениям задания будет закрыт. Личные файлы не удаляются. Повторное приглашение пока недоступно.')))return
+  if(!window.confirm(t('Исключить участника из задания? Доступ по разрешениям задания будет закрыт. Для возвращения потребуется новое приглашение.')))return
   busy.value=true;error.value='';notice.value=''
   const session=activeSession.value,generation=run
   try{
@@ -742,6 +742,10 @@ async function syncEditor():Promise<void>{
   if(!session)return
   syncing=true;refreshAfterSave=false
   try{
+    // An offline reload can leave a valid local identity without an online session proof.
+    if(!navigator.onLine)return
+    if(!session.online)await reauthenticate()
+    if(!sameIdentity(session,activeSession.value)||assignmentId.value!==id)return
     await flushAssignmentOutbox()
     if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)await refresh()
   }catch(e){if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)error.value=fail(e)}
@@ -937,7 +941,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="draft.allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="draft.replaceOriginal" :disabled="!editable||busy||!draft.allowEdit||!draft.photo||(!replacementAvailable&&!draft.replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!draft.replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
 <div class="rule-group" data-testid="assignment-policy-limitations">
   <h2>{{ t('Доступ к файлам') }}</h2>
-  <p class="hint">{{ t('Просмотр регулируется подписанной политикой задания. Дополнительные правила передачи и роли кураторов пока не поддерживаются.') }}</p>
+  <p class="hint">{{ t('Владелец выбирает доступ участников к оригиналам и предпросмотрам в правилах задания.') }}</p>
 </div>
 </section>
 </template>

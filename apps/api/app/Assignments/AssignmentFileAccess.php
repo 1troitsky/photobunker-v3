@@ -121,12 +121,19 @@ final class AssignmentFileAccess
     /** Legacy P1 photos that have an accepted assignment association
      * must not bypass the discretionary sharing ceiling via personal v1.
      * Existing independent grants are not recalled. No plaintext inspection. */
-    public static function requireUnscopedPhotoSharing(string $accountId,string $photoId):void
+    public static function requireUnscopedPhotoSharing(object $photo):void
     {
-        $submitted=DB::table('assignment_submissions_v1')->where('contributor_account_id',$accountId)
-            ->where('photo_id',$photoId)->pluck('assignment_id')->all();
-        $scoped=DB::table('photo_access_grants')->where('owner_account_id',$accountId)
-            ->where('photo_id',$photoId)->whereNotNull('assignment_id')->pluck('assignment_id')->all();
+        $submitted=DB::table('assignment_submissions_v1')->where('contributor_account_id',$photo->account_id)
+            ->where('photo_id',$photo->id)->pluck('assignment_id')->all();
+        $scoped=DB::table('photo_access_grants')->where('owner_account_id',$photo->account_id)
+            ->where('photo_id',$photo->id)->whereNotNull('assignment_id')->pluck('assignment_id')->all();
+        // A recorded assignment capture is already scoped before its first submission or grant.
+        $upload=json_decode($photo->contract_json,true,32,JSON_THROW_ON_ERROR);
+        if(($upload['version']??null)===2){
+            $assignmentId=$upload['capture']['assignmentId']??null;
+            abort_unless(is_string($assignmentId),409,'assignment.invalid_capture');
+            $scoped[]=$assignmentId;
+        }
         $ids=array_values(array_unique(array_merge($submitted,$scoped)));
         if(!$ids)return;
         $rows=DB::table('assignment_records_v1')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();

@@ -1,3 +1,4 @@
+import {chooseEncryptedFile,openImportSheet} from './helpers/browser-import'
 import {test,expect,type Page} from '@playwright/test'
 test('Cloud-only P2 grant after device recovery shares manifest keys without fetching original data',async({browser})=>{
   test.setTimeout(420000)
@@ -500,62 +501,77 @@ test('Contributor report v6: three identities, signed curator decision and owner
         const k=await import('/src/features/sharing/key-directory.ts')
         for(const peer of peers)await k.confirmPeer(peer.id,peer.fingerprint)
       },peers)
-    const assignmentId=await owner.evaluate(async()=>{
-      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const id=await a.queueAssignmentCreation({title:'Three account report',instructions:'',photoGoal:1})
-      await a.flushAssignmentOutbox();return id
-    })
+    await owner.goto('/assignments')
+    await owner.getByRole('button',{name:'Новое задание',exact:true}).click()
+    await owner.locator('#assignment-title').fill('Three account report')
+    await owner.getByRole('tab',{name:'Файлы',exact:true}).click()
+    await owner.locator('#assignment-goal').fill('1')
+    await owner.getByTestId('assignment-editor-save').click()
+    const card=owner.getByTestId(/^assignment-card-/).filter({hasText:'Three account report'})
+    await expect(card).toBeVisible()
+    const assignmentId=(await card.getAttribute('data-testid'))!.slice('assignment-card-'.length)
     await expect.poll(()=>owner.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       return (await a.listAllServerAssignments()).some(x=>x.assignmentId===id)
     },assignmentId)).toBe(true)
-    await owner.evaluate(async({id,c,r})=>{
-      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      await a.queueAssignmentInvitation(id,c,'contributor')
-      await a.queueAssignmentInvitation(id,r,'curator')
-      await a.flushAssignmentOutbox()
-    },{id:assignmentId,c:C.id,r:R.id})
+    await card.locator('.task-title').click()
+    await owner.getByTestId('edit-assignment-from-menu').click()
+    const editor=owner.getByTestId('fieldwork-assignment-editor')
+    await editor.getByRole('tab',{name:'Участники',exact:true}).click()
+    for(const [person,role] of [[C,'contributor'],[R,'curator']] as const){
+      await editor.getByRole('button',{name:/Добавить участника/}).click()
+      const sheet=owner.getByRole('dialog',{name:'Добавить участника'})
+      await sheet.getByTestId('assignment-invite-role').selectOption(role)
+      await sheet.locator('#editor-recipient-id').fill(person.id)
+      await sheet.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
+      await sheet.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
+      await expect(sheet.getByRole('button',{name:'Отправить подписанное приглашение'})).toBeHidden()
+      await sheet.getByRole('button',{name:'✕'}).click()
+    }
     for(const page of [contributor,curator]){
-      await expect.poll(()=>page.evaluate(async id=>{
-        const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-        return (await a.listAssignmentInvites()).some(x=>x.assignmentId===id)
-      },assignmentId),{timeout:30000}).toBe(true)
-      await page.evaluate(async id=>{
-        const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-        await a.queueAssignmentAcceptance((await a.listAssignmentInvites()).find(x=>x.assignmentId===id)!)
-        await a.flushAssignmentOutbox()
-      },assignmentId)
+      await page.goto('/assignments')
+      await page.getByRole('button',{name:'Ключ владельца',exact:true}).click()
+      await page.getByRole('button',{name:'Принять задание',exact:true}).click()
+      await expect(page.getByTestId('assignment-card-'+assignmentId)).toBeVisible()
+    }
+    async function openMaterials(page:Page){
+      await page.goto('/assignments')
+      await page.getByTestId('assignment-card-'+assignmentId).locator('.task-title').click()
+      await page.getByRole('button',{name:'Открыть задание',exact:true}).click()
+      await page.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     }
     await expect.poll(()=>owner.evaluate(async id=>{
       const a=await import('/src/features/assignments/application/assignment-outbox.ts')
       return (await a.listAssignmentParticipants(id)).filter(x=>x.state==='accepted').length
     },assignmentId),{timeout:30000}).toBe(2)
-    const media=await contributor.evaluate(async()=>{
-      const m=await import('/src/features/media/application/media-outbox.ts')
+    const jpeg=await contributor.evaluate(()=>{
       const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120
       const ctx=canvas.getContext('2d')!;ctx.fillStyle='#124456';ctx.fillRect(0,0,160,120)
-      const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('jpeg_failed')),'image/jpeg'))
-      return m.enqueueEncryptedMedia(new File([blob],'REPORT.jpg',{type:'image/jpeg'}))
+      return canvas.toDataURL('image/jpeg').split(',')[1]
+    })
+    await contributor.goto('/browser')
+    const upload=await openImportSheet(contributor)
+    await chooseEncryptedFile(upload.getByTestId('media-import-file'),{
+      name:'REPORT.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64'),
+    })
+    const media=await contributor.evaluate(async()=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      return (await m.listLocalMedia())[0]!.mediaId
     })
     await expect.poll(()=>contributor.evaluate(async id=>{
       const m=await import('/src/features/media/application/media-outbox.ts')
       await m.flushMediaOutbox()
       return (await m.listLocalMedia()).find(x=>x.mediaId===id)?.state
     },media),{timeout:45000}).toBe('synced')
-    const parent=await contributor.evaluate(async({id,media,owner})=>{
-      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      const p=await import('/src/features/assignments/application/media-submission-preflight.ts')
+    await openMaterials(contributor)
+    await contributor.getByRole('button',{name:'Проверить ключ владельца',exact:true}).click()
+    contributor.once('dialog',d=>d.accept())
+    await contributor.getByRole('button',{name:'Отправить медиа в задание',exact:true}).click()
+    await expect(contributor.getByTestId('share-report-curator-'+media)).toBeVisible({timeout:30000})
+    const parent=await contributor.evaluate(async mediaId=>{
       const g=await import('/src/features/media/application/media-grants.ts')
-      const checked=await p.preflightAssignmentMediaGrant(id,media,owner)
-      const grant=await g.queueMediaRecipientGrant(media,owner,id,checked.grantExpiresAtCap)
-      await a.queueAssignmentMediaSubmission(id,media,grant)
-      await g.flushMediaGrants();await a.flushAssignmentOutbox();return grant
-    },{id:assignmentId,media,owner:O.id})
-    await expect.poll(()=>contributor.evaluate(async()=>{
-      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
-      await a.flushAssignmentOutbox()
-      return (await a.listAssignmentOperations()).some(x=>x.kind==='media-submit'&&x.state==='sent')
-    }),{timeout:30000}).toBe(true)
+      return (await g.listOutgoingMediaGrants()).find(x=>x.mediaId===mediaId&&x.state==='sent')!.id
+    },media)
     await recoveredContributor.goto('/settings')
     await recoveredContributor.locator('#recovery-key').fill(C.key)
     await recoveredContributor.getByRole('button',{name:'Восстановить',exact:true}).click()
@@ -573,18 +589,45 @@ test('Contributor report v6: three identities, signed curator decision and owner
       return [(await m.listLocalMedia()).length,(await a.listAssignmentOperations()).length,(await g.listOutgoingMediaGrants()).length]
     })
     expect(empty).toEqual([0,0,0])
-    let originalReads=0
-    await recoveredContributor.route('**/media/v1/'+media+'/chunks/**',route=>{originalReads++;return route.abort()})
-    const child=await recoveredContributor.evaluate(async({id,media,curator})=>{
-      const g=await import('/src/features/media/application/media-grants.ts')
-      const grant=await g.queueContributorCuratorGrant(id,media,curator)
-      await g.flushMediaGrants();return grant
-    },{id:assignmentId,media,curator:R.id})
+    const originalChunks=await contributor.evaluate(async mediaId=>{
+      const m=await import('/src/features/media/application/media-outbox.ts')
+      const file=(await m.listLocalMedia()).find(row=>row.mediaId===mediaId)!
+      return file.contract.chunks.filter(chunk=>chunk.kind==='data').map(chunk=>chunk.chunkId)
+    },media)
+    let originalReads=0,grantChunkReads=0,issuingFullGrant=false
+    await recoveredContributor.route('**/media/v1/'+media+'/chunks/**',route=>{
+      if(issuingFullGrant)grantChunkReads++
+      if(originalChunks.includes(route.request().url().split('/').pop()!)){originalReads++;return route.abort()}
+      return route.continue()
+    })
+    async function shareRecoveredReport(previewOnly:boolean){
+      await recoveredContributor.goto('/browser?assignmentId='+assignmentId)
+      const row=recoveredContributor.getByTestId('browser-row-media:'+media)
+      await row.getByTestId('browser-file-menu-toggle').click()
+      await recoveredContributor.getByTestId('browser-media-share-action').click()
+      const sheet=recoveredContributor.getByTestId('browser-media-share-sheet')
+      await sheet.locator('#media-share-peer-id').fill(R.id)
+      await sheet.getByRole('button',{name:'Проверить получателя медиа'}).click()
+      issuingFullGrant=!previewOnly
+      recoveredContributor.once('dialog',dialog=>dialog.accept())
+      await sheet.getByTestId(previewOnly?'media-cloud-report-preview':'media-cloud-report-full').click()
+      await expect(sheet.getByText('Доступ к отчёту подтверждён сервером.',{exact:true})).toBeVisible()
+      return recoveredContributor.evaluate(async({version,source})=>{
+        const g=await import('/src/features/media/application/media-grants.ts')
+        const rows=await g.listOutgoingMediaGrants()
+        return rows.find(row=>{
+          const c=JSON.parse(row.contract)
+          return row.state==='sent'&&c.version===version&&(c.sourceMediaId??c.mediaId)===source
+        })!.id
+      },{version:previewOnly?7:6,source:media})
+    }
+    const child=await shareRecoveredReport(false)
     await expect.poll(()=>recoveredContributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.flushMediaGrants();return (await g.listOutgoingMediaGrants()).find(x=>x.id===id)?.state
     },child),{timeout:30000}).toBe('sent')
     expect(originalReads).toBe(0)
+    expect(grantChunkReads).toBe(0)
     await recoveredContributor.unroute('**/media/v1/'+media+'/chunks/**')
     await curator.goto('/browser?assignmentId='+assignmentId)
     await curator.getByTestId('browser-received-'+child).click({timeout:30000})
@@ -611,11 +654,7 @@ test('Contributor report v6: three identities, signed curator decision and owner
       return p.signedViewMode(await a.getServerAssignmentForEdit(id))
     },assignmentId),{timeout:30000}).toBe('preview')
     await expect.poll(()=>curator.evaluate(async id=>(await fetch('/media-shares/v1/grants/'+id,{headers:{Accept:'application/json'}})).status,child)).toBe(410)
-    const tiny=await recoveredContributor.evaluate(async({id,media,curator})=>{
-      const g=await import('/src/features/media/application/media-grants.ts')
-      const grant=await g.queueContributorCuratorGrant(id,media,curator,true)
-      await g.flushMediaGrants();return grant
-    },{id:assignmentId,media,curator:R.id})
+    const tiny=await shareRecoveredReport(true)
     await expect.poll(()=>recoveredContributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.flushMediaGrants()
@@ -642,6 +681,10 @@ test('Contributor report v6: three identities, signed curator decision and owner
       return {count:page.items.length,reviews:await g.listOwnerReportReviews(id,page.items[0]!)}
     },assignmentId)
     expect(previewResult).toEqual({count:1,reviews:[{grantId:tiny,reviewerAccountId:R.id,decision:'approved',previewOnly:true}]})
+    await openMaterials(owner)
+    await owner.getByRole('button',{name:'Обновить материалы',exact:true}).click()
+    await owner.getByTestId('owner-report-reviews').click()
+    await expect(owner.getByTestId('owner-report-review')).toContainText('Принято куратором')
     await contributor.evaluate(async id=>{
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.revokeMediaGrant(id)

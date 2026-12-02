@@ -858,8 +858,8 @@ const folderCoverIndex=computed(()=>{
   }
   return result
 })
-// Only a handful of LOCAL decrypted image tiles are shown. No full-res
-// background cloud downloads, private persistent caches, or native galleries.
+// P2 has no independent cloud thumbnail. Decode its local copy only; a
+// recovered owner can share the wrapped DEK without fetching original chunks.
 const folderThumbnailUrls=ref<Record<string,string>>({})
 let folderThumbnailEpoch=0
 let folderThumbnailOwner:typeof activeSession.value=null
@@ -873,7 +873,7 @@ function revokeFolderThumbnails():void{
 const folderThumbnailCandidateKeys=computed(()=>{
   const keys:string[]=[]
   const add=(row:CatalogItem):void=>{
-    if(row.type==='photo'&&(row.local||row.cloud&&activeSession.value?.online)
+    if(row.type==='photo'&&(row.local||row.source==='photo'&&row.cloud&&activeSession.value?.online)
       &&!keys.includes(row.key))
       keys.push(row.key)
   }
@@ -920,7 +920,7 @@ async function warmFolderThumbnails():Promise<void>{
         // P1's authenticated master contract is JPEG; decryptAsset returns
         // an untyped Blob. Supply the codec hint, then really decode/re-encode.
         ?new Blob([row.local?await readLocalPhoto(row.id):await readCloudPhoto(row.id)],{type:'image/jpeg'})
-        :(row.local?await readLocalMedia(row.id):await readCloudMedia(row.id)).blob
+        :(await readLocalMedia(row.id)).blob
       if(token!==folderThumbnailEpoch||owner!==activeSession.value)return
       const jpeg=await makeBrowserFolderThumbnail(blob)
       if(token!==folderThumbnailEpoch||owner!==activeSession.value)return
