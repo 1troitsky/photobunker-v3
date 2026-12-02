@@ -76,6 +76,7 @@ export type OutgoingMediaGrant={
   mediaId:string;contract:string;signature:string
   state:'queued'|'retry'|'sent'|'conflict';lastError?:string
   captureProof?:{contract:string;signature:string}
+  membershipProof?:import('../../assignments/application/assignment-outbox').GrantMembershipProof
 }
 export type ReceivedMediaGrant={
   grantId:string;mediaId:string;ownerAccountId:string
@@ -195,6 +196,7 @@ async function queueGrant(
   const candidate=safeSourceMediaId
     ?await requireSafeDerivativeCandidate(safeSourceMediaId,mediaId):null
   const peer=await pinnedPeer(recipientAccountId)
+  const membership=assignmentId?await (await import('../../assignments/application/assignment-outbox')).prepareGrantMembership(assignmentId,recipientAccountId):undefined
   const local=await listLocalMedia()
   const localRow=local.find(x=>x.mediaId===mediaId)
   const row=cloudSource??localRow
@@ -265,10 +267,12 @@ async function queueGrant(
   const signature=await sign(await importSigner(session.pkg.accountPkcs8),
     (curatorGrant?(previewSource?CURATOR_PREVIEW_DOMAIN:CURATOR_GRANT_DOMAIN):memberGrant?MEMBER_GRANT_DOMAIN:previewSource?PREVIEW_GRANT_DOMAIN:candidate?SAFE_GRANT_DOMAIN:
       assignmentId?SCOPED_GRANT_DOMAIN:GRANT_DOMAIN)+json)
+  const membershipProof=await membership?.(grantId,json)
   same(session)
   await db.grants.put({
     id:grantId,ownerAccountId:session.accountId,
     recipientAccountId,mediaId,contract:json,signature,state:'queued',
+    ...(membershipProof?{membershipProof}:{}),
     ...(assignmentId&&!previewSource&&!memberGrant&&!curatorGrant&&localRow?.capture?{captureProof:{...localRow.capture}}:{}),
   })
   void flushMediaGrants()
@@ -416,6 +420,7 @@ async function flushPass():Promise<void>{
       await jsonApi(URI+'/grants','POST',{
         contract:g.contract,signature:g.signature,
         ...(g.captureProof?{captureContract:g.captureProof.contract,captureSignature:g.captureProof.signature}:{}),
+        ...(g.membershipProof??{}),
       })
       same(session)
       await db.grants.update(g.id,{state:'sent',lastError:undefined})

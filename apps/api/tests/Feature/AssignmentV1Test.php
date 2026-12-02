@@ -284,7 +284,7 @@ final class AssignmentV1Test extends TestCase
         ]);
         $this->postJson($a.'/invites/'.$oldId.'/remove',$remove)->assertOk();
         $new=json_decode($old->contract_json,true);$newId=(string)Str::uuid();
-        $new['inviteId']=$newId;$new['role']='viewer';$new['envelope']['iv']=P::encode(random_bytes(12));
+        $new['inviteId']=$newId;$new['role']='contributor';$new['envelope']['iv']=P::encode(random_bytes(12));
         $invite=$this->signed('owner','pb3.assignment-invite.v1',$new);
         $payload=['version'=>1,'operationId'=>(string)Str::uuid(),'assignmentId'=>$this->assignmentId,
             'ownerAccountId'=>$old->owner_account_id,'recipientAccountId'=>$old->recipient_account_id,
@@ -315,6 +315,24 @@ final class AssignmentV1Test extends TestCase
         $this->assertDatabaseHas('assignment_invites_v1',['id'=>$newId,'state'=>'accepted']);
         $this->assertDatabaseHas('assignment_invites_v1',['id'=>$oldId,'state'=>'removed']);
         $this->assertDatabaseHas('media_recipient_grants_v1',['id'=>$scoped['grantId'],'state'=>'revoked']);
+        // A signed grant never admitted during the old epoch must NOT
+        // become valid merely because the same contributor has rejoined.
+        $this->as('recipient');
+        $oldGrant=DB::table('media_recipient_grants_v1')->where('id',$scoped['grantId'])->first();
+        $g=json_decode($oldGrant->contract_json,true);$g['grantId']=(string)Str::uuid();
+        $grant=$this->signed('recipient','pb3.media-grant.v2',$g);
+        $grantUrl='/media-shares/v1/grants';
+        $this->postJson($grantUrl,$grant)->assertConflict();
+        $bind=['version'=>1,'assignmentId'=>$this->assignmentId,'grantId'=>$g['grantId'],
+            'grantHash'=>hash('sha256',$grant['contract']),'ownerAccountId'=>$g['ownerAccountId'],
+            'recipientAccountId'=>$g['recipientAccountId'],
+            'members'=>[['accountId'=>$old->recipient_account_id,'inviteId'=>$oldId,'inviteHash'=>$old->contract_hash]]];
+        $stale=$this->signed('recipient','pb3.assignment-grant-membership.v1',$bind);
+        $this->postJson($grantUrl,[...$grant,'membershipContract'=>$stale['contract'],'membershipSignature'=>$stale['signature']])->assertConflict();
+        $bind['members'][0]['inviteId']=$newId;
+        $bind['members'][0]['inviteHash']=hash('sha256',$invite['contract']);
+        $current=$this->signed('recipient','pb3.assignment-grant-membership.v1',$bind);
+        $this->postJson($grantUrl,[...$grant,'membershipContract'=>$current['contract'],'membershipSignature'=>$current['signature']])->assertCreated();
     }
 
     public function test_p2_pending_invitation_can_be_cancelled_with_signed_removal():void

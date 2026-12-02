@@ -2074,6 +2074,43 @@ export async function queueAssignmentInvitation(
   return inviteId
 }
 
+export type GrantMembershipProof={membershipContract:string;membershipSignature:string}
+/** Freeze independently authenticated membership at explicit queue time.
+ * Offline legacy queues remain possible for first-epoch membership only. */
+export async function prepareGrantMembership(assignmentId:string,recipientId:string):Promise<((grantId:string,raw:string)=>Promise<GrantMembershipProof>)|undefined>{
+  const s=requireSession()
+  if(!s.online||!navigator.onLine)return undefined
+  const response=await jsonApi<{ownerAccountId:string;items:{accountId:string;inviteId:string;inviteHash:string;contract:string;signature:string}[]}>(
+    '/assignments/v1/'+encodeURIComponent(assignmentId)+'/grant-membership?recipientId='+encodeURIComponent(recipientId))
+  const owner=response.ownerAccountId
+  const expected=[...new Set([s.accountId,recipientId].filter(id=>id!==owner))].sort()
+  if(!Array.isArray(response.items)||response.items.length!==expected.length||!expected.length)
+    throw Error('assignment.grant_epoch_conflict')
+  const key=await importSpki(owner===s.accountId?s.pkg.accountSpki:(await pinnedPeer(owner)).accountSpki)
+  const members=[]
+  for(let i=0;i<response.items.length;i++){
+    const row=response.items[i]!,p=JSON.parse(row.contract)
+    if(row.accountId!==expected[i]||p.version!==1||p.assignmentId!==assignmentId
+      ||p.ownerAccountId!==owner||p.recipientAccountId!==row.accountId||p.inviteId!==row.inviteId
+      ||!validAssignmentRole(p.role)||row.inviteHash!==hex(await digest(new TextEncoder().encode(row.contract)))
+      ||!await verify(key,domain('invite')+row.contract,row.signature)
+      ||(owner!==s.accountId&&row.accountId===s.accountId&&p.role!=='contributor')
+      ||(owner!==s.accountId&&row.accountId===recipientId&&p.role!=='curator'))
+      throw Error('assignment.grant_epoch_conflict')
+    members.push({accountId:row.accountId,inviteId:row.inviteId,inviteHash:row.inviteHash})
+  }
+  assertSame(s)
+  return async(grantId,raw)=>{
+    assertSame(s)
+    const membershipContract=JSON.stringify({version:1,assignmentId,grantId,
+      grantHash:hex(await digest(new TextEncoder().encode(raw))),ownerAccountId:s.accountId,
+      recipientAccountId:recipientId,members})
+    const membershipSignature=await sign(await importSigner(s.pkg.accountPkcs8),'pb3.assignment-grant-membership.v1\n'+membershipContract)
+    assertSame(s)
+    return {membershipContract,membershipSignature}
+  }
+}
+
 /** Owner-confirmed new membership, never reuse the removed invitation ID. */
 export async function reinviteAssignmentMember(assignmentId:string,person:AssignmentParticipant,role:AssignmentRole):Promise<string>{
   const s=requireSession()

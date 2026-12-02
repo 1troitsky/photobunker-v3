@@ -35,6 +35,7 @@ export type OutgoingGrant={
   id:string;ownerAccountId:string;recipientAccountId:string;photoId:string
   contract:string;signature:string;state:'queued'|'retry'|'sent'|'conflict'
   lastError?:string
+  membershipProof?:import('../assignments/application/assignment-outbox').GrantMembershipProof
 }
 
 class GrantOutbox extends Dexie {
@@ -72,6 +73,7 @@ export async function queueRecipientGrant(
   if(s.accountId===recipientAccountId)throw new Error('share.cannot_share_self')
   // Only explicitly, independently fingerprint-confirmed peers may receive keys.
   const peer=await pinnedPeer(recipientAccountId)
+  const membership=assignmentId?await (await import('../assignments/application/assignment-outbox')).prepareGrantMembership(assignmentId,recipientAccountId):undefined
   const row=(await listLocalPhotos()).find(r=>r.photoId===photoId)
   if(!row || row.state!=='synced'||row.expiresAt<=Date.now()){
     throw new Error('share.photo_must_be_synced')
@@ -113,10 +115,11 @@ export async function queueRecipientGrant(
   const json=JSON.stringify(contract)
   const signature=await sign(await importSigner(s.pkg.accountPkcs8),
     (assignmentId?scopedGrantDomain:grantDomain)+json)
+  const membershipProof=await membership?.(grantId,json)
   still(s)
   const draft:OutgoingGrant={
     id:grantId,ownerAccountId:s.accountId,recipientAccountId,photoId,
-    contract:json,signature,state:'queued',
+    contract:json,signature,state:'queued',...(membershipProof?{membershipProof}:{}),
   }
   await db.transaction('rw',db.grants,async()=>{await db.grants.put(draft)})
   void flushRecipientGrants()
@@ -147,7 +150,7 @@ async function flushOnce():Promise<void> {
   for(const d of drafts.filter(x=>x.state==='queued'||x.state==='retry')){
     if(activeSession.value!==s)return
     try{
-      await jsonApi(path+'/grants','POST',{contract:d.contract,signature:d.signature})
+      await jsonApi(path+'/grants','POST',{contract:d.contract,signature:d.signature,...(d.membershipProof??{})})
       still(s)
       await db.grants.update(d.id,{state:'sent',lastError:undefined})
     }catch(error){
