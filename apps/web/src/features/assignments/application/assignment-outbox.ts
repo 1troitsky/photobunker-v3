@@ -2254,7 +2254,7 @@ export async function listAssignmentRemovalNotices():Promise<CheckedAssignmentRe
     // offline Fieldwork capture authority. Never clear personal photos,
     // encrypted outbox entries, owner-created assignments or file grants.
     await db.transaction('rw',
-      db.invites,db.capturePolicies,db.privateSummaries,db.revocations,db.removalHistory,db.rejoined,
+      [db.invites,db.capturePolicies,db.privateSummaries,db.revocations,db.removalHistory,db.rejoined],
       async()=>{
         assertSame(session)
         for(const {notice,hash} of verified){

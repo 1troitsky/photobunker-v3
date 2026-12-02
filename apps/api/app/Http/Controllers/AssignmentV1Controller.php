@@ -1053,6 +1053,24 @@ final class AssignmentV1Controller extends Controller
         },3);
     }
 
+    /** Minimal current membership evidence for an explicit prospective grant.
+     * Both parties must be eligible members; no arbitrary roster disclosure. */
+    public function grantMembership(Request $r,string $assignmentId)
+    {
+        [$actor]=$this->sync->actor($r);
+        $recipient=$r->query('recipientId');
+        abort_unless(is_string($recipient)&&$recipient!==$actor->id,422);P::uuid($recipient);
+        $a=$this->assignment($assignmentId);
+        abort_unless($a->state==='active'&&R::filesOpen($a),409);
+        if($actor->id!==$a->owner_account_id){
+            abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$actor->id)==='contributor',403);
+            if($recipient!==$a->owner_account_id)
+                abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$recipient)==='curator',403);
+        }
+        $proof=\App\Assignments\AssignmentGrantScope::grantMemberships($a,$actor->id,$recipient);
+        return $this->sync->json(['ownerAccountId'=>$a->owner_account_id,'items'=>$proof['items']]);
+    }
+
     /** New consent epoch: retain old invite/removal forever. Exact replay
      * acknowledges only the new invitation; no restoration of old grants. */
     public function reinvite(Request $r,string $assignmentId,string $oldInviteId)

@@ -157,6 +157,65 @@ final class AssignmentGrantScope
         return $invite->role;
     }
 
+    /** Current signed membership evidence for the non-owner grant parties.
+     * Must be called under the assignment lock at grant admission. */
+    public static function grantMemberships(object $a,string $sender,string $recipient):array
+    {
+        $ids=array_values(array_unique(array_diff([$sender,$recipient],[$a->owner_account_id])));
+        sort($ids,SORT_STRING);
+        $items=[];$changed=false;
+        foreach($ids as $id){
+            self::requireViewingMember($a->id,$a->owner_account_id,$id);
+            $i=DB::table('assignment_invites_v1')->where('assignment_id',$a->id)
+                ->where('recipient_account_id',$id)->where('state','accepted')
+                ->whereNotExists(static function($rev){
+                    $rev->selectRaw('1')->from('assignment_member_removals_v1 as rm')
+                        ->whereColumn('rm.invite_id','assignment_invites_v1.id');
+                })->first();
+            abort_unless($i,410);
+            $changed=$changed||DB::table('assignment_member_reinvites_v1')->where('new_invite_id',$i->id)->exists()
+                ||DB::table('assignment_member_role_events_v1')->where('invite_id',$i->id)->exists();
+            $items[]=['accountId'=>$id,'inviteId'=>$i->id,'inviteHash'=>$i->contract_hash,
+                'contract'=>$i->contract_json,'signature'=>$i->owner_signature];
+        }
+        return ['items'=>$items,'changed'=>$changed];
+    }
+
+    /** Detached sender-signed proof, generated at explicit grant creation,
+     * NOT during retries. Legacy unbound grants only enter unchanged epochs. */
+    public static function requireGrantEpoch(array $grant,array $body,object $sender):void
+    {
+        if(!isset($grant['assignmentId'])) {
+            abort_if(isset($body['membershipContract'])||isset($body['membershipSignature']),422);
+            return;
+        }
+        $a=DB::table('assignment_records_v1')->where('id',$grant['assignmentId'])->lockForUpdate()->first();
+        abort_unless($a,404);
+        $proof=isset($body['membershipContract'])||isset($body['membershipSignature']);
+        // Preserve existing v1/v2 legacy fixtures and first-epoch behavior:
+        // only fetch signed membership rows when evidence is supplied or a
+        // role/reinvite event exists for one of the actual parties.
+        $ids=array_values(array_diff([$sender->id,$grant['recipientAccountId']],[$a->owner_account_id]));
+        $changed=DB::table('assignment_invites_v1 as i')->where('i.assignment_id',$a->id)
+            ->whereIn('i.recipient_account_id',$ids)->where(function($q){
+                $q->whereExists(static function($sub){$sub->selectRaw('1')->from('assignment_member_role_events_v1 as e')->whereColumn('e.invite_id','i.id');})
+                    ->orWhereExists(static function($sub){$sub->selectRaw('1')->from('assignment_member_reinvites_v1 as e')->whereColumn('e.new_invite_id','i.id');});
+            })->exists();
+        if(!$proof){abort_if($changed,409,'assignment.grant_epoch_required');return;}
+        abort_unless(is_string($body['membershipContract']??null)&&is_string($body['membershipSignature']??null),422);
+        $c=AssignmentContract::signed($body['membershipContract'],$body['membershipSignature'],
+            $sender->account_spki,'pb3.assignment-grant-membership.v1',[
+                'version','assignmentId','grantId','grantHash','ownerAccountId','recipientAccountId','members',
+            ]);
+        $current=self::grantMemberships($a,$sender->id,$grant['recipientAccountId']);
+        $members=array_map(static fn($i)=>['accountId'=>$i['accountId'],'inviteId'=>$i['inviteId'],'inviteHash'=>$i['inviteHash']],$current['items']);
+        abort_unless($c['version']===1&&$c['assignmentId']===$a->id
+            &&$c['grantId']===$grant['grantId']&&$c['ownerAccountId']===$sender->id
+            &&$c['recipientAccountId']===$grant['recipientAccountId']
+            &&$c['grantHash']===hash('sha256',$body['contract'])
+            &&$c['members']===$members,409,'assignment.grant_epoch_conflict');
+    }
+
     public static function requireReadable(?string $assignmentId):void
     {
         if($assignmentId===null)return; // independent signed v1 grant

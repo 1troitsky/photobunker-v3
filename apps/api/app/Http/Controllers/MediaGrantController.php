@@ -79,7 +79,8 @@ final class MediaGrantController extends Controller
         [$owner]=$this->sync->actor($request);
         $input=$request->json()->all();
         $withCapture=array_key_exists('captureContract',$input)||array_key_exists('captureSignature',$input);
-        $body=P::exact($input,['contract','signature',...($withCapture?['captureContract','captureSignature']:[])]);
+        $withEpoch=array_key_exists('membershipContract',$input)||array_key_exists('membershipSignature',$input);
+        $body=P::exact($input,['contract','signature',...($withCapture?['captureContract','captureSignature']:[]),...($withEpoch?['membershipContract','membershipSignature']:[])]);
         if($withCapture)abort_unless(is_string($body['captureContract'])&&is_string($body['captureSignature']),422);
         abort_unless(is_string($body['contract'])&&is_string($body['signature']),422);
         $grant=$this->contract($body['contract']);
@@ -169,6 +170,7 @@ final class MediaGrantController extends Controller
             if(in_array($grant['version'],[1,3],true))
                 \App\Assignments\AssignmentMemberMediaGrant::requireUnscopedCreation($owner->id,
                     $grant['version']===3?[$media->id,$source->id]:[$media->id]);
+            AScope::requireGrantEpoch($grant,$body,$owner);
             DB::table('media_recipient_grants_v1')->insert([
                 'id'=>$grant['grantId'],'media_id'=>$media->id,
                 'owner_account_id'=>$owner->id,

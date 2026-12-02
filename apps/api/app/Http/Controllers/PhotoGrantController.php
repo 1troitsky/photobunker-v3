@@ -62,7 +62,9 @@ final class PhotoGrantController extends Controller
     public function create(Request $request) {
         $this->sync->origin($request);
         [$owner]=$this->sync->actor($request);
-        $body=P::exact($request->json()->all(),['contract','signature']);
+        $input=$request->json()->all();
+        $withEpoch=array_key_exists('membershipContract',$input)||array_key_exists('membershipSignature',$input);
+        $body=P::exact($input,['contract','signature',...($withEpoch?['membershipContract','membershipSignature']:[])]);
         abort_unless(is_string($body['contract'])&&is_string($body['signature']),422);
         $grant=$this->contract($body['contract']);
         abort_unless($grant['ownerAccountId']===$owner->id,403);
@@ -111,6 +113,7 @@ final class PhotoGrantController extends Controller
                     $recipient->id,$grant['expiresAt'],'photo');
                 AScope::requirePhotoCapture($assignment,$photo);
             }
+            AScope::requireGrantEpoch($grant,$body,$owner);
             DB::table('photo_access_grants')->insert([
                 'id'=>$grant['grantId'],'photo_id'=>$photo->id,'owner_account_id'=>$owner->id,
                 'recipient_account_id'=>$recipient->id,'recipient_key_digest'=>$directory->descriptor_hash,
