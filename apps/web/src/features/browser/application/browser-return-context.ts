@@ -81,6 +81,16 @@ export function peekOriginPager(
     position:index+1,total:source.fileKeys.length,
   }
 }
+/** Bounded thumbnail window of the exact same pager. No authorization is
+ * implied; the Viewer resolves each candidate with its normal readers. */
+export function peekOriginWindow(accountId:string,deviceId:string,currentKey:string):OriginNeighbor[]|null{
+  if(!source||source.accountId!==accountId||source.deviceId!==deviceId)return null
+  const index=source.fileKeys.indexOf(currentKey)
+  if(index<0)return null
+  const start=Math.max(0,Math.min(index-3,source.fileKeys.length-7))
+  return source.fileKeys.slice(start,start+7).map(parseNeighbor)
+    .filter((row):row is OriginNeighbor=>row!==null)
+}
 /** Browser v3 → File Viewer 1.0 shows the actual locally decrypted
  * folder path. No private string is returned for other identities or files
  * outside the original authorized pager. */

@@ -5,7 +5,10 @@ export async function openImportSheet(page:Page):Promise<Locator>{
   const sheet=page.getByTestId('browser-import-sheet')
   if(await page.getByTestId('browser-maintenance').isVisible())await page.getByTestId('browser-maintenance-close').click()
   if(await page.getByTestId('browser-archive-preferences').isVisible())await page.getByTestId('browser-settings-close').click()
-  if(!await sheet.isVisible())await page.getByTestId('browser-header-upload').click()
+  if(!await sheet.isVisible()){
+    if(!await page.getByTestId('browser-header-upload').isVisible())await page.getByTestId('browser-header-add').click()
+    await page.getByTestId('browser-header-upload').click()
+  }
   await expect(sheet).toBeVisible()
   return sheet
 }

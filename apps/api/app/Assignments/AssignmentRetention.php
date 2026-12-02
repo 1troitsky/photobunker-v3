@@ -14,14 +14,16 @@ final class AssignmentRetention
 {
     public static function validate(array $c,string $owner,string $assignment):void
     {
-        abort_unless(($c['version']??null)===1
+        abort_unless(in_array($c['version']??null,[1,2],true)
             &&($c['assignmentId']??null)===$assignment
             &&($c['ownerAccountId']??null)===$owner
             &&is_int($c['fromRetentionRevision']??null)
             &&$c['fromRetentionRevision']>=1
             &&$c['fromRetentionRevision']<=1000
             &&($c['toRetentionRevision']??null)===$c['fromRetentionRevision']+1
-            &&($c['deleteOriginals']??null)===false,422);
+            &&is_bool($c['deleteOriginals']??null)
+            &&($c['version']===2||$c['deleteOriginals']===false)
+            &&(!$c['deleteOriginals']||is_int($c['assignmentAccessUntil']??null)),422);
         foreach(['assignmentId','ownerAccountId','operationId'] as $key)
             \App\Identity\Protocol::uuid($c[$key]??null);
         foreach(['rootPolicyHash','previousRetentionHash'] as $key)
@@ -51,16 +53,18 @@ final class AssignmentRetention
         abort_unless(is_string($raw),409);
         $data=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         abort_unless(is_array($data)
-            &&($data['version']??null)===1
+            &&in_array($data['version']??null,[1,2],true)
             &&($data['toRetentionRevision']??null)===$revision
-            &&($data['deleteOriginals']??null)===false
+            &&is_bool($data['deleteOriginals']??null)
+            &&($data['version']===2||$data['deleteOriginals']===false)
+            &&(!$data['deleteOriginals']||is_int($data['assignmentAccessUntil']??null))
             &&($data['filesAccessUntil']??null)===($a->files_access_until??null)
             &&($data['assignmentAccessUntil']??null)===($a->assignment_access_until??null),
             409);
         return [
             'filesAccessUntil'=>$data['filesAccessUntil'],
             'assignmentAccessUntil'=>$data['assignmentAccessUntil'],
-            'deleteOriginals'=>false,
+            'deleteOriginals'=>$data['deleteOriginals'],
         ];
     }
 

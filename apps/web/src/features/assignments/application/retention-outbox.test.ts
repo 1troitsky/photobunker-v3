@@ -13,6 +13,29 @@ import type {AssignmentListing,AssignmentRetention} from './assignment-outbox'
 afterEach(()=>{activeSession.value=null})
 
 describe('P1-21 owner-signed durable assignment retention',()=>{
+  it('signs an explicit v2 creation intent and rejects a v1 substitution',async()=>{
+    const owner=crypto.randomUUID()
+    const {pkg}=await freshPackage(owner)
+    activeSession.value={accountId:owner,deviceId:crypto.randomUUID(),pkg,online:false} as Session
+    const deadline=Date.now()+3*86400000
+    const id=await queueAssignmentCreation({title:'Owner deletion',instructions:'',photoGoal:1,
+      initialRetention:{filesAccessUntil:null,assignmentAccessUntil:deadline,deleteOriginals:true}})
+    const ops=(await listAssignmentOperations()).filter(op=>JSON.parse(op.contract).assignmentId===id)
+    const create=ops.find(op=>op.kind==='create')!
+    const retention=ops.find(op=>op.kind==='retention')!
+    const root=JSON.parse(create.contract)
+    expect(JSON.parse(retention.contract)).toMatchObject({version:2,deleteOriginals:true,assignmentAccessUntil:deadline})
+    const row:AssignmentListing={assignmentId:id,ownerAccountId:owner,ownerAccountSpki:pkg.accountSpki,
+      state:'active',revision:1,policyRevision:1,privateRevision:1,retentionRevision:2,
+      policyContract:create.contract,policySignature:create.signature,privateEnvelope:root.privateEnvelope,
+      stateContract:null,stateSignature:null,startsAt:root.startsAt,endsAt:root.endsAt,
+      photoGoal:1,confirmedPhotoCount:0,filesAccessUntil:null,assignmentAccessUntil:deadline,
+      retentionAmendmentContract:retention.contract,retentionAmendmentSignature:retention.signature}
+    await expect(verifySignedAssignmentPolicy(row,true)).resolves.toBeUndefined()
+    expect(signedAssignmentRetention(row).deleteOriginals).toBe(true)
+    await expect(verifySignedAssignmentPolicy({...row,retentionAmendmentContract:retention.contract.replace('"version":2','"version":1')},true))
+      .rejects.toThrow('assignment.retention_not_authenticated')
+  })
   it('queues only an immutable-root-bound operation and rejects forged, stale and unsafe revisions',async()=>{
     const owner=crypto.randomUUID()
     const {pkg}=await freshPackage(owner)
@@ -107,7 +130,7 @@ describe('P1-21 owner-signed durable assignment retention',()=>{
     await expect(queueAssignmentRetentionChange(id,next))
       .rejects.toThrow('assignment.retention_edit_pending')
     await expect(queueAssignmentRetentionChange(id,{
-      ...next,deleteOriginals:true,
+      ...next,assignmentAccessUntil:null,deleteOriginals:true,
     } as unknown as AssignmentRetention))
       .rejects.toThrow('assignment.invalid_retention')
   })

@@ -232,39 +232,54 @@ async function copyDraft(): Promise<void> {
 </template>
 
 <style scoped>
-.help-center{width:100%;max-width:920px;margin:0 auto;padding:22px 14px 40px;color:var(--text,#f3f3f3);font-size:13px;line-height:1.48}
+.help-center{width:100%;max-width:920px;margin:0 auto;padding:22px 14px 40px;color:var(--text,var(--ui-text));font-size:13px;line-height:1.48}
 .help-center h1{font-size:27px;line-height:1.12;letter-spacing:-.04em;margin:0}
 .help-center h2{font-size:13px;margin:20px 0 10px}
 .help-center h3{font-size:13px;margin:0 0 7px}
 .help-center p{line-height:1.6}
 .help-heading{display:flex;gap:12px;align-items:center;margin-bottom:20px}
-.help-heading p,.help-muted{color:#aaa;font-size:12px;margin:7px 0 12px}
+.help-heading p,.help-muted{color:var(--ui-muted);font-size:12px;margin:7px 0 12px}
 .help-back{border:0;background:none;color:inherit;font-size:29px;line-height:1;min-width:34px;min-height:44px;cursor:pointer}
-.help-intro{color:#bbb;max-width:660px;margin-bottom:20px}
-.help-input{width:100%;min-height:42px;padding:10px 12px;color:inherit;background:#292929;border:1px solid #4a4a4a;border-radius:8px;font:inherit}
+.help-intro{color:var(--ui-muted);max-width:660px;margin-bottom:20px}
+.help-input{width:100%;min-height:42px;padding:10px 12px;color:inherit;background:var(--ui-control);border:1px solid var(--ui-border-strong);border-radius:8px;font:inherit}
 .help-field{display:block;font-size:12px;font-weight:600;margin:15px 0 6px}
 .help-input:focus-visible,.help-center button:focus-visible,.help-faq summary:focus-visible{outline:2px solid var(--accent,#1ed760);outline-offset:2px}
-.help-group{margin:20px 0}.help-group h2{color:#aaa;font-size:12px}
-.help-list,.help-faq-list{background:var(--surface,#202020);border-radius:9px;overflow:hidden}
-.help-row{width:100%;min-height:58px;text-align:left;border:0;border-bottom:1px solid #363636;background:transparent;color:inherit;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px;cursor:pointer}
-.help-row:last-child{border-bottom:0}.help-row:hover{background:#292929}
-.help-row strong{display:block;font-size:13px}.help-row small{display:block;color:#a4a4a4;margin-top:4px;font-size:11px}
-.help-row>span:last-child{font-size:22px;color:#aaa}
-.help-hero,.help-panel,.help-legal{background:var(--surface,#202020);padding:18px;border-radius:9px;margin:15px 0}
+.help-group{margin:20px 0}.help-group h2{color:var(--ui-muted);font-size:12px}
+.help-list,.help-faq-list{background:var(--surface,var(--ui-surface));border-radius:9px;overflow:hidden}
+.help-row{width:100%;min-height:58px;text-align:left;border:0;border-bottom:1px solid var(--ui-border);background:transparent;color:inherit;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px;cursor:pointer}
+.help-row:last-child{border-bottom:0}.help-row:hover{background:var(--ui-control)}
+.help-row strong{display:block;font-size:13px}.help-row small{display:block;color:var(--ui-muted);margin-top:4px;font-size:11px}
+.help-row>span:last-child{font-size:22px;color:var(--ui-muted)}
+.help-hero,.help-panel,.help-legal{background:var(--surface,var(--ui-surface));padding:18px;border-radius:9px;margin:15px 0}
 .help-hero h2{font-size:18px;margin:0 0 12px}
 .help-feature-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.help-feature-list article{background:var(--surface,#202020);padding:15px;border-radius:9px}
-.help-feature-list p{margin:0;color:#b3b3b3}
-.help-faq{border-bottom:1px solid #363636}.help-faq:last-child{border:0}
+.help-feature-list article{background:var(--surface,var(--ui-surface));padding:15px;border-radius:9px}
+.help-feature-list p{margin:0;color:var(--ui-muted)}
+.help-faq{border-bottom:1px solid var(--ui-border)}.help-faq:last-child{border:0}
 .help-faq summary{cursor:pointer;min-height:54px;padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600;list-style:none}
 .help-faq summary::-webkit-details-marker{display:none}.help-faq[open] summary span{transform:rotate(180deg)}
-.help-faq p{margin:0;padding:0 14px 16px;color:#b8b8b8}
-.help-action{display:inline-flex;justify-content:center;align-items:center;min-height:42px;padding:10px 15px;margin:8px 8px 8px 0;border:1px solid #555;background:#303030;color:inherit;border-radius:8px;font:inherit;cursor:pointer}
-.help-action.primary{background:var(--accent,#1ed760);color:#111;border:0;font-weight:700}
-.help-error{color:#ff8989}.help-draft{border-top:1px solid #444;margin-top:18px;padding-top:12px}
+.help-faq p{margin:0;padding:0 14px 16px;color:var(--ui-muted)}
+.help-action{display:inline-flex;justify-content:center;align-items:center;min-height:42px;padding:10px 15px;margin:8px 8px 8px 0;border:1px solid var(--ui-border-strong);background:var(--ui-raised);color:inherit;border-radius:8px;font:inherit;cursor:pointer}
+.help-action.primary{background:var(--accent,#1ed760);color:var(--ui-accent-on);border:0;font-weight:700}
+.help-error{color:#ff8989}.help-draft{border-top:1px solid var(--ui-border);margin-top:18px;padding-top:12px}
 .help-draft pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;max-height:240px;overflow:auto;user-select:text}
-.help-legal{border:1px solid #555}.help-legal>strong{font-size:11px;color:#e6c886;letter-spacing:.03em}
+.help-legal{border:1px solid var(--ui-border-strong)}.help-legal>strong{font-size:11px;color:#e6c886;letter-spacing:.03em}
 .help-legal h2{font-size:17px}
 @media(max-width:560px){.help-center{padding:18px 12px 34px}.help-feature-list{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.help-center *{scroll-behavior:auto!important;transition:none!important}}
+
+.help-center{color:var(--ui-text);font-size:17px;padding:12px 16px 28px;line-height:1.5}
+.help-center h1{font-size:24px}.help-center h2,.help-group h2{font-size:20px;color:var(--ui-text)}.help-center h3{font-size:18px}
+.help-heading p,.help-muted,.help-intro,.help-feature-list p,.help-row small,.help-faq p{font-size:15px;color:var(--ui-muted)}
+.help-back{width:50px;height:50px;border-radius:50%;background:var(--ui-control);color:var(--ui-text)}
+.help-field{font-size:16px}
+.help-input{min-height:50px;border:0;border-radius:25px;background:var(--ui-control);color:var(--ui-text);font-size:18px;padding-inline:16px}
+.help-list,.help-faq-list{background:transparent;border-radius:0}
+.help-row{min-height:68px;padding:13px 0;border-color:var(--ui-border)}
+.help-row strong{font-size:18px}
+.help-hero,.help-panel,.help-legal,.help-feature-list article{background:var(--ui-surface);border-color:var(--ui-border);border-radius:20px}
+.help-faq{border-color:var(--ui-border)}.help-faq summary{min-height:60px;font-size:17px}
+.help-action{min-height:50px;border:0;border-radius:25px;background:var(--ui-control);color:var(--ui-text);font-size:17px}
+.help-action.primary{background:var(--ui-accent-fill);color:var(--ui-accent-on)}
+.help-legal>strong{color:var(--ui-warning);font-size:14px}.help-error{color:var(--ui-danger)}
 </style>

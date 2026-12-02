@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
+import {t} from '../ui/fieldwork/ui-language'
 import { formatCoordinatePair,formatGPS } from '../ui/fieldwork/format-gps'
+import {createPhotoSwipe} from '../ui/fieldwork/photo-swipe'
+import {dockRoot} from '../ui/fieldwork/dock-tab-memory'
 import {computed,nextTick,onBeforeUnmount,onMounted,onUnmounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,RouterLink,useRoute,useRouter} from 'vue-router'
 import {
   armBrowserReturn,discardBrowserReturnContext,
-  peekOriginPager,peekOriginBreadcrumb,noteViewerPosition,
+  peekOriginPager,peekOriginBreadcrumb,peekOriginWindow,noteViewerPosition,
 } from '../features/browser/application/browser-return-context'
 import {activeSession} from '../features/identity/application/session'
 import {sameSessionDevice} from '../features/identity/application/session-device'
@@ -16,15 +20,17 @@ import type {PublicationSource,PublicPolicyDraft,PublicPolicyField}
   from '../features/media/application/public-card-policy'
 import {contentEditState,flushContentEdits,queueContentEdit,readContentHead,type ContentHead}
   from '../features/local-storage/application/private-content-revision'
-import {getCachedAssignmentForEdit,getServerAssignmentForEdit,signedPolicyRequirements,signedAdvancedRequirements,
+import {getCachedAssignmentForEdit,getServerAssignmentForEdit,listCachedAssignmentSnapshots,assignmentFilesOpenAt,signedPolicyRequirements,signedAdvancedRequirements,
   verifySignedAssignmentPolicy,effectiveAssignmentEnvelope,type AssignmentListing} from '../features/assignments/application/assignment-outbox'
+import {assignmentEditScopes,requireAssignmentEditing,ownerPhotoEditIntent} from '../features/assignments/application/assignment-edit-guard'
+import {assignmentFileName,signedNumberFiles} from '../features/assignments/domain/assignment-file-number'
 import {localDatetime} from '../features/assignments/application/schedule-editor'
 import {openOwnerAssignment} from '../features/assignments/infrastructure/assignment-crypto'
 import {validateAdvancedFields} from '../features/assignments/domain/advanced-rules'
 const publicationOpen=ref(false)
 const downloadOpen=ref(false)
 let downloadIntent:{url:string;session:NonNullable<typeof activeSession.value>}|null=null
-function cancelDownload():void{downloadOpen.value=false;downloadIntent=null;void nextTick(()=>document.querySelector<HTMLButtonElement>('.shell-header button[aria-label="Скачать"]')?.focus())}
+function cancelDownload():void{downloadOpen.value=false;downloadIntent=null;void nextTick(()=>(document.querySelector<HTMLButtonElement>('[data-testid="viewer-header-more"]')??document.querySelector<HTMLButtonElement>('.shell-header button[aria-label="'+t('Скачать')+'"]'))?.focus())}
 const photoFullscreen=ref(false)
 const photoFullscreenDialog=ref<HTMLElement|null>(null)
 function closePhotoFullscreen():void{
@@ -100,7 +106,10 @@ import {
 } from '../features/browser/application/photo-inline-placement'
 import type {WavClip} from '../features/browser/application/audio-wav'
 import type {VideoStill} from '../features/browser/application/video-still'
-import {buildCatalog} from '../features/browser/application/catalog'
+import {buildCatalog,filterCatalog} from '../features/browser/application/catalog'
+import {makeBrowserFolderThumbnail} from '../features/browser/application/browser-folder-thumbnail'
+import MediaSharePanel from '../features/media/ui/MediaSharePanel.vue'
+import SharePanel from '../features/sharing/SharePanel.vue'
 import {appendAuthenticatedCatalogPage}
   from '../features/browser/application/authenticated-catalog-page'
 import {findViewerTargetInBoundedIndex}
@@ -123,12 +132,14 @@ const editorMode=computed(()=>route.name==='browser-editor')
 const editorTab=ref<'info'|'media'|'review'>(
   route.query.tab==='media'?'media':'info',
 )
+const nativePhotoWorkspace=computed(()=>editorMode.value&&route.query.tab==='media'&&preview.value?.type==='photo'&&!!fileUrl.value&&!!activeSession.value)
 const photoTools=[
   {id:'frame',label:'Кадр'},{id:'color',label:'Цвет'},{id:'draw',label:'Рисовать'},
-  {id:'text',label:'Текст'},{id:'shape',label:'Фигуры'},
+  {id:'text',label:'Текст'},{id:'shape',label:'Фигуры'},{id:'mask',label:'Маски'},
 ] as const
 type PhotoTool=typeof photoTools[number]['id']
 const photoTool=ref<PhotoTool>('frame')
+const nativeTools=photoTools.filter(tool=>tool.id!=='shape')
 const photoDimensions=ref('')
 function updatePhotoDimensions(event:Event):void{
   const image=event.currentTarget
@@ -140,7 +151,7 @@ async function selectPhotoTool(tool:PhotoTool):Promise<void>{
   if(inlinePhotoText.value)return
   photoTool.value=tool
   if(tool!=='draw')activePaintTool.value=null
-  if(tool==='draw'||tool==='text'||tool==='shape'){
+  if(tool==='draw'||tool==='text'||tool==='shape'||tool==='mask'){
     if(showBefore.value)showBefore.value=false
     if(!cropResult.value)await createCroppedPhoto()
     if(photoTool.value==='draw'&&cropResult.value&&!activePaintTool.value)choosePhotoTool('brush')
@@ -158,14 +169,15 @@ const stage=ref<HTMLElement|null>(null)
 const panel=ref<'info'|'editor'|null>(null)
 const sheetClose=ref<HTMLButtonElement|null>(null)
 let panelOpener:HTMLElement|null=null
-async function openPanel(kind:'info'|'editor'):Promise<void>{
+async function openPanel(kind:'info'|'editor',photoWorkspace=false):Promise<void>{
   if(!fileUrl.value||!preview.value)return
   if(kind==='editor'){
     if(!current.value)return
-    editorTab.value=preview.value.type==='photo'?'info':'media'
+    try{await ensureFileEditable()}catch(e){error.value=explain(e);return}
+    editorTab.value=preview.value.type==='photo'&&!photoWorkspace?'info':'media'
     await router.push({name:'browser-editor',params:{
       protocol:current.value.protocol,id:current.value.id,
-    },query:preview.value.type==='photo'?{}:{tab:'media'}})
+    },query:preview.value.type==='photo'&&!photoWorkspace?{}:{tab:'media'}})
     return
   }
   panelOpener=document.activeElement instanceof HTMLElement
@@ -180,6 +192,7 @@ function closePanel():void{
   const previous=panelOpener
   panelOpener=null
   if(previous?.isConnected)void nextTick(()=>previous.focus())
+  else if(!editorMode.value)void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="viewer-header-more"]')?.focus())
 }
 function onSheetKeydown(event:KeyboardEvent):void{
   if(editorMode.value)return
@@ -231,6 +244,7 @@ const cropBusy=ref(false)
 const cropError=ref('')
 const cropNotice=ref('')
 const cropSavedId=ref<string|null>(null)
+const cropReplacement=ref(false)
 const safeCandidateIntent=ref(false)
 const safeSourceEligible=computed(()=>current.value?.protocol==='media'
   &&mediaLocal.value.some(row=>row.mediaId===current.value?.id
@@ -339,6 +353,67 @@ const notice=ref('')
 const fileUrl=ref('')
 const fileBlob=ref<Blob|null>(null)
 const preview=ref<Preview|null>(null)
+const offlineNumberedAssignments=ref<Set<string>>(new Set())
+const editScopes=computed(()=>{
+  const target=current.value
+  if(!target)return []
+  const local=target.protocol==='photo'?photoLocal.value.find(row=>row.photoId===target.id):mediaLocal.value.find(row=>row.mediaId===target.id)
+  const cloud=target.protocol==='photo'?photoCloud.value.find(row=>row.photoId===target.id):mediaCloud.value.find(row=>row.mediaId===target.id)
+  return assignmentEditScopes(preview.value,local,cloud)
+})
+const editScopeKey=computed(()=>editScopes.value.join(','))
+const checkedEdit=ref<{key:string;allowed:boolean}|null>(null)
+const canEditFile=computed(()=>{
+  if(!preview.value||!current.value||!activeSession.value)return false
+  if(!editScopes.value.length){
+    // Cloud-only files need a catalog binding before a personal edit is offered.
+    return preview.value.origin==='local'||(!indexBusy.value&&(current.value.protocol==='photo'
+      ?photoCloud.value.some(x=>x.photoId===current.value?.id)
+      :mediaCloud.value.some(x=>x.mediaId===current.value?.id)))
+  }
+  return checkedEdit.value?.key===editScopeKey.value&&checkedEdit.value.allowed
+})
+watch([editScopeKey,activeSession,current,preview],async([key,session],_previous,cleanup)=>{
+  let canceled=false
+  cleanup(()=>{canceled=true})
+  checkedEdit.value=null
+  if(!session||!key)return
+  try{
+    await requireAssignmentEditing(key.split(','))
+    if(!canceled)checkedEdit.value={key,allowed:true}
+  }catch{if(!canceled)checkedEdit.value={key,allowed:false}}
+},{immediate:true})
+async function ensureFileEditable():Promise<void>{
+  const session=activeSession.value,target=current.value
+  if(!session||!target||!preview.value)throw Error('assignment.edit_disabled')
+  // Index hydration may discover an additional assignment scope while the
+  // authorization request is in flight. Recheck the complete new scope,
+  // never authorize using the old one; do not retry across trust boundaries.
+  for(let attempt=0;attempt<3;attempt++){
+    const key=editScopeKey.value
+    if(!key&&!canEditFile.value)throw Error('assignment.edit_disabled')
+    try{await requireAssignmentEditing(editScopes.value)}
+    catch(e){checkedEdit.value={key,allowed:false};throw e}
+    if(!sameSessionDevice(session,activeSession.value)||!current.value
+      ||viewerKey(target)!==viewerKey(current.value)||!preview.value)
+      throw Error('assignment.edit_disabled')
+    if(key!==editScopeKey.value)continue
+    if(key)checkedEdit.value={key,allowed:true}
+    return
+  }
+  throw Error('assignment.edit_disabled')
+}
+
+const numberedPreviewName=computed(()=>{
+  const target=current.value,p=preview.value
+  if(!target||!p)return ''
+  const row=target.protocol==='photo'?photoCloud.value.find(x=>x.photoId===target.id):mediaCloud.value.find(x=>x.mediaId===target.id)
+  if(row)return assignmentFileName(row.assignmentId,row.assignmentFileNumber,p.name,p.mime)??p.name
+  const local=target.protocol==='photo'?photoLocal.value.find(x=>x.photoId===target.id):mediaLocal.value.find(x=>x.mediaId===target.id)
+  const cached=local?.assignmentCatalogBinding
+  return cached&&offlineNumberedAssignments.value.has(cached.assignmentId)
+    ?assignmentFileName(cached.assignmentId,cached.fileNumber,p.name,p.mime)??p.name:p.name
+})
 const privateCopyDraft=ref<PersonalMediaCopyDraft>({
   name:'',description:'',category:'',tags:[],coordinates:'',
 })
@@ -474,7 +549,7 @@ function resetPrivateCopyDraft():void{
 }
 const personalCopyEligible=computed(()=>{
   const target=current.value,source=preview.value
-  if(!target||!source||!activeSession.value||!fileBlob.value||!fileUrl.value)return false
+  if(!target||!source||!activeSession.value||!fileBlob.value||!fileUrl.value||editScopes.value.length)return false
   if(target.protocol==='photo'){
     if(source.assignmentCapture)return false
     if(source.origin==='local')return photoLocal.value.some(row=>row.photoId===target.id
@@ -631,9 +706,77 @@ const adjacent=computed(()=>{
   // bounded index navigation from V-38.
   return adjacentFiles(files.value,target)
 })
+const stripEntries=computed(()=>{
+  const identity=activeSession.value,target=current.value
+  if(!identity||!target||editorMode.value||preview.value?.type!=='photo')return []
+  const scoped=peekOriginWindow(identity.accountId,identity.deviceId,viewerKey(target))
+  if(scoped)return scoped
+  const ordered=filterCatalog(files.value,{type:'all',query:'',sort:'newest'})
+  const index=ordered.findIndex(row=>row.key===viewerKey(target))
+  if(index<0)return []
+  const start=Math.max(0,Math.min(index-3,ordered.length-7))
+  return ordered.slice(start,start+7).map(row=>({source:row.source,id:row.id}))
+})
+const stripKey=(item:{source:'photo'|'media';id:string})=>item.source+':'+item.id
+const stripUrls=ref<Record<string,string>>({})
+let stripEpoch=0
+function clearStrip():void{
+  ++stripEpoch
+  for(const url of Object.values(stripUrls.value))URL.revokeObjectURL(url)
+  stripUrls.value={}
+}
+async function warmStrip():Promise<void>{
+  clearStrip()
+  const token=stripEpoch,session=activeSession.value,target=current.value
+  if(!session||!target||!fileBlob.value||editorMode.value)return
+  for(const entry of stripEntries.value){
+    if(token!==stripEpoch||!sameSessionDevice(session,activeSession.value))return
+    const key=stripKey(entry)
+    const row=files.value.find(x=>x.key===key)
+    if(row&&row.expiresAt<=Date.now())continue
+    try{
+      let blob:Blob
+      if(key===viewerKey(target))blob=fileBlob.value
+      // Do not pull unbounded cloud originals merely to populate a strip.
+      // Locally encrypted photos are decoded sequentially and immediately
+      // reduced to small, volatile thumbnails. Other files keep type glyphs.
+      else if(row?.local&&row.type==='photo')
+        blob=row.source==='photo'?await readLocalPhoto(row.id):(await readLocalMedia(row.id)).blob
+      else continue
+      const thumb=await makeBrowserFolderThumbnail(blob,96)
+      if(token!==stripEpoch||!sameSessionDevice(session,activeSession.value))return
+      stripUrls.value={...stripUrls.value,[key]:URL.createObjectURL(thumb)}
+    }catch{/* No fabricated preview or fallback to a different file. */}
+  }
+}
+watch([stripEntries,fileBlob,activeSession,editorMode],()=>{void warmStrip()})
+const shareDialog=ref<HTMLDialogElement|null>(null)
+const shareOpen=ref(false)
+const sharePhotoRows=computed(()=>current.value?.protocol==='photo'?photoLocal.value.filter(x=>x.photoId===current.value?.id&&x.state==='synced'):[])
+const shareMediaRows=computed(()=>current.value?.protocol==='media'?mediaLocal.value.filter(x=>x.mediaId===current.value?.id&&x.state==='synced'):[])
+const viewerOnline=ref(typeof navigator==='undefined'||navigator.onLine)
+function updateViewerOnline():void{
+  viewerOnline.value=navigator.onLine
+  if(!viewerOnline.value)closeShare()
+}
+const canShareFile=computed(()=>viewerOnline.value&&!!fileUrl.value&&!!activeSession.value?.online&&(
+  sharePhotoRows.value.length+shareMediaRows.value.length===1
+  ||current.value?.protocol==='media'&&preview.value?.origin==='cloud'))
+function closeShare():void{
+  const wasOpen=shareOpen.value
+  shareOpen.value=false
+  if(shareDialog.value?.open)shareDialog.value.close()
+  if(wasOpen)void nextTick(()=>document.querySelector<HTMLButtonElement>('[data-testid="viewer-action-share"]')?.focus())
+}
+async function openShare():Promise<void>{
+  if(!canShareFile.value)return
+  shareOpen.value=true
+  await nextTick()
+  if(shareOpen.value&&shareDialog.value&&!shareDialog.value.open)shareDialog.value.showModal()
+}
 let catalogEpoch=0
 let fileEpoch=0
-let touchStart:{x:number;y:number}|null=null
+const photoSwipe=createPhotoSwipe()
 
 const croppedFileName=computed(()=>{
   if(!preview.value||!cropResult.value)return ''
@@ -706,11 +849,11 @@ function travelPhotoEdit(delta:-1|1):void{
   if(!shapeMarks.value.some(mark=>mark.id===selectedShapeId.value))
     selectedShapeId.value=null
   invalidateTextOutput()
-  if(changeView&&(photoTool.value==='draw'||photoTool.value==='text'||photoTool.value==='shape'))
+  if(changeView&&(photoTool.value==='draw'||photoTool.value==='text'||photoTool.value==='shape'||photoTool.value==='mask'))
     void createCroppedPhoto()
 }
 function resetPhotoDraft():void{
-  if(cropBusy.value||!editorMediaUnsaved.value||!window.confirm('Отменить изменения фотографии?'))return
+  if(cropBusy.value||!editorMediaUnsaved.value||!window.confirm(t('Отменить изменения фотографии?')))return
   showBefore.value=false
   resetPhotoAnnotations()
   clearCrop()
@@ -1229,7 +1372,7 @@ function clearCrop():void{
   cropBusy.value=false
   cropError.value=''
   cropNotice.value=''
-  cropSavedId.value=null
+  cropSavedId.value=null;cropReplacement.value=false
 }
 function applyPhotoAspect(preset:PhotoAspectPreset):void{
   const image=photoElement.value
@@ -1448,10 +1591,12 @@ async function saveVideoClipToBrowser():Promise<void>{
   videoClipError.value=''
   videoClipNotice.value='Создаём видеофрагмент локально…'
   try{
+    await ensureFileEditable()
     const clip=await exportRealVideoClip({
       source,sourceName,startMs,endMs,
       signal:controller.signal,assertAuthorized,
     })
+    await ensureFileEditable()
     assertAuthorized()
     // Only the signed Local-First AES-GCM MediaFile outbox can persist it.
     // No plaintext gallery/cache, OS download or automatic public share.
@@ -1511,6 +1656,9 @@ function clearStill():void{
   stillSavedId.value=null
 }
 function clearBlob():void{
+  photoSwipe.cancel()
+  clearStrip()
+  closeShare()
   photoDimensions.value=''
   downloadOpen.value=false;downloadIntent=null
   publicationOpen.value=false
@@ -1549,6 +1697,7 @@ function clearBlob():void{
 }
 function clearIndex():void{
   ++catalogEpoch
+  offlineNumberedAssignments.value=new Set()
   photoLocal.value=[];photoCloud.value=[]
   mediaLocal.value=[];mediaCloud.value=[]
   photoCursor.value=null;mediaCursor.value=null
@@ -1582,6 +1731,9 @@ async function refreshIndex():Promise<void>{
     const [photos,media]=await Promise.all([listLocalPhotos(),listLocalMedia()])
     if(session!==activeSession.value||epoch!==catalogEpoch)return
     photoLocal.value=photos;mediaLocal.value=media
+    const cached=await listCachedAssignmentSnapshots().catch(()=>[])
+    if(session!==activeSession.value||epoch!==catalogEpoch)return
+    offlineNumberedAssignments.value=new Set(cached.filter(row=>assignmentFilesOpenAt(row,Date.now())&&signedNumberFiles(row)).map(row=>row.assignmentId))
     if(!session.online||offline())return
     const [p,m]=await Promise.allSettled([listCloudPhotos(),listCloudMedia()])
     if(session!==activeSession.value||epoch!==catalogEpoch)return
@@ -1619,8 +1771,18 @@ async function refreshIndex():Promise<void>{
     }
     if(m.status==='fulfilled'){
       try{
+        const refreshedLocal=await listLocalMedia()
+        if(!relevant())return
+        mediaLocal.value=refreshedLocal
+        if(target?.protocol==='media'&&media.some(row=>row.mediaId===target.id)
+          &&!refreshedLocal.some(row=>row.mediaId===target.id)){
+          // A previously cached row has been removed after authenticated
+          // reconciliation. Do not leave its old plaintext Blob URL visible.
+          clearBlob();busy.value=false
+          error.value='Оригинал заменён в задании.'
+        }
         const localTarget=target?.protocol==='media'
-          &&media.some(row=>row.mediaId===target.id)
+          &&refreshedLocal.some(row=>row.mediaId===target.id)
         const checked=target?.protocol==='media'&&!localTarget
           ?await findViewerTargetInBoundedIndex(
             m.value,target.id,after=>listCloudMedia(after),
@@ -1727,7 +1889,8 @@ async function openFile():Promise<void>{
       }
       blob=result.blob
       const m=result.metadata
-      const localAssignmentMedia=!!result.capture
+      const boundIds=assignmentEditScopes(result,mediaCloud.value.find(row=>row.mediaId===target.id))
+      const localAssignmentMedia=boundIds.length>0
       const type:CatalogType=m.mime.startsWith('image/')?'photo'
         :m.mime.startsWith('video/')?'video'
           :m.mime.startsWith('audio/')?'audio'
@@ -1736,7 +1899,7 @@ async function openFile():Promise<void>{
         type,mime:m.mime,name:m.fileName,
         description:m.description??'',category:m.category??'',
         tags:m.tags??[],gps:m.gps??null,coordinates:m.coordinates,
-        capturedAt:m.createdAt,localAssignmentMedia,
+        capturedAt:m.createdAt,localAssignmentMedia,assignmentId:boundIds[0],
         origin,
       }
     }
@@ -1761,7 +1924,7 @@ async function navigate(item:CatalogItem|{source:'photo'|'media';id:string}|null
   })
 }
 function onKeyDown(event:KeyboardEvent):void{
-  if(event.defaultPrevented||event.altKey||publicationOpen.value)return
+  if(event.defaultPrevented||event.altKey||publicationOpen.value||shareOpen.value)return
   if(photoFullscreen.value){
     if(event.key==='Escape'){event.preventDefault();closePhotoFullscreen()}
     else if(!event.ctrlKey&&!event.metaKey&&!busy.value){
@@ -1809,21 +1972,27 @@ function onKeyDown(event:KeyboardEvent):void{
     event.preventDefault();void router.push('/browser')
   }
 }
-function onTouchStart(event:TouchEvent):void{
-  if(preview.value?.type!=='photo'||event.touches.length!==1)return
-  touchStart={x:event.touches[0]!.clientX,y:event.touches[0]!.clientY}
+function canSwipePhoto():boolean{
+  return !!activeSession.value&&!!fileUrl.value&&preview.value?.type==='photo'
+    &&!busy.value&&!editorMode.value&&!panel.value&&!publicationOpen.value&&!downloadOpen.value
 }
+function onTouchStart(event:TouchEvent):void{
+  photoSwipe.cancel()
+  if(canSwipePhoto())photoSwipe.start(event.touches)
+}
+function onTouchMove(event:TouchEvent):void{photoSwipe.move(event.touches)}
+function onTouchCancel():void{photoSwipe.cancel()}
 function onTouchEnd(event:TouchEvent):void{
-  if(!touchStart||event.changedTouches.length!==1||preview.value?.type!=='photo')return
-  const dx=event.changedTouches[0]!.clientX-touchStart.x
-  const dy=event.changedTouches[0]!.clientY-touchStart.y
-  touchStart=null
-  if(Math.abs(dx)>75&&Math.abs(dx)>Math.abs(dy)*1.4)
-    void navigate(dx>0?adjacent.value.previous:adjacent.value.next)
-  else if(Math.abs(dy)>100&&Math.abs(dy)>Math.abs(dx)*1.4
-    &&photoFullscreen.value)closePhotoFullscreen()
-  else if(Math.abs(dy)>100&&Math.abs(dy)>Math.abs(dx)*1.4
-    &&document.fullscreenElement)void document.exitFullscreen()
+  const action=photoSwipe.end(event.changedTouches,event.touches.length,
+    photoFullscreen.value||!!document.fullscreenElement)
+  if(!action||!canSwipePhoto())return
+  // Consume only a recognized gesture, not taps, scroll or pinch. Avoid the
+  // synthetic click that otherwise opens fullscreen after a swipe on a button.
+  if(event.cancelable)event.preventDefault()
+  if(action==='dismiss'){
+    if(photoFullscreen.value)closePhotoFullscreen()
+    else if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})
+  }else void navigate(action==='previous'?adjacent.value.previous:adjacent.value.next)
 }
 async function toggleFullscreen():Promise<void>{
   try{
@@ -1901,23 +2070,35 @@ async function saveCroppedPhoto():Promise<void>{
     ||preview.value?.type!=='photo'||cropSavedId.value)return
   cropBusy.value=true;cropError.value='';cropNotice.value=''
   try{
+    await ensureFileEditable()
     const flattened=composedPhotoBlob??await preparedCropWithText(
       result.blob,marks,shapes,strokes,blackouts)
     if(!sameSession(session,currentEpoch)||epoch!==cropEpoch
       ||version!==textRevision)return
+    await ensureFileEditable()
+    // Ordinary owner P2 edits remain in their assignment. Explicit Safe
+    // export remains a separate, independently reviewed candidate.
+    const assignmentEdit=sourceMediaId&&!markedCandidate
+      ?await ownerPhotoEditIntent(editScopes.value,sourceMediaId):undefined
+    if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision)return
+    if(assignmentEdit?.replacement&&!window.confirm(t('Заменить оригинал? Исходное фото будет удалено только после подтверждения новой зашифрованной версии сервером.')))return
     const id=await enqueueEncryptedMedia(new File([flattened],name,{type:'image/jpeg'}),
       undefined,details?.fields,()=>{
-        if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision
+        if(!sameSession(session,currentEpoch)||epoch!==cropEpoch||version!==textRevision||!canEditFile.value
           ||(details&&(!personalCopyEligible.value||(fileExpiresAt.value??0)<=Date.now())))
           throw Error('copy.source_changed')
-      })
+      },undefined,assignmentEdit)
     if(sameSession(session,currentEpoch)&&epoch===cropEpoch
       &&version===textRevision){
       if(marks.length||shapes.length||strokes.length||blackouts.length)
         setComposedCrop(flattened)
-      cropSavedId.value=id
+      cropSavedId.value=id;cropReplacement.value=!!assignmentEdit?.replacement
       if(details)privateCopySavedId.value=id
-      cropNotice.value='Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
+      cropNotice.value=assignmentEdit?.replacement
+        ?t('Замена ожидает подтверждения сервера. До этого оригинал сохранён.')
+        :assignmentEdit
+        ?'Новая версия зашифрована в очереди задания. Оригинал сохранён. Подтверждение сервера отдельно.'
+        :'Новая JPEG-копия зашифрована в очереди Browser. Облачная синхронизация подтверждается отдельно.'
       if(markedCandidate&&sourceMediaId){
         try{
           await registerSafeDerivativeCandidate(sourceMediaId,id)
@@ -1977,10 +2158,13 @@ async function saveAudioFragment():Promise<void>{
   audioClipBusy.value=true
   audioClipError.value='';audioClipNotice.value=''
   try{
+    await ensureFileEditable()
     // A new independently encrypted personal file, never an unauthorized
     // version replacement and never inherited sharing/assignment/GPS.
     const id=await enqueueEncryptedMedia(
-      new File([fragment.blob],name,{type:'audio/wav'}))
+      new File([fragment.blob],name,{type:'audio/wav'}),undefined,{},()=>{
+        if(!sameSession(session,currentEpoch)||epoch!==audioClipEpoch||!canEditFile.value)throw Error('assignment.edit_disabled')
+      })
     if(sameSession(session,currentEpoch)&&epoch===audioClipEpoch){
       audioClipSavedId.value=id
       audioClipNotice.value='WAV зашифрован в локальной очереди Browser. Статус облака проверяется отдельно.'
@@ -1994,11 +2178,12 @@ async function saveAudioFragment():Promise<void>{
       audioClipBusy.value=false
   }
 }
-function downloadAudioFragment():void{
+async function downloadAudioFragment():Promise<void>{
+  try{await ensureFileEditable()}catch(e){audioClipError.value=explain(e);return}
   if(!activeSession.value||!audioClip.value||!audioClipUrl.value
     ||!audioClipFileName.value||audioClipBusy.value
     ||preview.value?.type!=='audio')return
-  if(!window.confirm('Скачать WAV-фрагмент на устройство? Незашифрованная копия окажется вне защищённого Browser.'))return
+  if(!window.confirm(t('Скачать WAV-фрагмент на устройство? Незашифрованная копия окажется вне защищённого Browser.')))return
   const anchor=document.createElement('a')
   anchor.href=audioClipUrl.value
   anchor.download=audioClipFileName.value
@@ -2047,10 +2232,13 @@ async function saveStillToBrowser():Promise<void>{
   stillBusy.value=true
   stillError.value='';stillNotice.value=''
   try{
+    await ensureFileEditable()
     // A separate personal E2EE photo. Never inherit source file grants,
     // assignment provenance, GPS or retention by implication.
     const id=await enqueueEncryptedMedia(
-      new File([asset.blob],name,{type:'image/jpeg'}))
+      new File([asset.blob],name,{type:'image/jpeg'}),undefined,{},()=>{
+        if(!sameSession(session,originalEpoch)||epoch!==stillEpoch||!canEditFile.value)throw Error('assignment.edit_disabled')
+      })
     if(sameSession(session,originalEpoch)&&epoch===stillEpoch){
       stillSavedId.value=id
       stillNotice.value='Стоп-кадр зашифрован и сохранён в локальной очереди Browser. Подтверждение облачной синхронизации отдельно.'
@@ -2065,10 +2253,11 @@ async function saveStillToBrowser():Promise<void>{
       stillBusy.value=false
   }
 }
-function downloadStill():void{
+async function downloadStill():Promise<void>{
+  try{await ensureFileEditable()}catch(e){stillError.value=explain(e);return}
   if(!activeSession.value||!still.value||!stillUrl.value||!stillFileName.value
     ||stillBusy.value||preview.value?.type!=='video')return
-  if(!window.confirm('Скачать JPEG-стоп-кадр на устройство? Он окажется вне зашифрованного Browser и может попасть в системные файлы/галерею.'))return
+  if(!window.confirm(t('Скачать JPEG-стоп-кадр на устройство? Он окажется вне зашифрованного Browser и может попасть в системные файлы/галерею.')))return
   const anchor=document.createElement('a')
   anchor.href=stillUrl.value
   anchor.download=stillFileName.value
@@ -2096,7 +2285,7 @@ function confirmDownload():void{
     ||intent.url!==fileUrl.value||!fileBlob.value||!preview.value)return
   const anchor=document.createElement('a')
   anchor.href=intent.url
-  anchor.download=safeDownloadName(preview.value.name,'file')
+  anchor.download=safeDownloadName(numberedPreviewName.value,'file')
   anchor.rel='noopener'
   document.body.appendChild(anchor)
   anchor.click()
@@ -2172,6 +2361,7 @@ async function saveAssignmentPhotoDetails():Promise<boolean>{
   privateCopyBusy.value=true
   privateCopyError.value=''
   try{
+    await ensureFileEditable()
     const draft=privateCopyDraft.value
     const retainedDeviceGPS=!!source.gps&&draft.coordinates===personalDraftFromPreview(source).coordinates
     const coordinates=retainedDeviceGPS?'capture':parsePersonalCoordinates(draft.coordinates??'')??null
@@ -2221,7 +2411,7 @@ const editorMediaUnsaved=computed(()=>{
         ||Math.abs(videoTrimEnd.value-videoDuration.value)>0.051))))
 })
 const editorReady=computed(()=>{
-  if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value
+  if(!editorMode.value||!activeSession.value||!fileUrl.value||!preview.value||!canEditFile.value
     ||busy.value||privateCopyBusy.value||editorPublicBusy.value||editorDialogKind.value
     ||!!inlinePhotoText.value)return false
   if(privateCopyChanged.value&&!privateCopyValidation.value)return false
@@ -2281,6 +2471,7 @@ async function cancelEditor():Promise<void>{
 }
 async function saveEditor():Promise<void>{
   if(!editorReady.value||!editorMode.value||!preview.value||!current.value)return
+  try{await ensureFileEditable()}catch(e){error.value=explain(e);return}
   if(editorPublicChanged.value){
     if(!await savePhotoPublicPolicy())return
     if(!editorMediaUnsaved.value&&!privateCopyChanged.value){
@@ -2312,6 +2503,11 @@ async function saveEditor():Promise<void>{
   const success=kind==='photo'?!!cropSavedId.value
     :kind==='audio'?!!audioClipSavedId.value:!!stillSavedId.value
   if(success){
+    if(kind==='photo'&&cropReplacement.value&&cropSavedId.value){
+      const id=cropSavedId.value
+      await router.replace('/browser/file/media/'+id)
+      return
+    }
     notice.value='Производный файл зашифрован в локальной очереди Browser. Подтверждение облака отдельно.'
     await returnFromEditor()
   }
@@ -2358,6 +2554,7 @@ watch([videoTrimStart,videoTrimEnd],()=>{
   if(videoClipBusy.value||videoClipSavedId.value)clearVideoClip()
 })
 watch(editorMode,opened=>{
+  photoSwipe.cancel()
   if(opened)photoFullscreen.value=false
   if(!opened){
     closeEditorDialog()
@@ -2365,19 +2562,29 @@ watch(editorMode,opened=>{
   }
 })
 watch(preview,value=>{if(value&&value.type!=='photo')closePhotoFullscreen()})
+watch([panel,publicationOpen,downloadOpen,photoFullscreen,shareOpen],()=>photoSwipe.cancel(),{flush:'sync'})
 // The shared Shell exposes only a callable action. All media content,
 // filenames and permissions remain inside FileViewerView. The callback
 // is cleared on lock, route change and unmount.
-watch([fileUrl,preview,activeSession,editorMode,editorReady,canCopyPhoto],()=>{
+watch([fileUrl,preview,activeSession,editorMode,editorReady,canEditFile,canCopyPhoto,canShareFile,nativePhotoWorkspace,canUndoPhoto,canRedoPhoto,showBefore,cropBusy,draftStroke],()=>{
   if(editorMode.value){
     setViewerShellActions({download,editor:{
       cancel:()=>{void cancelEditor()},
       save:()=>{void saveEditor()},
       canSave:editorReady.value,
+      photoWorkspace:nativePhotoWorkspace.value,
+      undo:()=>travelPhotoEdit(-1),redo:()=>travelPhotoEdit(1),
+      canUndo:canUndoPhoto.value&&!showBefore.value&&!cropBusy.value&&!draftStroke.value,
+      canRedo:canRedoPhoto.value&&!showBefore.value&&!cropBusy.value&&!draftStroke.value,
     }})
   }else{
     setViewerShellActions(activeSession.value&&fileUrl.value&&preview.value
-      ?{download,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined}:null)
+      ?{download,share:canShareFile.value?()=>{void openShare()}:undefined,copyPhoto:canCopyPhoto.value?()=>{void copyViewerPhoto()}:undefined,
+        photo:preview.value.type==='photo'?{
+          edit:canEditFile.value?()=>{void openPanel('editor',true)}:undefined,editInfo:canEditFile.value?()=>{void openPanel('editor')}:undefined,
+          info:()=>{void openPanel('info')},publish:()=>{if(fileUrl.value&&fileBlob.value)publicationOpen.value=true},
+          fullscreen:()=>{void openPhotoFullscreen()},
+        }:undefined}:null)
   }
 },{immediate:true})
 watch(editorMode,opened=>{
@@ -2407,6 +2614,7 @@ watch(activeSession,(next,previous)=>{
   void openFile()
 },{immediate:true})
 watch([()=>route.params.protocol,()=>route.params.id],()=>{
+  photoSwipe.cancel()
   const identity=activeSession.value,target=current.value
   if(identity&&target)
     noteViewerPosition(identity.accountId,identity.deviceId,viewerKey(target))
@@ -2446,8 +2654,10 @@ onBeforeRouteLeave(async(to)=>{
     const identity=activeSession.value
     if(identity)armBrowserReturn(identity.accountId,identity.deviceId)
     else discardBrowserReturnContext()
-  }else if(to.name!=='browser-viewer'&&to.name!=='browser-editor')
+  }else if(to.name!=='browser-viewer'&&to.name!=='browser-editor'&&!dockRoot(to.path))
     discardBrowserReturnContext()
+  // Other private Dock sections suspend the Browser journey; only its
+  // identity-bound opaque pager survives, never decrypted media or playback.
 })
 function warnBeforeViewerUnload(event:BeforeUnloadEvent):void{
   // Native reload/tab close cannot await local media encryption or preserve
@@ -2460,6 +2670,8 @@ function warnBeforeViewerUnload(event:BeforeUnloadEvent):void{
   event.returnValue=''
 }
 onMounted(()=>{
+  window.addEventListener('online',updateViewerOnline)
+  window.addEventListener('offline',updateViewerOnline)
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('beforeunload',warnBeforeViewerUnload)
 })
@@ -2470,6 +2682,8 @@ onUnmounted(()=>{
   closeEditorDialog()
   setViewerShellActions(null)
   compositionObserver?.disconnect()
+  window.removeEventListener('online',updateViewerOnline)
+  window.removeEventListener('offline',updateViewerOnline)
   window.removeEventListener('keydown',onKeyDown)
   window.removeEventListener('beforeunload',warnBeforeViewerUnload)
   clearBlob();clearIndex()
@@ -2478,45 +2692,50 @@ onUnmounted(()=>{
 
 <template>
   <section class="foundation-content file-viewer"
-    :class="{'file-viewer-editor-route':editorMode}"
+    :class="{'file-viewer-editor-route':editorMode,'native-photo-workspace':nativePhotoWorkspace,'native-photo-viewer':!editorMode&&preview?.type==='photo'&&!!fileUrl}"
     data-testid="file-viewer">
 
     <div v-if="!activeSession" class="foundation-card">
-      <p>Для просмотра зашифрованных файлов необходим вход.</p>
-      <RouterLink to="/settings">Открыть доступ</RouterLink>
+      <p>{{ t('Для просмотра зашифрованных файлов необходим вход.') }}</p>
+      <RouterLink to="/settings">{{ t('Открыть доступ') }}</RouterLink>
     </div>
     <div v-else-if="!current" role="alert" class="error-text">
       Некорректный адрес файла.
     </div>
+    <div v-else-if="editorMode&&preview&&!canEditFile" class="foundation-card" data-testid="assignment-edit-denied">
+      <p role="status">{{ t('Редактирование запрещено правилами задания или разрешение ещё не подтверждено.') }}</p>
+      <button type="button" @click="cancelEditor">{{ t('Назад') }}</button>
+    </div>
     <template v-else>
-      <div v-if="downloadOpen" class="download-pop" role="dialog" aria-modal="true" aria-label="Скачать файл?"
+      <div v-if="downloadOpen" class="download-pop" role="dialog" aria-modal="true" :aria-label="t('Скачать файл?')"
         data-testid="viewer-download-popover" @keydown.esc.stop.prevent="cancelDownload" @keydown.tab="downloadTab">
-        <strong>Скачать файл?</strong>
-        <p>Скачать расшифрованный файл на устройство? Копия будет доступна вне защищённого приложения.</p>
-        <div class="download-buttons"><button type="button" data-testid="viewer-download-cancel" @click="cancelDownload">Отмена</button><button type="button" data-testid="viewer-download-confirm" @click="confirmDownload">Скачать</button></div>
+        <strong>{{ t('Скачать файл?') }}</strong>
+        <p>{{ t('Скачать расшифрованный файл на устройство? Копия будет доступна вне защищённого приложения.') }}</p>
+        <div class="download-buttons"><button type="button" data-testid="viewer-download-cancel" @click="cancelDownload">{{ t('Отмена') }}</button><button type="button" data-testid="viewer-download-confirm" @click="confirmDownload">{{ t('Скачать') }}</button></div>
       </div>
       <div v-if="!editorMode" id="viewer" class="file-viewer-fixed viewer" data-testid="file-viewer-fixed">
         <nav class="file-viewer-path browser-path"
-          data-testid="file-viewer-path" aria-label="Путь в каталоге">
-          <RouterLink to="/browser" class="file-viewer-back path-back" aria-label="Назад в Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7M8 12h12"/></svg></RouterLink>
-          <div class="path-breadcrumbs"><RouterLink to="/browser" :class="{current:!originFolderNames.length}">Все</RouterLink>
+          data-testid="file-viewer-path" :aria-label="t('Путь в каталоге')">
+          <RouterLink to="/browser" class="file-viewer-back path-back" :aria-label="t('Назад в Browser')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7M8 12h12"/></svg></RouterLink>
+          <div class="path-breadcrumbs"><RouterLink to="/browser" :class="{current:!originFolderNames.length}">{{ t('Все') }}</RouterLink>
             <template v-for="(folder,i) in originFolderNames" :key="i"><span>›</span><RouterLink to="/browser" :class="{current:i===originFolderNames.length-1}">{{folder}}</RouterLink></template>
           </div>
         </nav>
       <div ref="stage" id="image-stage" class="file-viewer-stage image-stage"
         data-testid="file-viewer-stage"
-        @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
+        @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove"
+        @touchcancel.passive="onTouchCancel" @touchend="onTouchEnd">
         <div id="media-content" class="media-content">
-          <div v-if="busy" role="status" class="file-viewer-wait">Открываем защищённый файл…</div>
+          <div v-if="busy" role="status" class="file-viewer-wait">{{ t('Открываем защищённый файл…') }}</div>
           <button v-else-if="fileUrl&&preview?.type==='photo'" type="button" class="photo-trigger"
-            aria-label="На весь экран" @click="openPhotoFullscreen">
+            :aria-label="t('На весь экран')" @click="openPhotoFullscreen">
             <img ref="photoElement" :src="fileUrl" :alt="preview.name" draggable="false"
               data-testid="file-viewer-image" @load="updatePhotoDimensions">
           </button>
           <div v-else-if="fileUrl&&preview?.type==='video'" class="video-shell">
             <video :key="fileUrl" ref="videoElement" :src="fileUrl" controls playsinline preload="metadata"
               data-testid="file-viewer-video"/>
-            <button type="button" class="video-maximize" aria-label="На весь экран" @click="toggleFullscreen">
+            <button type="button" class="video-maximize" :aria-label="t('На весь экран')" @click="toggleFullscreen">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg>
             </button>
           </div>
@@ -2527,20 +2746,20 @@ onUnmounted(()=>{
             <audio :key="fileUrl" ref="audioElement" :src="fileUrl" controls preload="metadata"
               @loadedmetadata="onAudioMetadata" data-testid="file-viewer-audio"/>
           </div>
-          <p v-else class="muted">Файл не открыт.</p>
+          <p v-else class="muted">{{ t('Файл не открыт.') }}</p>
         </div>
       </div>
-      <section id="file-summary" class="file-viewer-summary photo-summary" aria-label="Сведения о файле" data-testid="file-viewer-summary">
+      <section id="file-summary" class="file-viewer-summary photo-summary" :aria-label="t('Сведения о файле')" data-testid="file-viewer-summary">
         <div class="name-row">
-          <strong id="file-name" class="photo-name">{{preview?.name??'Защищённый файл'}}</strong>
+          <strong id="file-name" class="photo-name">{{preview?.name??t('Защищённый файл')}}</strong>
           <small id="file-id" class="photo-id">#{{current.id.slice(0,8)}}</small>
         </div>
-        <p id="file-description" class="photo-description">{{preview?.description||'Описание отсутствует'}}</p>
+        <p id="file-description" class="photo-description">{{preview?.description||t('Описание отсутствует')}}</p>
         <div class="date-row">
-          <div><small>Создано</small><span id="file-created">{{preview?.capturedAt
-            ?new Date(preview.capturedAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—'}}</span></div>
-          <div><small>Удаление</small><span id="file-expiration">{{fileExpiresAt
-            ?new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}):'—'}}
+          <div><small>{{ t('Создано') }}</small><span id="file-created">{{preview?.capturedAt
+            ?new Date(preview.capturedAt).toLocaleDateString(displayedLanguage,{day:'numeric',month:'short',year:'numeric'}):'—'}}</span></div>
+          <div><small>{{ t('Удаление') }}</small><span id="file-expiration">{{fileExpiresAt
+            ?new Date(fileExpiresAt).toLocaleDateString(displayedLanguage,{day:'numeric',month:'short',year:'numeric'}):'—'}}
             <em v-if="fileExpiresAt&&fileExpiresAt>Date.now()"> · {{Math.ceil((fileExpiresAt-Date.now())/86400000)}} дн.</em>
           </span></div>
         </div>
@@ -2551,66 +2770,86 @@ onUnmounted(()=>{
         :source-coordinates="preview.coordinates??preview.gps??undefined" :source-tags="preview.tags"
         :source-date="preview.capturedAt??undefined" :require-signed-submission="preview.localAssignmentMedia"
         @close="publicationOpen=false"/>
-      <nav class="file-viewer-actions action-tiles" aria-label="Действия с файлом"
+      <nav v-if="preview?.type!=='photo'||!fileUrl" class="file-viewer-actions action-tiles" :aria-label="t('Действия с файлом')"
         data-testid="file-viewer-actions">
         <button type="button" data-action="info" :disabled="!fileUrl" data-testid="viewer-action-info"
-          @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>Информация</span></button>
-        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" aria-label="Публичная карточка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
-        <button v-else type="button" data-action="public" disabled title="Публикация недоступна для этого файла"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>Публичная карточка</span></button>
-        <button type="button" data-action="edit" :disabled="!fileUrl" data-testid="viewer-action-edit"
-          @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>Редактировать</span></button>
+          @click="openPanel('info')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span>{{ t('Информация') }}</span></button>
+        <button v-if="preview?.type==='photo'" type="button" data-action="public" :disabled="!fileUrl" data-testid="viewer-action-publish" @click="publicationOpen=true" :aria-label="t('Публичная карточка')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>{{ t('Публичная карточка') }}</span></button>
+        <button v-else type="button" data-action="public" disabled :title="t('Публикация недоступна для этого файла')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 5"/></svg><span>{{ t('Публичная карточка') }}</span></button>
+        <button type="button" data-action="edit" :disabled="!fileUrl||!canEditFile" data-testid="viewer-action-edit"
+          @click="openPanel('editor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-.5 4.5L8 20l11-11-4-4L4 16zM13 7l4 4"/></svg><span>{{ t('Редактировать') }}</span></button>
       </nav>
-      <div class="file-viewer-navigation pager">
-        <button type="button" aria-label="Предыдущий файл"
+      <div class="file-viewer-navigation" :class="{'native-strip-navigation':preview?.type==='photo'&&stripEntries.length>1}">
+      <nav v-if="preview?.type==='photo'&&stripEntries.length>1" class="viewer-thumb-strip" data-testid="viewer-thumbnail-strip" :aria-label="t('Соседние файлы')">
+        <button v-for="entry in stripEntries" :key="stripKey(entry)" type="button"
+          :data-testid="'viewer-thumbnail-'+stripKey(entry)"
+          :aria-current="stripKey(entry)===viewerKey(current)?'true':undefined"
+          :aria-label="t('Открыть файл')+' '+entry.id.slice(0,8)"
+          :disabled="busy" @click="navigate(entry)">
+          <img v-if="stripUrls[stripKey(entry)]" :src="stripUrls[stripKey(entry)]" alt="" draggable="false">
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        </button>
+      </nav>
+      <div class="pager">
+        <button type="button" :aria-label="t('Предыдущий файл')"
           :disabled="!adjacent.previous||busy"
           @click="navigate(adjacent.previous)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
         <span id="page-count" class="page-count" data-testid="file-viewer-position">
-          {{ adjacent.position?adjacent.position+' из '+adjacent.total:
-            'Вне загруженного списка' }}
+          {{ adjacent.position?adjacent.position+t(' из ')+adjacent.total:
+            t('Вне загруженного списка') }}
         </span>
-        <button type="button" aria-label="Следующий файл"
+        <button type="button" :aria-label="t('Следующий файл')"
           :disabled="!adjacent.next||busy"
           @click="navigate(adjacent.next)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       </div>
       </div>
+      </div>
+      <dialog v-if="shareOpen" ref="shareDialog" class="viewer-share-dialog" data-testid="viewer-share-sheet"
+        :aria-label="t('Поделиться файлом')" @cancel.prevent="closeShare" @click.self="closeShare">
+        <header><strong>{{ t('Поделиться') }}</strong><button type="button" :aria-label="t('Закрыть обмен')" @click="closeShare">✕</button></header>
+        <p>{{ t('Выбран файл') }} {{ current.id.slice(0,8) }}</p>
+        <SharePanel v-if="current.protocol==='photo'" :local-photos="sharePhotoRows" :selected-photo-id="current.id"/>
+        <MediaSharePanel v-else :local-media="shareMediaRows" :selected-media-id="current.id"/>
+        <button type="button" class="viewer-share-public" v-if="preview?.type==='photo'" @click="closeShare();publicationOpen=true">{{ t('Публичная карточка') }}</button>
+      </dialog>
       <div v-show="panel!==null||editorMode" class="file-viewer-overlay"
         data-testid="file-viewer-sheet-layer" @click.self="closePanel">
         <section class="file-viewer-sheet" :class="{'approved-viewer-sheet':!editorMode,'approved-editor':editorMode}"
           :role="editorMode?undefined:'dialog'"
           :aria-modal="editorMode?undefined:'true'"
-          :aria-label="editorMode?undefined:panel==='editor'?'Редактирование файла':'Информация о файле'"
+          :aria-label="editorMode?undefined:panel==='editor'?t('Редактирование файла'):t('Информация о файле')"
           @keydown="onSheetKeydown">
           <div v-if="!editorMode" class="sheet-handle" aria-hidden="true"></div>
           <header v-if="!editorMode" class="file-viewer-sheet-heading sheet-heading">
-            <strong>{{ panel==='editor'?'Редактирование':'Информация о файле' }}</strong>
+            <strong>{{ panel==='editor'?t('Редактирование'):t('Информация о файле') }}</strong>
             <button ref="sheetClose" type="button" data-testid="viewer-panel-close"
-              aria-label="Закрыть" @click="closePanel">✕</button>
+              :aria-label="t('Закрыть')" @click="closePanel">✕</button>
           </header>
           <template v-else>
-            <nav class="path" aria-label="Путь редактора">
-              <button type="button" @click="cancelEditor" aria-label="Назад"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M8 12h12"/></svg></button>
+            <nav v-if="!nativePhotoWorkspace" class="path" :aria-label="t('Путь редактора')">
+              <button type="button" @click="cancelEditor" :aria-label="t('Назад')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M8 12h12"/></svg></button>
               <div class="crumbs">
                 <button type="button" @click="router.push('/browser')">Browser</button>
                 <template v-for="(folder,i) in originFolderNames" :key="i"><span>›</span><span>{{folder}}</span></template>
-                <span>›</span><button type="button" @click="cancelEditor">{{preview?.name??'Файл'}}</button>
+                <span>›</span><button type="button" @click="cancelEditor">{{preview?.name??t('Файл')}}</button>
               </div>
             </nav>
-            <div class="title"><h1>{{ preview?.type==='photo'?'Редактировать фото':
-              preview?.type==='audio'?'Редактировать аудио':'Редактировать видео' }}</h1></div>
-            <nav class="tabs" aria-label="Вкладки редактора" data-testid="file-editor-tabs">
+            <div v-if="!nativePhotoWorkspace" class="title"><h1>{{ preview?.type==='photo'?t('Редактировать фото'):
+              preview?.type==='audio'?t('Редактировать аудио'):t('Редактировать видео') }}</h1></div>
+            <nav v-if="!nativePhotoWorkspace" class="tabs" :aria-label="t('Вкладки редактора')" data-testid="file-editor-tabs">
               <button type="button" :class="{active:editorTab==='info'}" :aria-current="editorTab==='info'?'page':undefined"
-                @click="selectEditorTab('info')">Информация</button>
+                @click="selectEditorTab('info')">{{ t('Информация') }}</button>
               <button type="button" :class="{active:editorTab==='media'}" :aria-current="editorTab==='media'?'page':undefined"
-                @click="selectEditorTab('media')">{{ preview?.type==='photo'?'Фото':preview?.type==='audio'?'Аудио':'Видео' }}</button>
+                @click="selectEditorTab('media')">{{ preview?.type==='photo'?t('Фото'):preview?.type==='audio'?t('Аудио'):t('Видео') }}</button>
               <button type="button" :class="{active:editorTab==='review'}" :aria-current="editorTab==='review'?'page':undefined"
-                @click="selectEditorTab('review')">Проверка</button>
+                @click="selectEditorTab('review')">{{ t('Проверка') }}</button>
             </nav>
           </template>
           <div ref="editorBody" class="file-viewer-sheet-body" :class="{scroll:editorMode,'sheet-content':!editorMode}">
             <p v-if="editorMode&&busy" role="status" class="file-viewer-wait">
               Открываем защищённый файл…
             </p>
-            <p v-if="editorMode&&error" role="alert" class="error-text">{{ error }}</p>
+            <p v-if="editorMode&&error" role="alert" class="error-text">{{ t(error) }}</p>
             <p v-if="editorMode&&!activeSession" role="alert" class="error-text">
               Для редактирования требуется подтверждённая сессия.
             </p>
@@ -2638,10 +2877,10 @@ onUnmounted(()=>{
           class="photo-frame" :class="photoFrameClass" data-testid="file-viewer-photo-live-region">
           <canvas ref="livePreviewCanvas" v-show="livePreviewReady"
             data-testid="file-viewer-photo-live-preview"
-            role="img" aria-label="Предпросмотр фото с текущими настройками и слоями"
+            role="img" :aria-label="t('Предпросмотр фото с текущими настройками и слоями')"
             style="display:block;width:auto;height:auto;max-width:100%"/>
           <p v-if="livePreviewError" role="alert"
-            data-testid="file-viewer-photo-live-error">{{ livePreviewError }}</p>
+            data-testid="file-viewer-photo-live-error">{{ t(livePreviewError) }}</p>
         </div>
         <template v-if="cropResult&&cropUrl">
           <div class="photo-frame file-viewer-photo-composition-wrap" :class="photoFrameClass">
@@ -2669,7 +2908,7 @@ onUnmounted(()=>{
                     'inactive-shape':photoTool!=='shape'||draftShape?.id===shape.id,
                   }"
                   :tabindex="photoTool==='shape'&&draftShape?.id!==shape.id?0:undefined"
-                  role="img" :aria-label="shapeTypes.find(item=>item.kind===shape.kind)?.label"
+                  role="img" :aria-label="t(shapeTypes.find(item=>item.kind===shape.kind)?.label??'')"
                   @keydown.delete.prevent="deletePhotoShape(shape.id)"
                   :data-testid="'file-viewer-shape-layer-'+shape.id"
                   :style="{left:shape.x+'%',top:shape.y+'%',
@@ -2701,7 +2940,7 @@ onUnmounted(()=>{
                 <canvas ref="paintCanvas"
                   class="file-viewer-photo-paint-layer"
                   :class="{drawing:!!activePaintTool}"
-                  :aria-label="activePaintTool?'Рисование на фотографии':'Слой рисунка'"
+                  :aria-label="activePaintTool?t('Рисование на фотографии'):t('Слой рисунка')"
                   data-testid="file-viewer-photo-paint-canvas"
                   @pointerdown="beginPaintStroke"
                   @pointermove="updatePaintStroke"
@@ -2727,7 +2966,7 @@ onUnmounted(()=>{
                   :disabled="cropBusy||!!activePaintTool"
                   :style="{left:mask.x+'%',top:mask.y+'%',
                     width:mask.width+'%',height:mask.height+'%'}"
-                  :aria-label="'Закрытая область '+mask.x+' '+mask.y"
+                  :aria-label="t('Закрытая область ')+mask.x+' '+mask.y"
                   @click="selectPhotoBlackout(mask.id)"
                   @pointerdown="beginBlackoutDrag($event,mask.id)"
                   @pointermove="moveBlackoutDrag"
@@ -2739,7 +2978,7 @@ onUnmounted(()=>{
                 class="on-photo-input" :value="inlinePhotoText.text" maxlength="220" rows="1"
                 :style="{left:Math.min(79,inlinePhotoText.x)+'%',top:Math.min(81,inlinePhotoText.y)+'%',
                   color:inlinePhotoText.color,fontSize:photoTextFont(inlinePhotoText)}"
-                aria-label="Текст надписи на фотографии" placeholder="Текст…"
+                :aria-label="t('Текст надписи на фотографии')" :placeholder="t('Текст…')"
                 data-testid="file-viewer-inline-text-input"
                 @input="updateInlinePhotoText"
                 @keydown.enter.ctrl.stop.prevent="commitInlinePhotoText"
@@ -2753,29 +2992,34 @@ onUnmounted(()=>{
           class="photo-frame photo-original" draggable="false">
         </div>
         <div class="photo-actions" data-testid="file-viewer-photo-history-bar">
-          <div class="left">
-            <button type="button" data-testid="file-viewer-photo-undo" aria-label="Назад" title="Назад"
+          <div v-if="!nativePhotoWorkspace" class="left">
+            <button type="button" data-testid="file-viewer-photo-undo" :aria-label="t('Назад')" :title="t('Назад')"
               :disabled="showBefore||!canUndoPhoto||cropBusy" @click="travelPhotoEdit(-1)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
-            <button type="button" data-testid="file-viewer-photo-redo" aria-label="Вперёд" title="Вперёд"
+            <button type="button" data-testid="file-viewer-photo-redo" :aria-label="t('Вперёд')" :title="t('Вперёд')"
               :disabled="showBefore||!canRedoPhoto||cropBusy" @click="travelPhotoEdit(1)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 14 5-5 5 5M20 9H10a6 6 0 0 0 0 12h2"/></svg></button>
             <button type="button" data-testid="file-viewer-photo-reset" :disabled="cropBusy||!editorMediaUnsaved"
-              @click="resetPhotoDraft">Отменить изменения</button>
+              @click="resetPhotoDraft">{{ t('Отменить изменения') }}</button>
           </div>
+          <button v-if="nativePhotoWorkspace" type="button" data-testid="file-viewer-photo-reset" :disabled="cropBusy||!editorMediaUnsaved" @click="resetPhotoDraft">{{ t('Отменить изменения') }}</button>
           <button type="button" class="compare" data-testid="file-viewer-photo-compare"
             :disabled="!editorMediaUnsaved||cropBusy" :class="{active:showBefore}" :aria-pressed="showBefore"
-            @click="toggleBeforeAfter"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>До / После</button>
+            @click="toggleBeforeAfter"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>{{ t('До / После') }}</button>
         </div>
-        <nav class="tooltabs" aria-label="Инструменты фото">
-          <button v-for="tool in photoTools" :key="tool.id" type="button"
+        <nav v-if="!nativePhotoWorkspace" class="tooltabs" :aria-label="t('Инструменты фото')">
+          <button v-for="tool in photoTools.filter(item=>item.id!=='mask')" :key="tool.id" type="button"
             :class="{active:photoTool===tool.id}" :aria-pressed="photoTool===tool.id"
-            :disabled="cropBusy" @click="selectPhotoTool(tool.id)">{{tool.label}}</button>
+            :disabled="cropBusy" @click="selectPhotoTool(tool.id)">{{ t(tool.label) }}</button>
         </nav>
         <div class="toolbody">
+          <div v-if="nativePhotoWorkspace&&(photoTool==='draw'||photoTool==='shape')" class="choices native-draw-switch">
+            <button type="button" :class="{active:photoTool==='draw'}" @click="selectPhotoTool('draw')">{{ t('Рисовать') }}</button>
+            <button type="button" :class="{active:photoTool==='shape'}" @click="selectPhotoTool('shape')">{{ t('Фигуры') }}</button>
+          </div>
           <div class="toolpane" v-show="photoTool==='frame'">
-            <div class="field" data-testid="file-viewer-crop-aspects"><span>Пропорции</span><div class="choices">
+            <div class="field" data-testid="file-viewer-crop-aspects"><span>{{ t('Пропорции') }}</span><div class="choices">
           <button type="button" data-testid="file-viewer-aspect-original"
             :disabled="cropBusy" :class="{active:cropAspectPreset==='original'}" :aria-pressed="cropAspectPreset==='original'"
-            @click="applyPhotoAspect('original')">Исходные</button>
+            @click="applyPhotoAspect('original')">{{ t('Исходные') }}</button>
           <button type="button" data-testid="file-viewer-aspect-square"
             :disabled="cropBusy" :class="{active:cropAspectPreset==='1:1'}" :aria-pressed="cropAspectPreset==='1:1'"
             @click="applyPhotoAspect('1:1')">1:1</button>
@@ -2786,22 +3030,22 @@ onUnmounted(()=>{
             :disabled="cropBusy" :class="{active:cropAspectPreset==='16:9'}" :aria-pressed="cropAspectPreset==='16:9'"
             @click="applyPhotoAspect('16:9')">16:9</button>
             </div></div>
-            <div class="field"><span>Поворот</span><div class="choices">
+            <div class="field"><span>{{ t('Поворот') }}</span><div class="choices">
               <button type="button" data-testid="file-viewer-rotate-left" :disabled="cropBusy" @click="turnPhoto(-1)">↶ −90°</button>
               <strong class="rotation">{{cropTurns*90}}°</strong>
               <button type="button" data-testid="file-viewer-rotate-right" :disabled="cropBusy" @click="turnPhoto(1)">+90° ↷</button>
             </div></div>
           </div>
           <div class="toolpane" v-show="photoTool==='color'">
-          <label class="slider"><span>Яркость <strong>{{ photoBrightness }}%</strong></span>
+          <label class="slider"><span>{{ t('Яркость') }} <strong>{{ photoBrightness }}%</strong></span>
             <input v-model.number="photoBrightness" :style="{'--fill':photoBrightness/2+'%'}" type="range" min="0" max="200"
               step="1" data-testid="file-viewer-photo-brightness" @change="commitPhotoEdit">
           </label>
-          <label class="slider"><span>Контраст <strong>{{ photoContrast }}%</strong></span>
+          <label class="slider"><span>{{ t('Контраст') }} <strong>{{ photoContrast }}%</strong></span>
             <input v-model.number="photoContrast" :style="{'--fill':photoContrast/2+'%'}" type="range" min="0" max="200"
               step="1" data-testid="file-viewer-photo-contrast" @change="commitPhotoEdit">
           </label>
-          <label class="slider"><span>Насыщенность <strong>{{ photoSaturation }}%</strong></span>
+          <label class="slider"><span>{{ t('Насыщенность') }} <strong>{{ photoSaturation }}%</strong></span>
             <input v-model.number="photoSaturation" :style="{'--fill':photoSaturation/2+'%'}" type="range" min="0" max="200"
               step="1" data-testid="file-viewer-photo-saturation" @change="commitPhotoEdit">
           </label>
@@ -2811,28 +3055,28 @@ onUnmounted(()=>{
             data-testid="file-viewer-photo-draw-editor">
 
             <div class="icon-tools three" role="group"
-              aria-label="Инструменты рисования"
+              :aria-label="t('Инструменты рисования')"
               data-testid="file-viewer-photo-draw-tools">
               <button type="button" data-testid="file-viewer-tool-brush"
                 :class="{active:activePaintTool==='brush'}"
                 :aria-pressed="activePaintTool==='brush'"
                 :disabled="cropBusy" @click="choosePhotoTool('brush')">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5 5 5-8 8-5-5zM13 6l3-3 5 5-3 3M5 16c-3 0-3 4-3 5 3 0 7 0 7-4"/></svg>
-                <span>Кисть</span>
+                <span>{{ t('Кисть') }}</span>
               </button>
               <button type="button" data-testid="file-viewer-tool-pencil"
                 :class="{active:activePaintTool==='pencil'}"
                 :aria-pressed="activePaintTool==='pencil'"
                 :disabled="cropBusy" @click="choosePhotoTool('pencil')">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 21 4-1 13-13-3-3L4 17zM15 6l3 3M3 21l1-4"/></svg>
-                <span>Карандаш</span>
+                <span>{{ t('Карандаш') }}</span>
               </button>
               <button type="button" data-testid="file-viewer-tool-eraser"
                 :class="{active:activePaintTool==='eraser'}"
                 :aria-pressed="activePaintTool==='eraser'"
                 :disabled="cropBusy" @click="choosePhotoTool('eraser')">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 4 12 12-5 5H9L2 14zM5 17l9-9M9 21h12"/></svg>
-                <span>Ластик</span>
+                <span>{{ t('Ластик') }}</span>
               </button>
             </div>
             <div class="settings-row"
@@ -2852,7 +3096,7 @@ onUnmounted(()=>{
 
           </div>
           <div v-show="photoTool==='text'" class="toolpane" data-testid="file-viewer-photo-text-editor">
-            <div class="text-head"><strong>Надписи</strong><small>{{textMarks.length}}</small></div>
+            <div class="text-head"><strong>{{ t('Надписи') }}</strong><small>{{textMarks.length}}</small></div>
             <div class="text-list">
               <div v-for="(mark,index) in textMarks" :key="mark.id" class="text-row"
                 :class="{selected:selectedTextId===mark.id}">
@@ -2863,14 +3107,14 @@ onUnmounted(()=>{
                 </button>
                 <button type="button" class="text-remove" :disabled="cropBusy||showBefore"
                   :data-testid="'file-viewer-delete-text-'+index"
-                  :aria-label="'Удалить надпись '+(index+1)" @click="deletePhotoText(mark.id)">
+                  :aria-label="t('Удалить надпись ')+(index+1)" @click="deletePhotoText(mark.id)">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>
                 </button>
               </div>
             </div>
-            <div v-if="!textMarks.length" class="text-empty">Нажми на фотографию, чтобы добавить текст.</div>
+            <div v-if="!textMarks.length" class="text-empty">{{ t('Нажми на фотографию, чтобы добавить текст.') }}</div>
             <p v-if="inlineTextError" role="alert" class="error-text"
-              data-testid="file-viewer-inline-text-error">{{inlineTextError}}</p>
+              data-testid="file-viewer-inline-text-error">{{ t(inlineTextError) }}</p>
             <div class="settings-row" data-testid="file-viewer-text-color-size">
               <label class="color-field">Цвет
                 <input type="color" :value="inlinePhotoText?.color??selectedText?.color??textDefaults.color"
@@ -2886,12 +3130,12 @@ onUnmounted(()=>{
           </div>
           <div v-show="photoTool==='shape'" class="toolpane" data-testid="file-viewer-photo-shape-editor">
             <div class="icon-tools five" role="group"
-              aria-label="Фигуры" data-testid="file-viewer-shape-choices">
+              :aria-label="t('Фигуры')" data-testid="file-viewer-shape-choices">
               <button v-for="kind in shapeTypes" :key="kind.kind"
                 type="button" :class="{active:shapeKind===kind.kind}"
                 :data-testid="'file-viewer-shape-type-'+kind.kind"
-                :aria-label="kind.label"
-                :title="kind.label"
+                :aria-label="t(kind.label)"
+                :title="t(kind.label)"
                 :aria-pressed="shapeKind===kind.kind"
                 :disabled="cropBusy||showBefore"
                 @click="choosePhotoShapeKind(kind.kind)">
@@ -2900,7 +3144,7 @@ onUnmounted(()=>{
                 <svg v-if="kind.kind==='square'" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
                 <svg v-if="kind.kind==='triangle'" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 22 21H2z"/></svg>
                 <svg v-if="kind.kind==='star'" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1z"/></svg>
-                <span class="file-viewer-shape-label">{{kind.label}}</span>
+                <span class="file-viewer-shape-label">{{ t(kind.label) }}</span>
               </button>
             </div>
             <div class="settings-row" data-testid="file-viewer-shape-stroke-row">
@@ -2931,14 +3175,14 @@ onUnmounted(()=>{
               </label>
             </div>
           </div>
-          <details v-if="!showBefore&&safeSourceEligible" v-show="photoTool==='shape'">
-            <summary>Safe-передача</summary>
+          <details v-if="!showBefore&&safeSourceEligible" :open="nativePhotoWorkspace&&photoTool==='mask'?true:undefined" v-show="nativePhotoWorkspace?photoTool==='mask':photoTool==='shape'">
+            <summary>{{ t('Safe-передача') }}</summary>
           <div class="file-viewer-photo-text-editor" data-testid="file-viewer-photo-blackout-editor">
             <div class="file-viewer-photo-text-head">
-              <strong>Закрыть области ({{ photoBlackouts.length }}/{{ MAX_PHOTO_BLACKOUTS }})</strong>
+              <strong>{{ t('Закрыть области (') }}{{ photoBlackouts.length }}/{{ MAX_PHOTO_BLACKOUTS }})</strong>
               <button type="button" data-testid="file-viewer-add-blackout"
                 :disabled="cropBusy||photoBlackouts.length>=MAX_PHOTO_BLACKOUTS"
-                @click="addPhotoBlackout">Закрыть область</button>
+                @click="addPhotoBlackout">{{ t('Закрыть область') }}</button>
             </div>
             <p class="muted">Полностью непрозрачный чёрный прямоугольник.
               Его пиксели записываются поверх готового изображения
@@ -2954,7 +3198,7 @@ onUnmounted(()=>{
               </button>
               <button type="button" :disabled="cropBusy"
                 :data-testid="'file-viewer-delete-blackout-'+index"
-                @click="deletePhotoBlackout(mask.id)">Удалить</button>
+                @click="deletePhotoBlackout(mask.id)">{{ t('Удалить') }}</button>
             </div>
             <div v-if="selectedBlackout" class="file-viewer-photo-text-settings">
               <label>Слева (%)
@@ -2987,7 +3231,7 @@ onUnmounted(()=>{
               отдельной проверки прав доступа и метаданных.</p>
           </div>
           <div v-if="!showBefore&&photoBlackouts.length&&safeSourceEligible
-            &&!cropSavedId" v-show="photoTool==='shape'" class="file-viewer-photo-text-editor"
+            &&!cropSavedId" v-show="nativePhotoWorkspace?photoTool==='mask':photoTool==='shape'" class="file-viewer-photo-text-editor"
             data-testid="file-viewer-safe-intent">
             <label class="file-viewer-shape-filled">
               <input v-model="safeCandidateIntent" type="checkbox"
@@ -3003,27 +3247,41 @@ onUnmounted(()=>{
           </div>
           </details>
         </template>
+        <p v-if="nativePhotoWorkspace&&photoTool==='mask'&&!safeSourceEligible" class="muted">{{ t('Защитные маски недоступны для этого файла.') }}</p>
         </div>
+        <nav v-if="nativePhotoWorkspace" class="tooltabs native-photo-tools" :aria-label="t('Инструменты фото')">
+          <button v-for="tool in nativeTools" :key="tool.id" type="button"
+            :class="{active:photoTool===tool.id||(tool.id==='draw'&&photoTool==='shape')}"
+            :aria-pressed="photoTool===tool.id||(tool.id==='draw'&&photoTool==='shape')" :disabled="cropBusy" @click="selectPhotoTool(tool.id)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path v-if="tool.id==='frame'" d="M6 3v15h15M3 6h15v15"/>
+              <template v-else-if="tool.id==='color'"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></template>
+              <path v-else-if="tool.id==='draw'" d="m14 5 5 5M4 20l4-1 12-12a2 2 0 0 0-3-3L5 16z"/>
+              <path v-else-if="tool.id==='text'" d="M4 6V4h16v2M12 4v16m-4 0h8"/>
+              <template v-else><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m4 9 5-5m-5 11L15 4M5 20 20 5m-9 15 10-10"/></template>
+            </svg><span>{{ t(tool.label) }}</span>
+          </button>
+        </nav>
         <p v-if="cropNotice" role="status" data-testid="file-viewer-crop-status">
-          {{ cropNotice }}</p>
+          {{ t(cropNotice) }}</p>
         <p v-if="cropError" role="alert" data-testid="file-viewer-crop-error">
-          {{ cropError }}</p>
+          {{ t(cropError) }}</p>
       </section>
       <section v-if="preview?.type==='audio'&&fileUrl"
         class="file-viewer-audio-editor" data-testid="file-viewer-audio-editor">
         <div class="file-viewer-still-heading">
           <div>
-            <h2>Обрезка аудио</h2>
-            <p class="muted">Выберите диапазон, затем создайте отдельный WAV.</p>
+            <h2>{{ t('Обрезка аудио') }}</h2>
+            <p class="muted">{{ t('Выберите диапазон, затем создайте отдельный WAV.') }}</p>
           </div>
         </div>
         <template v-if="audioDuration>0">
-          <label>Начало · {{ trimStart.toFixed(1) }} с
+          <label>{{ t('Начало ·') }} {{ trimStart.toFixed(1) }} с
             <input v-model.number="trimStart" type="range" min="0"
               :max="audioDuration" step="0.1"
               data-testid="file-viewer-audio-start">
           </label>
-          <label>Конец · {{ trimEnd.toFixed(1) }} с
+          <label>{{ t('Конец ·') }} {{ trimEnd.toFixed(1) }} с
             <input v-model.number="trimEnd" type="range" min="0"
               :max="audioDuration" step="0.1"
               data-testid="file-viewer-audio-end">
@@ -3031,10 +3289,10 @@ onUnmounted(()=>{
           <button type="button" data-testid="file-viewer-make-wav"
             :disabled="busy||audioClipBusy||trimEnd-trimStart<0.05"
             @click="makeAudioFragment">
-            {{ audioClipBusy?'Обработка…':'Создать WAV-фрагмент' }}
+            {{ audioClipBusy?t('Обработка…'):t('Создать WAV-фрагмент') }}
           </button>
         </template>
-        <p v-else class="muted">Длительность аудиозаписи пока не определена.</p>
+        <p v-else class="muted">{{ t('Длительность аудиозаписи пока не определена.') }}</p>
         <div v-if="audioClip&&audioClipUrl" class="file-viewer-still-preview">
           <audio :src="audioClipUrl" controls
             data-testid="file-viewer-wav-preview"/>
@@ -3045,7 +3303,7 @@ onUnmounted(()=>{
             <button type="button" data-testid="file-viewer-save-wav"
               :disabled="audioClipBusy||!!audioClipSavedId"
               @click="saveAudioFragment">
-              {{ audioClipSavedId?'Сохранено в Browser':'Сохранить зашифрованно в Browser' }}
+              {{ audioClipSavedId?t('Сохранено в Browser'):t('Сохранить зашифрованно в Browser') }}
             </button>
             <button type="button" data-testid="file-viewer-download-wav"
               :disabled="audioClipBusy" @click="downloadAudioFragment">
@@ -3062,23 +3320,23 @@ onUnmounted(()=>{
           Редактирование ограничено файлами, доступными для локального
           декодирования (до 32 МиБ входных данных).</p>
         <p v-if="audioClipNotice" role="status" data-testid="file-viewer-wav-status">
-          {{ audioClipNotice }}</p>
+          {{ t(audioClipNotice) }}</p>
         <p v-if="audioClipError" role="alert" data-testid="file-viewer-wav-error">
-          {{ audioClipError }}</p>
+          {{ t(audioClipError) }}</p>
       </section>
       <section v-if="editorMode&&preview?.type==='video'&&fileUrl"
         class="file-editor-video-trim" data-testid="file-editor-video-trim">
-        <h2>Обрезка видео</h2>
+        <h2>{{ t('Обрезка видео') }}</h2>
         <p class="muted">Выберите начало и конец, затем просмотрите диапазон.
           Границы в черновике сами не создают видео. По кнопке ниже браузер кодирует отдельный MP4 или WebM, затем шифрует его в локальном Browser.</p>
         <template v-if="videoDuration>0">
           <div class="file-editor-video-trim-controls">
-            <label>Начало · {{ videoTrimStart.toFixed(1) }} с
+            <label>{{ t('Начало ·') }} {{ videoTrimStart.toFixed(1) }} с
               <input v-model.number="videoTrimStart" type="range"
                 min="0" :max="videoDuration" step="0.05"
                 data-testid="file-editor-video-start">
             </label>
-            <label>Конец · {{ videoTrimEnd.toFixed(1) }} с
+            <label>{{ t('Конец ·') }} {{ videoTrimEnd.toFixed(1) }} с
               <input v-model.number="videoTrimEnd" type="range"
                 min="0" :max="videoDuration" step="0.05"
                 data-testid="file-editor-video-end">
@@ -3091,14 +3349,14 @@ onUnmounted(()=>{
           <div class="file-editor-video-trim-actions">
             <button type="button" data-testid="file-editor-video-preview"
               :disabled="!videoRangeValid||videoPreviewActive"
-              @click="previewVideoSelection">Просмотреть фрагмент</button>
+              @click="previewVideoSelection">{{ t('Просмотреть фрагмент') }}</button>
             <button type="button" data-testid="file-editor-video-apply"
               :disabled="!videoRangeValid||videoClipBusy"
-              @click="applyVideoSelection">Применить обрезку</button>
+              @click="applyVideoSelection">{{ t('Применить обрезку') }}</button>
             <button type="button" data-testid="file-editor-video-save-clip"
               :disabled="!videoRangeValid||videoClipBusy||videoPreviewActive||!activeSession"
               @click="saveVideoClipToBrowser">
-              {{ videoClipBusy?'Кодируем и шифруем клип…':'Сохранить новый E2EE-клип в Browser' }}
+              {{ videoClipBusy?t('Кодируем и шифруем клип…'):t('Сохранить новый E2EE-клип в Browser') }}
             </button>
             <button type="button" data-testid="file-editor-video-undo"
               :disabled="videoHistoryIndex===0"
@@ -3107,7 +3365,7 @@ onUnmounted(()=>{
               :disabled="videoHistoryIndex>=videoTrimHistory.length-1"
               @click="travelVideoSelection(1)">Redo</button>
             <button type="button" data-testid="file-editor-video-reset"
-              @click="resetVideoSelection">Отменить изменения</button>
+              @click="resetVideoSelection">{{ t('Отменить изменения') }}</button>
           </div>
           <p v-if="videoApplied" class="muted"
             data-testid="file-editor-video-applied">
@@ -3121,22 +3379,22 @@ onUnmounted(()=>{
           Обрезка недоступна до получения корректных медиаметаданных.
         </p>
         <p v-if="videoTrimNotice" role="status"
-          data-testid="file-editor-video-status">{{ videoTrimNotice }}</p>
+          data-testid="file-editor-video-status">{{ t(videoTrimNotice) }}</p>
         <p v-if="videoClipNotice" role="status"
-          data-testid="file-editor-video-clip-status">{{ videoClipNotice }}</p>
+          data-testid="file-editor-video-clip-status">{{ t(videoClipNotice) }}</p>
         <p v-if="videoClipError" role="alert"
-          data-testid="file-editor-video-clip-error">{{ videoClipError }}</p>
+          data-testid="file-editor-video-clip-error">{{ t(videoClipError) }}</p>
       </section>
       <section v-if="preview?.type==='video'&&fileUrl"
         class="file-viewer-still" data-testid="file-viewer-still">
         <div class="file-viewer-still-heading">
           <div>
-            <h2>Стоп-кадр</h2>
-            <p class="muted">Выберите момент на видеоплеере и создайте JPEG-копию кадра.</p>
+            <h2>{{ t('Стоп-кадр') }}</h2>
+            <p class="muted">{{ t('Выберите момент на видеоплеере и создайте JPEG-копию кадра.') }}</p>
           </div>
           <button type="button" data-testid="file-viewer-create-still"
             :disabled="busy||stillBusy" @click="createStill">
-            {{ stillBusy?'Обработка…':'Создать стоп-кадр' }}
+            {{ stillBusy?t('Обработка…'):t('Создать стоп-кадр') }}
           </button>
         </div>
         <div v-if="still&&stillUrl" class="file-viewer-still-preview">
@@ -3148,11 +3406,11 @@ onUnmounted(()=>{
             <button type="button" :disabled="stillBusy||!!stillSavedId"
               data-testid="file-viewer-save-still"
               @click="saveStillToBrowser">
-              {{ stillSavedId?'Сохранено в Browser':'Сохранить зашифрованно в Browser' }}
+              {{ stillSavedId?t('Сохранено в Browser'):t('Сохранить зашифрованно в Browser') }}
             </button>
             <button type="button" :disabled="stillBusy"
               data-testid="file-viewer-download-still"
-              @click="downloadStill">Скачать JPEG на устройство</button>
+              @click="downloadStill">{{ t('Скачать JPEG на устройство') }}</button>
             <RouterLink v-if="stillSavedId"
               :to="{name:'browser-viewer',params:{protocol:'media',id:stillSavedId}}">
               Открыть сохранённый файл
@@ -3163,9 +3421,9 @@ onUnmounted(()=>{
           задание, GPS и срок исходного видео не наследуются.
           Исходное видео не изменяется.</p>
         <p v-if="stillNotice" role="status" data-testid="file-viewer-still-status">
-          {{ stillNotice }}</p>
+          {{ t(stillNotice) }}</p>
         <p v-if="stillError" role="alert" data-testid="file-viewer-still-error">
-          {{ stillError }}</p>
+          {{ t(stillError) }}</p>
       </section>
             </div>
             <div v-show="panel==='info'||(editorMode&&editorTab==='info')" :class="{page:editorMode}">
@@ -3183,23 +3441,23 @@ onUnmounted(()=>{
               data-testid="private-copy-description"></textarea>
           </label>
           <div v-if="preview.type==='photo'" class="field">
-            <label for="personal-copy-gps">GPS координаты</label>
+            <label for="personal-copy-gps">{{ t('GPS координаты') }}</label>
             <div class="gpsrow">
               <input id="personal-copy-gps" v-model="privateCopyDraft.coordinates"
                 type="text" inputmode="text" autocapitalize="off" autocomplete="off" :spellcheck="false"
                 maxlength="80" placeholder="41.64781, 41.63692"
                 :aria-invalid="coordinateError?'true':undefined" aria-describedby="photo-coordinates-hint"
                 :readonly="!photoDetailsEditable||privateCopyBusy" data-testid="private-copy-gps">
-              <button type="button" disabled aria-label="Указать на карте">
+              <button type="button" disabled :aria-label="t('Указать на карте')">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>
               </button>
             </div>
-            <small id="photo-coordinates-hint" v-if="coordinateError" class="error-text" role="alert">{{coordinateError}}</small>
-            <small id="photo-coordinates-hint" v-else>Широта, долгота — через запятую</small>
+            <small id="photo-coordinates-hint" v-if="coordinateError" class="error-text" role="alert">{{ t(coordinateError) }}</small>
+            <small id="photo-coordinates-hint" v-else>{{ t('Широта, долгота — через запятую') }}</small>
           </div>
         </div>
         <div class="panel">
-          <strong class="panel-title">Категория и теги</strong>
+          <strong class="panel-title">{{ t('Категория и теги') }}</strong>
           <label class="field">Категория
             <select id="personal-copy-category" v-model="privateCopyDraft.category"
               :disabled="!photoDetailsEditable||privateCopyBusy" data-testid="private-copy-category">
@@ -3208,16 +3466,16 @@ onUnmounted(()=>{
             </select>
           </label>
           <div class="field">
-            <span>Теги</span>
+            <span>{{ t('Теги') }}</span>
             <div class="chips" data-testid="private-copy-tags">
               <span v-for="(tag,index) in privateCopyDraft.tags" :key="tag" class="chip">
                 <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy"
-                  :aria-label="'Изменить тег '+tag" @click="openPrivateTagEditor(index)">{{tag}}</button>
+                  :aria-label="t('Изменить тег ')+tag" @click="openPrivateTagEditor(index)">{{tag}}</button>
                 <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy"
-                  :aria-label="'Удалить тег '+tag" @click="removePrivateTag(index)">×</button>
+                  :aria-label="t('Удалить тег ')+tag" @click="removePrivateTag(index)">×</button>
               </span>
             </div>
-            <small>Нажми на тег для изменения, × — удалить</small>
+            <small>{{ t('Нажми на тег для изменения, × — удалить') }}</small>
           </div>
           <button type="button" :disabled="!photoDetailsEditable||privateCopyBusy" class="picker"
             data-testid="private-copy-add-tag" @click="openPrivateTagEditor(null)">
@@ -3228,22 +3486,22 @@ onUnmounted(()=>{
         </div>
         <template v-if="preview.type==='photo'">
           <div class="panel">
-            <strong class="panel-title">Хранение и задание</strong>
+            <strong class="panel-title">{{ t('Хранение и задание') }}</strong>
             <label class="field">Дата удаления
               <input type="date" :value="fileExpiresAt?localDatetime(fileExpiresAt).slice(0,10):''" readonly>
             </label>
             <label class="renew">
               <input type="checkbox" disabled>
-              <span><strong>Автоматически продлевать срок хранения фотографии</strong><small>До окончания действия тарифного плана</small></span>
+              <span><strong>{{ t('Автоматически продлевать срок хранения фотографии') }}</strong><small>{{ t('До окончания действия тарифного плана') }}</small></span>
             </label>
             <label class="field">Задание
-              <select disabled><option>{{preview.assignmentId?(detailAssignmentTitle||'Задание'):personalCopyEligible?'Без задания (личное фото)':'—'}}</option></select>
+              <select disabled><option>{{preview.assignmentId?(detailAssignmentTitle||t('Задание')):personalCopyEligible?t('Без задания (личное фото)'):'—'}}</option></select>
             </label>
           </div>
           <div class="panel">
-            <strong class="panel-title">Публичная карточка</strong>
+            <strong class="panel-title">{{ t('Публичная карточка') }}</strong>
             <label class="toggle">
-              <span><strong>Разрешить просмотр</strong><small>Public Card</small></span>
+              <span><strong>{{ t('Разрешить просмотр') }}</strong><small>Public Card</small></span>
               <input v-if="editorPublicDraft" id="public-enabled" type="checkbox"
                 :checked="editorPublicDraft.enabled&&editorPublicSource?.ceilingEnabled"
                 :disabled="!editorPublicEditable"
@@ -3252,16 +3510,16 @@ onUnmounted(()=>{
             </label>
             <div class="public-fields" :class="{off:!editorPublicDraft?.enabled||!editorPublicSource?.ceilingEnabled}">
               <label v-for="{field,label,name} in editorPublicFields" :key="field" class="toggle">
-                <span>{{label}}</span><input type="checkbox" :data-public="name"
+                <span>{{ t(label) }}</span><input type="checkbox" :data-public="name"
                   :checked="!!(editorPublicSource?.ceilingFields[field]&&editorPublicDraft?.fields[field])"
                   :disabled="!editorPublicEditable||!editorPublicDraft?.enabled||!editorPublicSource?.ceilingFields[field]"
                   @change="updatePhotoPublicField(field,$event)">
               </label>
             </div>
-            <p class="hint">Настройки не могут раскрыть данные, запрещённые правилами задания.</p>
-            <p v-if="editorPublicSource&&!editorPublicSource.assignmentReady" class="hint">Сохраните Public Card во вкладке «Правила» задания.</p>
-            <p v-if="editorPublicPending" class="hint" role="status">Настройки Public Card ожидают синхронизации.</p>
-            <p v-if="editorPublicError" class="error-text" role="alert">{{editorPublicError}}</p>
+            <p class="hint">{{ t('Настройки не могут раскрыть данные, запрещённые правилами задания.') }}</p>
+            <p v-if="editorPublicSource&&!editorPublicSource.assignmentReady" class="hint">{{ t('Сохраните Public Card во вкладке «Правила» задания.') }}</p>
+            <p v-if="editorPublicPending" class="hint" role="status">{{ t('Настройки Public Card ожидают синхронизации.') }}</p>
+            <p v-if="editorPublicError" class="error-text" role="alert">{{ t(editorPublicError) }}</p>
           </div>
         </template>
         <template v-if="photoDetailsEditable">
@@ -3285,48 +3543,48 @@ onUnmounted(()=>{
         <p v-else class="muted" data-testid="private-copy-unavailable">
           Для изменения информации нужны права владельца файла и задания.
         </p>
-        <p v-if="privateCopyBusy" role="status">{{assignmentDetailsEditable?'Шифруем правки…':'Шифруем отдельную копию…'}}</p>
+        <p v-if="privateCopyBusy" role="status">{{assignmentDetailsEditable?t('Шифруем правки…'):t('Шифруем отдельную копию…')}}</p>
         <p v-if="privateCopyError" class="error-text" role="alert"
-          data-testid="private-copy-error">{{ privateCopyError }}</p>
+          data-testid="private-copy-error">{{ t(privateCopyError) }}</p>
       </section>
       <div v-if="preview&&!editorMode" class="file-viewer-information" data-testid="file-viewer-info">
-        <div class="description-card"><strong>Полное описание</strong><p>{{preview.description||'Описание отсутствует'}}</p></div>
+        <div class="description-card"><strong>{{ t('Полное описание') }}</strong><p>{{preview.description||t('Описание отсутствует')}}</p></div>
         <dl>
           <div><dt>NAME-ID</dt><dd>{{current.id}}</dd></div>
-          <div><dt>Название</dt><dd>{{preview.name}}</dd></div>
-          <div><dt>Тип</dt><dd>{{preview.type==='photo'?'Фото':preview.type==='video'?'Видео':'Аудио'}}</dd></div>
-          <div><dt>Формат</dt><dd>{{preview.mime}}</dd></div>
-          <div v-if="preview.type==='photo'&&photoDimensions"><dt>Разрешение</dt><dd>{{photoDimensions}}</dd></div>
-          <div v-if="preview.capturedAt"><dt>Создано</dt><dd>{{new Date(preview.capturedAt).toLocaleString('ru-RU')}}</dd></div>
-          <div v-if="fileExpiresAt"><dt>Удаление</dt><dd>{{new Date(fileExpiresAt).toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
-          <div v-if="preview.category"><dt>Категория</dt><dd>{{preview.category}}</dd></div>
-          <div v-if="preview.tags.length"><dt>Теги</dt><dd>{{preview.tags.join(', ')}}</dd></div>
+          <div><dt>{{ t('Название') }}</dt><dd>{{numberedPreviewName}}</dd></div>
+          <div><dt>{{ t('Тип') }}</dt><dd>{{preview.type==='photo'?t('Фото'):preview.type==='video'?t('Видео'):t('Аудио')}}</dd></div>
+          <div><dt>{{ t('Формат') }}</dt><dd>{{preview.mime}}</dd></div>
+          <div v-if="preview.type==='photo'&&photoDimensions"><dt>{{ t('Разрешение') }}</dt><dd>{{photoDimensions}}</dd></div>
+          <div v-if="preview.capturedAt"><dt>{{ t('Создано') }}</dt><dd>{{new Date(preview.capturedAt).toLocaleString(displayedLanguage)}}</dd></div>
+          <div v-if="fileExpiresAt"><dt>{{ t('Удаление') }}</dt><dd>{{new Date(fileExpiresAt).toLocaleDateString(displayedLanguage,{day:'numeric',month:'short',year:'numeric'})}}</dd></div>
+          <div v-if="preview.category"><dt>{{ t('Категория') }}</dt><dd>{{preview.category}}</dd></div>
+          <div v-if="preview.tags.length"><dt>{{ t('Теги') }}</dt><dd>{{preview.tags.join(', ')}}</dd></div>
           <div v-if="preview.coordinates"><dt>GPS</dt><dd>{{formatCoordinatePair(preview.coordinates)}} · вручную</dd></div>
           <div v-else-if="preview.gps"><dt>GPS</dt><dd>{{formatGPS(preview.gps)}}</dd></div>
-          <div><dt>Источник</dt><dd>{{preview.origin==='local'?'Расшифровано локально':'Получено из облака и расшифровано локально'}}</dd></div>
+          <div><dt>{{ t('Источник') }}</dt><dd>{{preview.origin==='local'?t('Расшифровано локально'):t('Получено из облака и расшифровано локально')}}</dd></div>
         </dl>
       </div>
             </div>
             <section v-if="editorMode" v-show="editorTab==='review'" class="page" data-testid="file-editor-review">
               <div class="panel">
-                <strong class="panel-title">Проверка куратором</strong>
-                <div class="review-status"><span>Текущий статус</span><strong class="review-state">Недоступен</strong></div>
-                <div class="field"><span>Решение</span>
+                <strong class="panel-title">{{ t('Проверка куратором') }}</strong>
+                <div class="review-status"><span>{{ t('Текущий статус') }}</span><strong class="review-state">{{ t('Недоступен') }}</strong></div>
+                <div class="field"><span>{{ t('Решение') }}</span>
                   <div class="decisions">
-                    <button disabled type="button"><i class="dot green"></i>Принять</button>
-                    <button disabled type="button"><i class="dot"></i>Исправить</button>
-                    <button disabled type="button"><i class="dot blue"></i>Переснять</button>
-                    <button disabled type="button"><i class="dot red"></i>Отклонить</button>
+                    <button disabled type="button"><i class="dot green"></i>{{ t('Принять') }}</button>
+                    <button disabled type="button"><i class="dot"></i>{{ t('Исправить') }}</button>
+                    <button disabled type="button"><i class="dot blue"></i>{{ t('Переснять') }}</button>
+                    <button disabled type="button"><i class="dot red"></i>{{ t('Отклонить') }}</button>
                   </div>
                 </div>
                 <label class="field">Комментарий
-                  <textarea rows="4" placeholder="Комментарий к решению" disabled></textarea>
+                  <textarea rows="4" :placeholder="t('Комментарий к решению')" disabled></textarea>
                 </label>
-                <p class="hint">Для исправления, пересъёмки и отклонения комментарий обязателен.</p>
+                <p class="hint">{{ t('Для исправления, пересъёмки и отклонения комментарий обязателен.') }}</p>
               </div>
               <div class="panel">
-                <strong class="panel-title">История проверки</strong>
-                <div class="review-history"><div><strong>Недоступна</strong></div></div>
+                <strong class="panel-title">{{ t('История проверки') }}</strong>
+                <div class="review-history"><div><strong>{{ t('Недоступна') }}</strong></div></div>
               </div>
             </section>
           </div>
@@ -3339,9 +3597,9 @@ onUnmounted(()=>{
           <div class="handle" aria-hidden="true"></div>
           <div class="sheethead">
             <strong id="photo-editor-sheet-title">{{editorDialogKind==='save'
-              ?'Сохранить изменения?':editorDialogKind==='cancel'?'Отменить изменения?'
-              :privateTagEditIndex===null?'Добавить / выбрать тег':'Изменить тег'}}</strong>
-            <button type="button" aria-label="Закрыть" @click="closeEditorDialog()">✕</button>
+              ?t('Сохранить изменения?'):editorDialogKind==='cancel'?t('Отменить изменения?')
+              :privateTagEditIndex===null?t('Добавить / выбрать тег'):t('Изменить тег')}}</strong>
+            <button type="button" :aria-label="t('Закрыть')" @click="closeEditorDialog()">✕</button>
           </div>
           <form v-if="editorDialogKind==='tags'" class="sheetbody"
             data-testid="private-copy-tag-editor" @submit.prevent="commitPrivateTag">
@@ -3352,38 +3610,39 @@ onUnmounted(()=>{
                 {{privateCopyDraft.tags.includes(tag)?'✓ ':'+ '}}{{tag}}
               </button>
             </div>
-            <label class="sheet-label" for="personal-copy-tag-text">{{privateTagEditIndex===null?'Новый тег':'Изменить тег'}}</label>
+            <label class="sheet-label" for="personal-copy-tag-text">{{privateTagEditIndex===null?t('Новый тег'):t('Изменить тег')}}</label>
             <input id="personal-copy-tag-text" v-model="privateTagText" class="sheetinput" maxlength="48"
-              autocomplete="off" placeholder="Название тега" data-testid="private-copy-tag-text">
-            <p v-if="editorTagError" role="alert" class="error-text">{{editorTagError}}</p>
-            <button type="submit" class="sheetbutton primary">{{privateTagEditIndex===null?'Добавить':'Сохранить'}}</button>
+              autocomplete="off" :placeholder="t('Название тега')" data-testid="private-copy-tag-text">
+            <p v-if="editorTagError" role="alert" class="error-text">{{ t(editorTagError) }}</p>
+            <button type="submit" class="sheetbutton primary">{{privateTagEditIndex===null?t('Добавить'):t('Сохранить')}}</button>
             <button v-if="privateTagEditIndex!==null" type="button" class="sheetbutton"
-              @click="removePrivateTag(privateTagEditIndex);closeEditorDialog()">Удалить</button>
+              @click="removePrivateTag(privateTagEditIndex);closeEditorDialog()">{{ t('Удалить') }}</button>
           </form>
           <div v-else class="sheetbody">
             <div class="note">{{editorDialogKind==='save'
-              ?'Будет создана отдельная личная зашифрованная копия с собственным сроком хранения. Ручные координаты сохранятся в копии. Данные измерения GPS, права и срок оригинала не наследуются.'
-              :'Несохранённые изменения будут отброшены.'}}</div>
+              ?t('Будет создана отдельная личная зашифрованная копия с собственным сроком хранения. Ручные координаты сохранятся в копии. Данные измерения GPS, права и срок оригинала не наследуются.')
+              :t('Несохранённые изменения будут отброшены.')}}</div>
             <button type="button" class="sheetbutton primary" @click="closeEditorDialog(true)">{{editorDialogKind==='save'
-              ?'Сохранить':'Отменить изменения'}}</button>
-            <button type="button" class="sheetbutton" @click="closeEditorDialog()">{{editorDialogKind==='save'?'Отмена':'Продолжить'}}</button>
+              ?t('Сохранить'):t('Отменить изменения')}}</button>
+            <button type="button" class="sheetbutton" @click="closeEditorDialog()">{{editorDialogKind==='save'?t('Отмена'):t('Продолжить')}}</button>
           </div>
         </section>
       </dialog>
       <div v-if="photoFullscreen&&activeSession" ref="photoFullscreenDialog" class="fullscreen-layer enter"
-        data-testid="photo-fullscreen" role="dialog" aria-modal="true" aria-label="Полный экран фото"
+        data-testid="photo-fullscreen" role="dialog" aria-modal="true" :aria-label="t('Полный экран фото')"
         @keydown.tab="fullscreenTab">
-        <button type="button" class="fullscreen-close" aria-label="Закрыть полный экран" @click="closePhotoFullscreen">✕</button>
-        <div class="fullscreen-media" @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
+        <button type="button" class="fullscreen-close" :aria-label="t('Закрыть полный экран')" @click="closePhotoFullscreen">✕</button>
+        <div class="fullscreen-media" @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove"
+        @touchcancel.passive="onTouchCancel" @touchend="onTouchEnd">
           <div class="full-content">
             <img v-if="fileUrl&&preview?.type==='photo'" :src="fileUrl" :alt="preview.name" draggable="false" data-testid="photo-fullscreen-image">
-            <p v-else role="status">{{error||'Открываем защищённый файл…'}}</p>
+            <p v-else role="status">{{error||t('Открываем защищённый файл…')}}</p>
           </div>
         </div>
         <div class="fullscreen-pager">
-          <button type="button" aria-label="Предыдущий файл" :disabled="!adjacent.previous||busy" @click="navigate(adjacent.previous)">‹</button>
-          <span class="fullscreen-count">{{adjacent.position?adjacent.position+' / '+adjacent.total:'Вне загруженного списка'}}</span>
-          <button type="button" aria-label="Следующий файл" :disabled="!adjacent.next||busy" @click="navigate(adjacent.next)">›</button>
+          <button type="button" :aria-label="t('Предыдущий файл')" :disabled="!adjacent.previous||busy" @click="navigate(adjacent.previous)">‹</button>
+          <span class="fullscreen-count">{{adjacent.position?adjacent.position+' / '+adjacent.total:t('Вне загруженного списка')}}</span>
+          <button type="button" :aria-label="t('Следующий файл')" :disabled="!adjacent.next||busy" @click="navigate(adjacent.next)">›</button>
         </div>
       </div>
       <div class="file-viewer-feedback" aria-live="polite">
@@ -3394,14 +3653,14 @@ onUnmounted(()=>{
       </p>
       <button v-if="photoCursor||mediaCursor" type="button"
         data-testid="file-viewer-load-more"
-        :disabled="indexBusy" @click="loadMore">Загрузить ещё файлы для навигации</button>
-      <p v-if="indexBusy" class="muted">Обновляется список доступных файлов…</p>
+        :disabled="indexBusy" @click="loadMore">{{ t('Загрузить ещё файлы для навигации') }}</button>
+      <p v-if="indexBusy" class="muted">{{ t('Обновляется список доступных файлов…') }}</p>
       <p v-if="notice" role="status" class="muted">
-        {{ notice }}
+        {{ t(notice) }}
         <RouterLink v-if="!editorMode&&privateCopySavedId"
-          :to="{name:'browser-viewer',params:{protocol:'media',id:privateCopySavedId}}">Открыть копию</RouterLink>
+          :to="{name:'browser-viewer',params:{protocol:'media',id:privateCopySavedId}}">{{ t('Открыть копию') }}</RouterLink>
       </p>
-      <p v-if="error" role="alert" class="error-text">{{ error }}</p>
+      <p v-if="error" role="alert" class="error-text">{{ t(error) }}</p>
       </div>
     </template>
   </section>

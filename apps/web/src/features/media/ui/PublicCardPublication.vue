@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../../../ui/fieldwork/ui-language'
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {effectiveAssignmentEnvelope,flushAssignmentOutbox,getServerAssignmentForEdit,readPublicPolicyDraft}
   from '../../assignments/application/assignment-outbox'
@@ -374,93 +375,93 @@ onUnmounted(()=>{
       @click.self="emit('close')" @cancel.prevent="emit('close')">
       <section class="in-app-browser" data-testid="public-card-publication">
         <div class="web-toolbar">
-          <button type="button" @click="emit('close')">Готово</button>
-          <strong id="public-card-preview-title">Публичная карточка</strong>
-          <button type="button" aria-label="Закрыть публикацию" @click="emit('close')">✕</button>
+          <button type="button" @click="emit('close')">{{ t('Готово') }}</button>
+          <strong id="public-card-preview-title">{{ t('Публичная карточка') }}</strong>
+          <button type="button" :aria-label="t('Закрыть публикацию')" @click="emit('close')">✕</button>
         </div>
         <PublicCard v-if="section==='preview'" class="web-preview" embedded
           :card="previewCard" :state="preparing?'loading':imageError?'unavailable':'preview'"
           :error-text="imageError" @image-loaded="loaded=true" @image-error="imageFailed"/>
         <div v-else class="web-page">
           <div class="publication-content">
-            <h2 ref="publishingHeading" tabindex="-1">{{showActiveLink?'Публичная ссылка':'Публикация фотографии'}}</h2>
-            <p v-if="checkingPublication" role="status">Проверяем публикацию…</p>
+            <h2 ref="publishingHeading" tabindex="-1">{{showActiveLink?t('Публичная ссылка'):t('Публикация фотографии')}}</h2>
+            <p v-if="checkingPublication" role="status">{{ t('Проверяем публикацию…') }}</p>
             <template v-else-if="showActiveLink">
-              <label>Ссылка<input ref="confirmedLink" :value="link" readonly
+              <label>{{ t('Ссылка') }}<input ref="confirmedLink" :value="link" readonly
                 data-testid="public-card-published-url" @focus="($event.target as HTMLInputElement).select()"></label>
               <div class="link-actions">
-                <button type="button" @click="copyLink">Копировать ссылку</button>
-                <button type="button" :disabled="busy" @click="createAnotherPublication">Создать новую ссылку</button>
+                <button type="button" @click="copyLink">{{ t('Копировать ссылку') }}</button>
+                <button type="button" :disabled="busy" @click="createAnotherPublication">{{ t('Создать новую ссылку') }}</button>
               </div>
             </template>
             <template v-else>
-              <p v-if="sourceError" role="alert">{{sourceError}}</p>
+              <p v-if="sourceError" role="alert">{{ t(sourceError) }}</p>
               <div v-if="sourceError" class="link-actions">
                 <RouterLink v-if="assignmentRules" :to="assignmentRules" data-testid="public-card-assignment-rules">
                   Открыть правила задания
                 </RouterLink>
-                <button type="button" :disabled="busy" @click="checkPublication">Повторить проверку</button>
+                <button type="button" :disabled="busy" @click="checkPublication">{{ t('Повторить проверку') }}</button>
               </div>
-              <p v-if="sourceAllowed">После публикации фотография откроется по ссылке без входа.</p>
+              <p v-if="sourceAllowed">{{ t('После публикации фотография откроется по ссылке без входа.') }}</p>
               <img v-if="image" :src="image" alt="Безопасная JPEG-копия для публикации"
                 @load="loaded=true" @error="imageFailed">
-              <p v-else-if="preparing" role="status">Готовим безопасную копию…</p>
-              <p v-if="imageError" role="alert">{{imageError}}</p>
+              <p v-else-if="preparing" role="status">{{ t('Готовим безопасную копию…') }}</p>
+              <p v-if="imageError" role="alert">{{ t(imageError) }}</p>
               <template v-if="sourceAllowed">
-                <label>Название карточки<input v-model="publicName" maxlength="160" :disabled="busy"></label>
-                <label v-if="fieldsAllowed?.description">Публичное описание<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
+                <label>{{ t('Название карточки') }}<input v-model="publicName" maxlength="160" :disabled="busy"></label>
+                <label v-if="fieldsAllowed?.description">{{ t('Публичное описание') }}<textarea v-model="description" maxlength="2000" :disabled="busy"/></label>
                 <button v-if="fieldsAllowed?.description&&sourceDescription&&description!==sourceDescription.slice(0,2000)" type="button"
-                  :disabled="busy" @click="description=sourceDescription.slice(0,2000)">Взять описание фото</button>
+                  :disabled="busy" @click="description=sourceDescription.slice(0,2000)">{{ t('Взять описание фото') }}</button>
                 <fieldset v-if="fieldsAllowed&&hasOptionalFields" class="publication-fields">
-                  <legend>Поля публичной карточки</legend>
+                  <legend>{{ t('Поля публичной карточки') }}</legend>
                   <label v-if="fieldsAllowed.gps&&sourceCoordinates"><input v-model="includeCoordinates" type="checkbox"
                     :disabled="busy"><span>Координаты GPS и карта
                       <small v-if="includeCoordinates">{{formatCoordinatePair(sourceCoordinates)}}</small>
                     </span></label>
                   <label v-if="fieldsAllowed.addedAt&&sourceDate"><input v-model="includeDate" type="checkbox"
-                    :disabled="busy">Дата добавления</label>
+                    :disabled="busy">{{ t('Дата добавления') }}</label>
                   <label v-if="fieldsAllowed.modifiedAt&&policy?.modifiedAt"><input v-model="includeModifiedAt"
-                    type="checkbox" :disabled="busy">Дата изменения</label>
+                    type="checkbox" :disabled="busy">{{ t('Дата изменения') }}</label>
                   <label v-if="fieldsAllowed.tags&&sourceTags.length"><input v-model="includeTags" type="checkbox"
                     :disabled="busy"><span>Теги
                       <small v-if="includeTags">{{sourceTags.join(', ')}}</small>
                     </span></label>
                   <label v-if="fieldsAllowed.metadata"><input v-model="includeDimensions" type="checkbox"
-                    :disabled="busy">Формат и разрешение JPEG</label>
-                  <label v-if="fieldsAllowed.authorTeam">Автор / команда<input v-model="authorTeam" maxlength="120" :disabled="busy"></label>
+                    :disabled="busy">{{ t('Формат и разрешение JPEG') }}</label>
+                  <label v-if="fieldsAllowed.authorTeam">{{ t('Автор / команда') }}<input v-model="authorTeam" maxlength="120" :disabled="busy"></label>
                 </fieldset>
-                <label>Срок ссылки<select v-model.number="hours" :disabled="busy">
-                  <option :value="1">1 час</option><option :value="24">24 часа</option>
+                <label>{{ t('Срок ссылки') }}<select v-model.number="hours" :disabled="busy">
+                  <option :value="1">{{ t('1 час') }}</option><option :value="24">{{ t('24 часа') }}</option>
                 </select></label>
-                <label v-if="!policy?.submittedPhoto"><input v-model="allowDownload" type="checkbox" :disabled="busy">Разрешить скачивание безопасной копии</label>
-                <p>Проверьте JPEG. Видимые лица, текст и координаты внутри изображения сохраняются в копии.</p>
+                <label v-if="!policy?.submittedPhoto"><input v-model="allowDownload" type="checkbox" :disabled="busy">{{ t('Разрешить скачивание безопасной копии') }}</label>
+                <p>{{ t('Проверьте JPEG. Видимые лица, текст и координаты внутри изображения сохраняются в копии.') }}</p>
                 <label><input v-model="reviewed" type="checkbox" :disabled="!loaded||busy"
-                    data-testid="public-card-publish-review">Я проверил(а) фото и выбранные данные и разрешаю их просмотр по ссылке</label>
+                    data-testid="public-card-publish-review">{{ t('Я проверил(а) фото и выбранные данные и разрешаю их просмотр по ссылке') }}</label>
               </template>
             </template>
           </div>
           <div class="publication-content publication-links">
-            <p v-if="busy" role="status">Проверяем и сохраняем…</p>
-            <p v-if="error" role="alert">{{error}}</p>
-            <p v-if="notice" role="status">{{notice}}</p>
+            <p v-if="busy" role="status">{{ t('Проверяем и сохраняем…') }}</p>
+            <p v-if="error" role="alert">{{ t(error) }}</p>
+            <p v-if="notice" role="status">{{ t(notice) }}</p>
             <ul v-if="rows.length">
               <li v-for="row in rows" :key="row.id">
-                <span>{{row.id.slice(0,8)}} · {{row.state==='active'&&!listConfirmed?'Ожидает проверки':states[row.state]}}</span>
-                <button v-if="row.canRetry" type="button" :disabled="busy" @click="showExisting(row.id,true)">Повторить отправку</button>
-                <button v-if="row.state==='active'" type="button" :disabled="busy" @click="showExisting(row.id,false)">Показать ссылку</button>
+                <span>{{row.id.slice(0,8)}} · {{row.state==='active'&&!listConfirmed?t('Ожидает проверки'):t(states[row.state])}}</span>
+                <button v-if="row.canRetry" type="button" :disabled="busy" @click="showExisting(row.id,true)">{{ t('Повторить отправку') }}</button>
+                <button v-if="row.state==='active'" type="button" :disabled="busy" @click="showExisting(row.id,false)">{{ t('Показать ссылку') }}</button>
                 <button v-if="row.state==='active'||row.state==='pending'||row.state==='blocked'" type="button" :disabled="busy"
-                  :data-testid="'public-card-revoke-'+row.id" @click="revoke(row.id)">Отозвать ссылку</button>
+                  :data-testid="'public-card-revoke-'+row.id" @click="revoke(row.id)">{{ t('Отозвать ссылку') }}</button>
               </li>
             </ul>
           </div>
         </div>
         <div class="web-bottom">
-          <button v-if="section==='publish'&&!showActiveLink" type="button" @click="section='preview'">Предпросмотр</button>
-          <button v-if="section==='preview'" type="button" @click="showPublishing">К публикации</button>
+          <button v-if="section==='publish'&&!showActiveLink" type="button" @click="section='preview'">{{ t('Предпросмотр') }}</button>
+          <button v-if="section==='preview'" type="button" @click="showPublishing">{{ t('К публикации') }}</button>
           <a v-if="section==='publish'&&showActiveLink" :href="link" target="_blank" rel="noopener noreferrer"
-            class="primary-action" data-testid="public-card-open-link">Открыть публичную карточку</a>
+            class="primary-action" data-testid="public-card-open-link">{{ t('Открыть публичную карточку') }}</a>
           <button v-else-if="section==='publish'" type="button" :disabled="!canPublish"
-            class="primary-action" data-testid="public-card-publish" @click="publish">Опубликовать карточку</button>
+            class="primary-action" data-testid="public-card-publish" @click="publish">{{ t('Опубликовать карточку') }}</button>
         </div>
       </section>
     </dialog>

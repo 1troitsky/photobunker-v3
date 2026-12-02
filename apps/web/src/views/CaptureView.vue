@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave,useRoute,useRouter } from 'vue-router'
+import {dockTabMemory} from '../ui/fieldwork/dock-tab-memory'
 import {cameraShellActions,clearCameraShellActions}
   from '../features/media/application/camera-shell-actions'
 import { GPS_CAPTURE_MAX_AGE_MS, cameraLocationScope, latestLocation, locationEnabled, locationConsentIsCurrent, locationRevision, locationState, requestLocation, setLocationEnabled }
@@ -68,7 +71,10 @@ const photoAspect=ref<CameraPhotoAspect>('4:3')
 const photoQuality=ref<CameraPhotoQuality>('high')
 const videoQuality=ref<CameraVideoQuality>('720p')
 const videoAudioEnabled=ref(true)
-function cameraDurationLabel(seconds:number):string{return seconds<60?seconds+' сек':seconds%60===0?seconds/60+' мин':Math.floor(seconds/60)+' мин '+seconds%60+' сек'}
+function cameraDurationLabel(seconds:number):string{
+  if(displayedLanguage.value==='en')return seconds<60?seconds+' sec':seconds%60===0?seconds/60+' min':Math.floor(seconds/60)+' min '+seconds%60+' sec'
+  return seconds<60?seconds+' сек':seconds%60===0?seconds/60+' мин':Math.floor(seconds/60)+' мин '+seconds%60+' сек'
+}
 const videoMaxSeconds=ref(300)
 const audioMaxSeconds=ref(3000)
 const cameraPresetCatalog=ref(defaultCameraPresetCatalog())
@@ -102,12 +108,20 @@ const visiblePrivateInstructions=computed(()=>{
   return assignmentPrivateScope.value===expected?assignmentPrivate.value:null
 })
 let instructionGeneration=0
-const captureMode=ref<'photo'|'video'|'audio'>('photo')
+const tabMemoryLease=dockTabMemory.lease()
+const savedCameraTab=dockTabMemory.read(tabMemoryLease,'camera')
+const captureMode=ref<'photo'|'video'|'audio'>(savedCameraTab&&savedCameraTab.route===route.fullPath?savedCameraTab.mode:'photo')
 // Explicit migration path; legacy P1 photo remains the default until P2
 // camera/photo cross-account release is accepted by the product owner.
 const photoStorage=ref<'p1'|'p2'>('p1')
 // Device encoder target: the browser may choose a different effective bitrate.
 const audioTargetBitrate=ref<AudioTargetBitrate>(DEFAULT_AUDIO_TARGET_BITRATE)
+const activeAssignmentPreset=computed(()=>visiblePrivateInstructions.value?.version===4?visiblePrivateInstructions.value.cameraPreset:null)
+const effectiveVideoAudio=computed(()=>videoAudioEnabled.value&&(activeAssignmentPreset.value?.videoAudioEnabled??true))
+const effectiveVideoQuality=computed(()=>activeAssignmentPreset.value?.videoQuality??videoQuality.value)
+const effectiveVideoMax=computed(()=>Math.min(videoMaxSeconds.value,activeAssignmentPreset.value?.videoMaxSeconds??Infinity))
+const effectiveAudioMax=computed(()=>Math.min(audioMaxSeconds.value,activeAssignmentPreset.value?.audioMaxSeconds??Infinity))
+const effectiveAudioBitrate=computed(()=>activeAssignmentPreset.value?.audioTargetBitrate??audioTargetBitrate.value)
 // A late IndexedDB read must NOT overwrite a user-touched setting (especially
 // the P2 E2EE destination) or a newer on-device preset write.
 let presetUiEpoch=0
@@ -286,8 +300,7 @@ watch([cameraSheet,policies,activeSession],([sheet,rows,session],_,onCleanup)=>{
 
 async function loadPrivateInstructions():Promise<void>{
   const version=++instructionGeneration
-  assignmentPrivate.value=null
-  assignmentPrivateScope.value=''
+  if(!visiblePrivateInstructions.value){assignmentPrivate.value=null;assignmentPrivateScope.value=''}
   const id=selectedAssignment.value
   const row=policies.value.find(p=>p.assignmentId===id)
   if(!id||!row){privateInstructionState.value='none';return}
@@ -404,7 +417,7 @@ async function checkAbandonedPrivateRecordingDraft(id:string):Promise<void>{
 async function removePrivateRecordingDraft(id:string):Promise<void>{
   if(recording.value||busy.value||!localDrafts.value.some(
     row=>row.recordingId===id&&row.state!=='writing'))return
-  if(!window.confirm('Удалить зашифрованные фрагменты этой записи с устройства?'))return
+  if(!window.confirm(t('Удалить зашифрованные фрагменты этой записи с устройства?')))return
   const identity=cameraIdentity(activeSession.value)
   if(privateReviewId.value===id)closePrivateRecordingReview()
   try{
@@ -418,7 +431,7 @@ async function removePrivateRecordingDraft(id:string):Promise<void>{
 }
 const recording=ref(false)
 const recordingMaxSeconds=computed(()=>captureMode.value==='photo'?0
-  :captureMode.value==='video'?videoMaxSeconds.value:audioMaxSeconds.value)
+  :captureMode.value==='video'?effectiveVideoMax.value:effectiveAudioMax.value)
 const recorder=shallowRef<MediaRecorder|null>(null)
 const recordingStartedAt=ref<number|null>(null)
 const recordingClock=ref(Date.now())
@@ -450,13 +463,17 @@ function detachRecordingTrackListeners():void {
   releaseRecordingTrackListeners?.()
   releaseRecordingTrackListeners=null
 }
+const availableCaptureModes=computed(()=>{
+  if(!selectedAssignment.value)return ['photo','video','audio'] as const
+  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
+  return policy?signedAllowedAssignmentMedia(policy):[]
+})
 const canCaptureType=computed(()=>{
   const required=route.query.assignmentId
   if(typeof required==='string'&&required
     &&selectedAssignment.value!==required)return false
   if(!selectedAssignment.value)return true
-  const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
-  return !!policy&&signedAllowedAssignmentMedia(policy).includes(captureMode.value)
+  return availableCaptureModes.value.includes(captureMode.value)
 })
 const requiredFields=computed(()=>{
   const policy=policies.value.find(p=>p.assignmentId===selectedAssignment.value)
@@ -803,7 +820,7 @@ watch(blindMode,async shown=>{
       ?document.querySelector<HTMLButtonElement>('.blind-back')
       :shutter)?.focus()
   }else{
-    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-blind"]')
+    document.querySelector<HTMLButtonElement>('[data-testid="camera-header-more"]')
       ?.focus()
   }
 })
@@ -863,7 +880,7 @@ function useShutter():void{
   else if(recording.value)endRecording()
   else void beginRecording()
 }
-watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode],
+watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBusy,blindMode,gridVisible],
   ()=>{
     cameraShellActions.value={
       owner:cameraHeaderOwner,
@@ -873,6 +890,11 @@ watch([activeSession,captureMode,stream,recording,busy,starting,torchOn,torchBus
         &&!recording.value&&!busy.value&&!starting.value,
       torchOn:torchOn.value,blind:blindMode.value,
       canBlind:!!activeSession.value,
+      canConfigure:!!activeSession.value&&!captureControlsBusy.value&&!blindMode.value,
+      gridVisible:gridVisible.value,
+      openSettings:()=>openCameraSheet('settings'),
+      openLocation:()=>openCameraSheet('settings',true),
+      toggleGrid:()=>{if(!captureControlsBusy.value&&!blindMode.value)gridVisible.value=!gridVisible.value},
       flip:flipCamera,toggleTorch:()=>{void toggleTorch()},
       toggleBlind:toggleBlindMode,
     }
@@ -919,7 +941,7 @@ async function requestDevicePermission(which:'camera'|'microphone'):Promise<void
   // First close the temporary preflight stream; do not race two live cameras.
   const relevant=permissionMode==='photo'?which==='camera'
     :permissionMode==='audio'?which==='microphone'
-      :which==='camera'||(videoAudioEnabled.value&&which==='microphone')
+      :which==='camera'||(effectiveVideoAudio.value&&which==='microphone')
   if(granted&&relevant&&!disposed&&captureMode.value===permissionMode
     &&sameIdentity(identity,cameraIdentity(activeSession.value))
     &&!stream.value&&!starting.value)await openCamera()
@@ -943,11 +965,11 @@ async function startCamera():Promise<void> {
   let opened:MediaStream|null=null
   try{
     opened=await navigator.mediaDevices.getUserMedia({
-      audio:mode==='audio'||mode==='video'&&videoAudioEnabled.value,
+      audio:mode==='audio'||mode==='video'&&effectiveVideoAudio.value,
       video:mode!=='audio'
         ?{facingMode:{ideal:cameraFacing.value},
           width:{ideal:mode==='video'
-            ?videoQuality.value==='1080p'?1920:videoQuality.value==='480p'?854:1280
+            ?effectiveVideoQuality.value==='1080p'?1920:effectiveVideoQuality.value==='480p'?854:1280
             // Request enough native detail for the approved Maximum 1600px
             // JPEG tier even when the user changes quality without restart.
             :1920}}:false,
@@ -1100,7 +1122,7 @@ async function beginRecording():Promise<void>{
     if(!tracks.length||tracks.some(track=>track.readyState!=='live'))
       throw Error('camera.stream_ended')
     const worker=new MediaRecorder(streamRef,recordingOptions(
-      mode,mime,audioTargetBitrate.value))
+      mode,mime,effectiveAudioBitrate.value))
     // Create account-key-wrapped journal BEFORE accepting media bytes. Any
     // database/crypto failure refuses to start recording instead of leaving
     // a long-running plaintext-only recording in volatile memory.
@@ -1262,7 +1284,7 @@ async function beginRecording():Promise<void>{
     // under the same 300s/3000s ceiling when the native max timer fires.
     const stopBudgetMs=Math.min(
       signedRecordingBudget(mode,startedAt,Date.now()),
-      (mode==='video'?videoMaxSeconds.value:audioMaxSeconds.value)*1000,
+      (mode==='video'?effectiveVideoMax.value:effectiveAudioMax.value)*1000,
     )
     worker.start(1000)
     recordingTimer=setTimeout(()=>{
@@ -1339,7 +1361,7 @@ async function capture():Promise<void> {
     privateFields.gps=consentedGPS(privateFields.gps,gpsAtStart,startedAt)
     assertOwner()
     const format=cameraPhotoFormat(
-      v.videoWidth,v.videoHeight,photoAspect.value,photoQuality.value)
+      v.videoWidth,v.videoHeight,activeAssignmentPreset.value?.photoAspect??photoAspect.value,activeAssignmentPreset.value?.photoQuality??photoQuality.value)
     const canvas=document.createElement('canvas')
     canvas.width=format.width;canvas.height=format.height
     const ctx=canvas.getContext('2d')
@@ -1441,6 +1463,10 @@ onMounted(()=>{
     void nextTick().then(startCamera)
   }
 })
+watch(availableCaptureModes,modes=>{
+  if(!modes.includes(captureMode.value)&&modes[0]&&!recording.value&&!busy.value)
+    captureMode.value=modes[0]
+})
 watch(selectedAssignment,()=>{
   captureContextGeneration++
   category.value='';customCategory.value=false;description.value='';privateTags.value=''
@@ -1448,13 +1474,25 @@ watch(selectedAssignment,()=>{
   if(recording.value)discardRecording()
   void loadPrivateInstructions()
 },{flush:'sync'})
+watch([()=>route.query.settings,activeSession,captureControlsBusy],([value])=>{
+  if(value!=='1'||!activeSession.value||captureControlsBusy.value)return
+  openCameraSheet('settings')
+  if(cameraSheet.value==='settings'){
+    const query={...route.query};delete query.settings
+    void router.replace({path:route.path,query})
+  }
+},{immediate:true,flush:'post'})
 watch(()=>route.query.assignmentId,()=>{
   captureContextGeneration++
   gpsAttempt++
   if(recording.value)discardRecording()
   void refreshPolicies()
 },{flush:'sync'})
-watch(videoAudioEnabled,()=>{
+watch(()=>JSON.stringify(activeAssignmentPreset.value),()=>{
+  captureContextGeneration++
+  if(recording.value)discardRecording()
+},{flush:'sync'})
+watch([effectiveVideoAudio,effectiveVideoQuality],()=>{
   // Disabling video sound must revoke an already active microphone track;
   // a note about "next session" would otherwise create false privacy.
   if(disposed||!activeSession.value||captureMode.value!=='video'
@@ -1471,6 +1509,9 @@ watch(captureMode,()=>{
     cameraWanted=true
     void nextTick().then(startCamera)
   }
+})
+onBeforeRouteLeave((_to,from)=>{
+  dockTabMemory.save(tabMemoryLease,'camera',{route:from.fullPath,mode:captureMode.value})
 })
 onUnmounted(()=>{
   gpsAttempt++
@@ -1518,25 +1559,25 @@ onUnmounted(()=>{
 <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
 </svg>
 <Teleport :to="cameraModeTarget??'body'" :disabled="!cameraModeTarget">
-<nav class="approved-camera mode-tabs" aria-label="Режим съёмки" data-testid="camera-mode-tabs">
+<nav class="approved-camera mode-tabs" :aria-label="t('Режим съёмки')" data-testid="camera-mode-tabs">
   <button v-for="mode in (['photo','video','audio'] as const)" :key="mode" type="button"
     :class="{active:captureMode===mode}" :aria-pressed="captureMode===mode"
-    :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy" @click="captureMode=mode">
-    {{ mode==='photo'?'Фото':mode==='video'?'Видео':'Аудио' }}
+    :data-testid="'camera-mode-tab-'+mode" :disabled="captureControlsBusy||!availableCaptureModes.includes(mode)" @click="captureMode=mode">
+    {{ mode==='photo'?t('Фото'):mode==='video'?t('Видео'):t('Аудио') }}
   </button>
 </nav>
 </Teleport>
-<div class="camera-main" aria-label="Камера">
-  <section class="stage" aria-label="Предпросмотр камеры">
+<div class="camera-main" :aria-label="t('Камера')">
+  <section class="stage" :aria-label="t('Предпросмотр камеры')">
     <div v-show="captureMode!=='audio'" class="finder" id="finder" data-testid="camera-viewfinder"
       :style="{aspectRatio:photoAspect.replace(':',' / ')}">
       <video ref="video" id="live-video" :class="{mirrored:previewMirrored}" autoplay muted playsinline
-        aria-label="Живой предпросмотр камеры"></video>
+        :aria-label="t('Живой предпросмотр камеры')"></video>
       <div v-show="gridVisible" class="grid-overlay" id="grid" aria-hidden="true"></div>
       <i class="finder-corner tl"></i><i class="finder-corner tr"></i>
       <i class="finder-corner bl"></i><i class="finder-corner br"></i>
       <div v-if="recording&&captureMode==='video'" class="record-badge" id="record-badge"
-        data-testid="camera-record-badge" :title="'Максимальная длительность: '+recordingMaxSeconds+' с'">
+        data-testid="camera-record-badge" :title="t('Максимальная длительность: ')+recordingMaxSeconds+t(' с')">
         <span class="rec-dot"></span><span id="record-time">{{recordingTime}}</span>
       </div>
       <div v-if="cameraZoomRange&&cameraZoom>1.01" class="zoom-indicator" id="zoom-indicator"
@@ -1545,36 +1586,36 @@ onUnmounted(()=>{
         data-testid="camera-snap-flash" aria-hidden="true"></div>
     </div>
     <div v-if="captureMode==='audio'" class="audio-stage" id="audio-stage" :class="{recording}"
-      data-testid="camera-audio-view" aria-label="Диктофон — запись без видео">
+      data-testid="camera-audio-view" :aria-label="t('Диктофон — запись без видео')">
       <span class="audio-emblem"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg></span>
       <div class="audio-bars" aria-hidden="true"><i v-for="bar in 9" :key="bar"></i></div>
-      <strong>Диктофон</strong><small>Только аудио, без видеозаписи</small>
+      <strong>{{ t('Диктофон') }}</strong><small>{{ t('Только аудио, без видеозаписи') }}</small>
       <span v-if="recording" class="audio-elapsed" id="audio-elapsed">{{recordingTime}}</span>
     </div>
     <p v-if="!blindMode&&(message||error)" class="toast" :class="{error}" :role="error?'alert':'status'"
-      :data-testid="error?'camera-capture-error':'camera-recording-status'" id="capture-feedback">{{error||message}}</p>
+      :data-testid="error?'camera-capture-error':'camera-recording-status'" id="capture-feedback">{{ t(error||message) }}</p>
   </section>
-  <section class="bottom-controls" aria-label="Управление съёмкой">
+  <section class="bottom-controls" :aria-label="t('Управление съёмкой')">
     <div class="gps-line">
       <button v-show="gpsStatusVisible" type="button" class="gps-pill" id="gps-status"
         :class="{ready:!!gps}" :disabled="captureControlsBusy" data-testid="camera-gps-pill" @click="openCameraSheet('settings',true)">
         <span class="gps-dot" aria-hidden="true"></span>
-        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+' м · '+formatCoordinatePair(gps):gpsError?'GPS недоступен':gpsLoading?'GPS: поиск…':gpsTracking?'GPS: ожидание':'GPS выключен'}}</span>
+        <span id="gps-text">{{gps?'GPS ±'+Math.round(gps.accuracyMeters)+t(' м · ')+formatCoordinatePair(gps):gpsError?t('GPS недоступен'):gpsLoading?t('GPS: поиск…'):gpsTracking?t('GPS: ожидание'):t('GPS выключен')}}</span>
       </button>
     </div>
     <div class="capture-row">
       <button type="button" class="context-action" data-testid="camera-open-assignment"
-        :disabled="captureControlsBusy" @click="openCameraSheet('assignment')" aria-label="Задание и данные снимка">
-        <svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><strong>Задание</strong>
+        :disabled="captureControlsBusy" @click="openCameraSheet('assignment')" :aria-label="t('Задание и данные снимка')">
+        <svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><strong>{{ t('Задание') }}</strong>
       </button>
       <div class="shutter-wrap">
         <button type="button" class="shutter" id="shutter" :class="{video:captureMode!=='photo',audio:captureMode==='audio',recording}"
-          :aria-label="captureMode==='photo'?'Сделать снимок':recording?'Остановить запись':'Начать запись'"
+          :aria-label="captureMode==='photo'?t('Сделать снимок'):recording?t('Остановить запись'):t('Начать запись')"
           :disabled="shutterDisabled" @click="useShutter"><span></span></button>
       </div>
       <button type="button" class="context-action" data-testid="camera-open-settings"
-        :disabled="captureControlsBusy" @click="openCameraSheet('settings')" aria-label="Настройки камеры и пресеты">
-        <svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><strong>Настройки</strong>
+        :disabled="captureControlsBusy" @click="openCameraSheet('settings')" :aria-label="t('Настройки камеры и пресеты')">
+        <svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><strong>{{ t('Настройки') }}</strong>
       </button>
     </div>
   </section>
@@ -1587,9 +1628,9 @@ onUnmounted(()=>{
           @keydown.tab="trapCameraFocus">
           <div class="sheet-handle" aria-hidden="true"></div>
           <header class="sheet-heading">
-            <strong id="camera-settings-title">Настройки камеры</strong>
+            <strong id="camera-settings-title">{{ t('Настройки камеры') }}</strong>
             <button type="button" class="camera-sheet-close"
-              data-testid="camera-sheet-close" aria-label="Закрыть настройки"
+              data-testid="camera-sheet-close" :aria-label="t('Закрыть настройки')"
               @click="closeCameraSheet">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -1599,8 +1640,9 @@ onUnmounted(()=>{
           </header>
           <div class="sheet-body camera-source-body">
           <section class="sheet-section camera-preset-section" data-testid="camera-presets">
-            <span class="section-title">Пресеты камеры</span>
-            <div class="sheet-pill-row" role="group" aria-label="Пресеты камеры"
+            <span class="section-title">{{ t('Пресеты камеры') }}</span>
+            <p v-if="activeAssignmentPreset" class="sheet-note" data-testid="active-assignment-preset">{{ t('Пресет камеры задания') }}: {{ activeAssignmentPreset.name }}. {{ t('Настройки устройства не перезаписываются.') }}</p>
+            <div class="sheet-pill-row" role="group" :aria-label="t('Пресеты камеры')"
               data-testid="camera-preset-select" :data-selected-preset="selectedPresetId">
               <button v-for="preset in cameraPresetCatalog.presets" :key="preset.id"
                 type="button" class="preset-pill" :class="{selected:selectedPresetId===preset.id}"
@@ -1608,41 +1650,41 @@ onUnmounted(()=>{
                 :disabled="presetBusy||busy||recording"
                 @click="selectedPresetId=preset.id;pickCameraPreset()">{{preset.name}}</button>
             </div>
-            <label class="sheet-field" for="camera-preset-name">Название пресета<input id="camera-preset-name" v-model="presetName" maxlength="36"
+            <label class="sheet-field" for="camera-preset-name">{{ t('Название пресета') }}<input id="camera-preset-name" v-model="presetName" maxlength="36"
               autocomplete="off" :disabled="presetBusy||busy||recording"
               data-testid="camera-preset-name"></label>
             <div class="sheet-actions">
               <button type="button" class="sheet-btn primary" data-testid="camera-preset-save"
                 :disabled="presetBusy||busy||recording||!presetName.trim()"
-                @click="writeCameraPreset('save')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg> Сохранить пресет</button>
+                @click="writeCameraPreset('save')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 3h14l3 3v15H3V3zM7 3v7h10V3M7 21v-8h10v8"/></svg> {{ t('Сохранить пресет') }}</button>
               <button type="button" class="sheet-btn" data-testid="camera-preset-add"
                 :disabled="presetBusy||captureControlsBusy"
-                @click="writeCameraPreset('add')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> Добавить пресет</button>
+                @click="writeCameraPreset('add')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> {{ t('Добавить пресет') }}</button>
             </div>
             <p v-if="presetNotice" data-testid="camera-preset-status"
-              role="status" class="sheet-note">{{presetNotice}}</p>
-            <p class="sheet-note">Параметры ниже можно сохранять в выбранный пресет.</p>
+              role="status" class="sheet-note">{{ t(presetNotice) }}</p>
+            <p class="sheet-note">{{ t('Параметры ниже можно сохранять в выбранный пресет.') }}</p>
           </section>
 
-        <section class="sheet-section" aria-label="Фото">
-          <span class="section-title">Фото</span>
-          <label class="sheet-field" for="camera-photo-aspect">Пропорции<select id="camera-photo-aspect" v-model="photoAspect" :disabled="busy||recording"
+        <section class="sheet-section" :aria-label="t('Фото')">
+          <span class="section-title">{{ t('Фото') }}</span>
+          <label class="sheet-field" for="camera-photo-aspect">{{ t('Пропорции') }}<select id="camera-photo-aspect" v-model="photoAspect" :disabled="busy||recording"
             data-testid="camera-photo-aspect">
             <option value="1:1">1:1</option>
             <option value="4:3">4:3</option>
             <option value="3:2">3:2</option>
             <option value="16:9">16:9</option>
           </select></label>
-          <label class="sheet-field" for="camera-photo-quality">Качество фото<select id="camera-photo-quality" v-model="photoQuality" :disabled="busy||recording"
+          <label class="sheet-field" for="camera-photo-quality">{{ t('Качество фото') }}<select id="camera-photo-quality" v-model="photoQuality" :disabled="busy||recording"
             data-testid="camera-photo-quality">
-            <option value="maximum">Максимальное</option>
-            <option value="high">Высокое</option>
-            <option value="medium">Среднее</option>
-            <option value="low">Низкое</option>
+            <option value="maximum">{{ t('Максимальное') }}</option>
+            <option value="high">{{ t('Высокое') }}</option>
+            <option value="medium">{{ t('Среднее') }}</option>
+            <option value="low">{{ t('Низкое') }}</option>
           </select></label>
           <template v-if="cameraZoomRange&&captureMode==='photo'">
             <label class="sheet-slider" for="camera-photo-zoom">
-              <span class="slider-head">Масштаб <strong>{{cameraZoom.toFixed(1)}}×</strong></span><input id="camera-photo-zoom" type="range" data-testid="camera-photo-zoom"
+              <span class="slider-head">{{ t('Масштаб') }} <strong>{{cameraZoom.toFixed(1)}}×</strong></span><input id="camera-photo-zoom" type="range" data-testid="camera-photo-zoom"
               :min="cameraZoomRange.min" :max="cameraZoomRange.max"
               :step="cameraZoomRange.step" :value="cameraZoom"
               :disabled="cameraZoomBusy||busy||recording||starting"
@@ -1651,15 +1693,15 @@ onUnmounted(()=>{
           <p v-else class="sheet-note" data-testid="camera-photo-zoom-unavailable">
             Масштаб доступен только при поддержке подключённой камеры.
           </p>
-        <label class="camera-appearance-setting setting-toggle"><span><strong>Сетка кадрирования 3х3</strong><small>Не показывается на готовых кадрах.</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
-          <label class="camera-appearance-setting setting-toggle"><span><strong>Фонарик</strong><small>Если поддерживается устройством</small></span><input type="checkbox" data-testid="camera-photo-torch"
+        <label class="camera-appearance-setting setting-toggle"><span><strong>{{ t('Сетка кадрирования 3х3') }}</strong><small>{{ t('Не показывается на готовых кадрах.') }}</small></span><input type="checkbox" v-model="gridVisible" data-testid="camera-grid-setting"></label>
+          <label class="camera-appearance-setting setting-toggle"><span><strong>{{ t('Фонарик') }}</strong><small>{{ t('Если поддерживается устройством') }}</small></span><input type="checkbox" data-testid="camera-photo-torch"
               :checked="torchOn"
               :disabled="!torchSupported||torchBusy||busy||recording||starting"
               @change="setTorchFromSettings"></label>
         </section>
-        <section class="sheet-section" aria-label="Видео">
-          <span class="section-title">Видео</span>
-          <label class="sheet-field" for="camera-video-quality">Качество видео<select id="camera-video-quality" v-model="videoQuality"
+        <section class="sheet-section" :aria-label="t('Видео')">
+          <span class="section-title">{{ t('Видео') }}</span>
+          <label class="sheet-field" for="camera-video-quality">{{ t('Качество видео') }}<select id="camera-video-quality" v-model="videoQuality"
             :disabled="busy||recording||starting" data-testid="camera-video-quality">
             <option value="480p">480p</option>
             <option value="720p">720p</option>
@@ -1667,28 +1709,28 @@ onUnmounted(()=>{
           </select></label>
           <p class="sheet-note">Разрешение запрашивается при следующем включении камеры.
             Фактическое разрешение зависит от устройства.</p>
-          <label class="sheet-slider" for="camera-video-duration"><span class="slider-head">Максимальная длительность видео <strong>{{cameraDurationLabel(videoMaxSeconds)}}</strong></span><input id="camera-video-duration" v-model.number="videoMaxSeconds"
+          <label class="sheet-slider" for="camera-video-duration"><span class="slider-head">{{ t('Максимальная длительность видео') }} <strong>{{cameraDurationLabel(videoMaxSeconds)}}</strong></span><input id="camera-video-duration" v-model.number="videoMaxSeconds"
             type="range" min="5" max="300" step="5" :disabled="busy||recording"
             data-testid="camera-video-duration"></label>
-          <label class="setting-toggle"><span><strong>Записывать звук в видео</strong><small>Используется разрешённый микрофон.</small></span><input type="checkbox" v-model="videoAudioEnabled"
+          <label class="setting-toggle"><span><strong>{{ t('Записывать звук в видео') }}</strong><small>{{ t('Используется разрешённый микрофон.') }}</small></span><input type="checkbox" v-model="videoAudioEnabled"
               :disabled="captureControlsBusy" data-testid="camera-video-audio"></label>
         </section>
-        <section class="sheet-section" aria-label="Аудио">
-          <span class="section-title">Аудио</span>
-          <label class="sheet-field" for="camera-audio-bitrate">Качество аудио<select id="camera-audio-bitrate" v-model.number="audioTargetBitrate"
+        <section class="sheet-section" :aria-label="t('Аудио')">
+          <span class="section-title">{{ t('Аудио') }}</span>
+          <label class="sheet-field" for="camera-audio-bitrate">{{ t('Качество аудио') }}<select id="camera-audio-bitrate" v-model.number="audioTargetBitrate"
             :disabled="recording||busy" data-testid="camera-audio-bitrate">
             <option v-for="rate in AUDIO_TARGET_BITRATES" :key="rate" :value="rate">
-              {{ rate/1000 }} кбит/с
+              {{ rate/1000 }} {{ t('кбит/с') }}
             </option>
           </select></label>
-          <label class="sheet-slider" for="camera-audio-duration"><span class="slider-head">Максимальная длительность аудио <strong>{{cameraDurationLabel(audioMaxSeconds)}}</strong></span><input id="camera-audio-duration" v-model.number="audioMaxSeconds"
+          <label class="sheet-slider" for="camera-audio-duration"><span class="slider-head">{{ t('Максимальная длительность аудио') }} <strong>{{cameraDurationLabel(audioMaxSeconds)}}</strong></span><input id="camera-audio-duration" v-model.number="audioMaxSeconds"
             type="range" min="5" max="3000" step="5" :disabled="busy||recording"
             data-testid="camera-audio-duration"></label>
-          <p class="sheet-note">Аудио записывается без видеопотока. Фактический битрейт зависит от браузера и кодека.</p>
+          <p class="sheet-note">{{ t('Аудио записывается без видеопотока. Фактический битрейт зависит от браузера и кодека.') }}</p>
         </section>
         <section class="sheet-section" data-testid="camera-geolocation-section">
-          <span class="section-title">Геолокация</span>
-        <label class="setting-toggle" :class="{'setting-disabled':requiredFields?.requiredGps}"><span><strong>Отслеживать GPS</strong><small>{{requiredFields?.requiredGps?'Включено обязательно по правилам задания':'Можно выключить для следующей съёмки'}}</small></span><input type="checkbox" data-testid="camera-gps-tracking"
+          <span class="section-title">{{ t('Геолокация') }}</span>
+        <label class="setting-toggle" :class="{'setting-disabled':requiredFields?.requiredGps}"><span><strong>{{ t('Отслеживать GPS') }}</strong><small>{{requiredFields?.requiredGps?t('Включено обязательно по правилам задания'):t('Можно выключить для следующей съёмки')}}</small></span><input type="checkbox" data-testid="camera-gps-tracking"
             :checked="gpsTracking||!!requiredFields?.requiredGps"
             :disabled="!!requiredFields?.requiredGps||busy||recording"
             @change="toggleGPSTracking"></label>
@@ -1697,47 +1739,47 @@ onUnmounted(()=>{
           Отслеживание геолокации требуется подписанными правилами задания.
           Для получения координат нажмите «Определить координаты».
         </p>
-        <label class="setting-toggle"><span><strong>Показывать GPS над кнопкой «Снять»</strong><small>Это не влияет на запись координат.</small></span><input type="checkbox" v-model="gpsStatusVisible" data-testid="camera-gps-visibility"></label>
+        <label class="setting-toggle"><span><strong>{{ t('Показывать GPS над кнопкой «Снять»') }}</strong><small>{{ t('Это не влияет на запись координат.') }}</small></span><input type="checkbox" v-model="gpsStatusVisible" data-testid="camera-gps-visibility"></label>
         <p v-if="desiredGpsTracking&&!gpsTracking&&!gps" class="sheet-note"
           data-testid="camera-preset-gps-consent">
           Для GPS из пресета требуется новое разрешение. Нажмите «Определить координаты».
         </p>
         <div class="info-stat" data-testid="camera-gps-settings-status">
-          <span>{{latestLocation&&!gps?'Последняя позиция':'Текущий статус'}}</span>
-          <b role="status">{{latestLocation?formatGPS(latestLocation):gpsError?'GPS недоступен':gpsLoading?'Определяем…':gpsTracking?'Ожидает координаты':'Выключен'}}</b>
+          <span>{{latestLocation&&!gps?t('Последняя позиция'):t('Текущий статус')}}</span>
+          <b role="status">{{latestLocation?formatGPS(latestLocation):gpsError?t('GPS недоступен'):gpsLoading?t('Определяем…'):gpsTracking?t('Ожидает координаты'):t('Выключен')}}</b>
         </div>
         <button type="button" class="sheet-btn" :disabled="gpsLoading||captureControlsBusy" data-testid="camera-gps-locate" @click="obtainGPS">
-          <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg> {{gpsLoading?'Определяем…':'Определить координаты'}}
+          <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg> {{gpsLoading?t('Определяем…'):t('Определить координаты')}}
         </button>
-        <p v-if="gpsError" class="sheet-note" role="status">{{gpsErrorText}}</p>
-        <p class="sheet-note">Геолокация запрашивается с разрешения устройства. Браузер может приостанавливать GPS при сворачивании приложения.</p>
+        <p v-if="gpsError" class="sheet-note" role="status">{{ t(gpsErrorText) }}</p>
+        <p class="sheet-note">{{ t('Геолокация запрашивается с разрешения устройства. Браузер может приостанавливать GPS при сворачивании приложения.') }}</p>
         </section>
         <section class="sheet-section" data-testid="camera-permissions">
-          <span class="section-title">Разрешения устройства</span>
+          <span class="section-title">{{ t('Разрешения устройства') }}</span>
           <div class="sheet-actions">
             <button type="button" class="sheet-btn" data-testid="camera-permission-camera"
               :disabled="permissionBusy||busy||recording||starting"
-              @click="requestDevicePermission('camera')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg> Разрешить камеру</button>
+              @click="requestDevicePermission('camera')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg> {{ t('Разрешить камеру') }}</button>
             <button type="button" class="sheet-btn" data-testid="camera-permission-microphone"
               :disabled="permissionBusy||busy||recording||starting"
-              @click="requestDevicePermission('microphone')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg> Разрешить микрофон</button>
+              @click="requestDevicePermission('microphone')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg> {{ t('Разрешить микрофон') }}</button>
           </div>
           <p class="sheet-note">Камера нужна для фото и видео; микрофон — для аудио и видео со звуком.
             Браузер запросит разрешение отдельно.</p>
           <p v-if="devicePermissionStatus" role="status"
-            data-testid="camera-permission-status">{{devicePermissionStatus}}</p>
+            data-testid="camera-permission-status">{{ t(devicePermissionStatus) }}</p>
         </section>
       <section v-if="localDrafts.length" class="sheet-section"
         data-testid="camera-encrypted-draft-recovery">
-        <h2>Сохранённые зашифрованные фрагменты</h2>
-        <p class="sheet-note">После прерывания доступны только для приватного просмотра на этом устройстве. Частичный файл может не воспроизводиться из-за формата браузера. Ничего не отправляется в облако автоматически.</p>
+        <h2>{{ t('Сохранённые зашифрованные фрагменты') }}</h2>
+        <p class="sheet-note">{{ t('После прерывания доступны только для приватного просмотра на этом устройстве. Частичный файл может не воспроизводиться из-за формата браузера. Ничего не отправляется в облако автоматически.') }}</p>
         <ul>
           <li v-for="draft in localDrafts" :key="draft.recordingId"
             :data-testid="'camera-encrypted-draft-'+draft.recordingId">
-            {{ draft.kind==='audio'?'Аудио':'Видео' }} ·
-            {{ draft.chunkCount }} фрагментов ·
-            {{ Math.ceil(draft.plainBytes/1024) }} КиБ ·
-            {{ draft.state==='writing'?'Возможна незавершённая запись в другой вкладке':draft.state==='interrupted'?'Прервана':'Не отправлена' }}
+            {{ draft.kind==='audio'?t('Аудио'):t('Видео') }} ·
+            {{ draft.chunkCount }} {{ t('фрагментов') }} ·
+            {{ Math.ceil(draft.plainBytes/1024) }} {{ t('КиБ') }} ·
+            {{ draft.state==='writing'?t('Возможна незавершённая запись в другой вкладке'):draft.state==='interrupted'?t('Прервана'):t('Не отправлена') }}
             <div class="action-row">
               <button v-if="draft.state==='writing'" type="button"
                 :disabled="recording||busy" @click="checkAbandonedPrivateRecordingDraft(draft.recordingId)">
@@ -1756,14 +1798,14 @@ onUnmounted(()=>{
         </ul>
         <div v-if="privateReviewUrl" data-testid="camera-private-draft-preview">
           <audio v-if="privateReviewKind==='audio'" controls :src="privateReviewUrl"
-            aria-label="Приватный предпросмотр аудиофрагментов"/>
+            :aria-label="t('Приватный предпросмотр аудиофрагментов')"/>
           <video v-else controls playsinline :src="privateReviewUrl"
-            aria-label="Приватный предпросмотр видеофрагментов"/>
-          <button type="button" @click="closePrivateRecordingReview">Закрыть предпросмотр</button>
+            :aria-label="t('Приватный предпросмотр видеофрагментов')"/>
+          <button type="button" @click="closePrivateRecordingReview">{{ t('Закрыть предпросмотр') }}</button>
         </div>
       </section>
       <p v-if="localDraftError" role="alert" class="error-text"
-        data-testid="camera-draft-error">{{ localDraftError }}</p>
+        data-testid="camera-draft-error">{{ t(localDraftError) }}</p>
           </div>
         </section>
         <section v-else class="sheet camera-assignment-card"
@@ -1772,9 +1814,9 @@ onUnmounted(()=>{
           @keydown.tab="trapCameraFocus">
           <div class="sheet-handle" aria-hidden="true"></div>
           <header class="sheet-heading">
-            <strong id="camera-assignment-title">Задание и данные съёмки</strong>
+            <strong id="camera-assignment-title">{{ t('Задание и данные съёмки') }}</strong>
             <button type="button" class="camera-sheet-close"
-              data-testid="camera-sheet-close" aria-label="Закрыть задание"
+              data-testid="camera-sheet-close" :aria-label="t('Закрыть задание')"
               @click="closeCameraSheet">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -1784,15 +1826,15 @@ onUnmounted(()=>{
           </header>
           <div class="sheet-body camera-source-body">
             <div class="sheet-section">
-              <span class="section-title">Задание</span>
+              <span class="section-title">{{ t('Задание') }}</span>
               <label class="sheet-field">
                 Выбрать задание
                 <select id="camera-assignment" v-model="selectedAssignment" :disabled="captureControlsBusy"
                   @change="rememberCaptureAssignment">
-                  <option value="">Личная съёмка</option>
+                  <option value="">{{ t('Личная съёмка') }}</option>
                   <option v-for="policy in policies" :key="policy.assignmentId" :value="policy.assignmentId">
                     {{selectedAssignment===policy.assignmentId&&visiblePrivateInstructions
-                      ?visiblePrivateInstructions.title:assignmentTitles[policy.assignmentId]??'Задание #'+policy.assignmentId.slice(0,8)}}
+                      ?visiblePrivateInstructions.title:assignmentTitles[policy.assignmentId]??t('Задание #')+policy.assignmentId.slice(0,8)}}
                   </option>
                 </select>
               </label>
@@ -1801,11 +1843,11 @@ onUnmounted(()=>{
                   <div v-if="visiblePrivateInstructions.instructions">{{visiblePrivateInstructions.instructions}}</div>
                   <div v-if="currentMediaInstruction" data-testid="camera-media-instruction">{{currentMediaInstruction}}</div>
                 </template>
-                <span v-else-if="policyNotice" role="status">{{policyNotice}}</span>
+                <span v-else-if="policyNotice" role="status">{{ t(policyNotice) }}</span>
                 <span v-else-if="selectedAssignment" role="status">
-                  {{privateInstructionState==='loading'?'Загружаем инструкции…':'Инструкции задания недоступны.'}}
+                  {{privateInstructionState==='loading'?t('Загружаем инструкции…'):t('Инструкции задания недоступны.')}}
                 </span>
-                <span v-else>Личная съёмка без требований задания.</span>
+                <span v-else>{{ t('Личная съёмка без требований задания.') }}</span>
               </div>
               <span v-if="requiredFields?.requiredGps" class="tag" data-testid="camera-required-gps">
                 GPS обязателен по правилам задания
@@ -1815,17 +1857,17 @@ onUnmounted(()=>{
               </span>
             </div>
             <div class="sheet-section" data-testid="camera-capture-fields">
-              <span class="section-title">Данные следующих снимков</span>
+              <span class="section-title">{{ t('Данные следующих снимков') }}</span>
               <label class="sheet-field" for="camera-category">Категория
                 <select v-if="requiredAdvanced?.allowedCategories.length" id="camera-category"
                   v-model="category" data-testid="camera-category-select" :required="!!requiredFields?.requiredCategory">
-                  <option value="">Без категории</option>
+                  <option value="">{{ t('Без категории') }}</option>
                   <option v-for="name in requiredAdvanced.allowedCategories" :key="name" :value="name">{{name}}</option>
                 </select>
                 <select v-else id="camera-category" :value="customCategory?'custom':''" data-testid="camera-category-select"
                   @change="customCategory=($event.target as HTMLSelectElement).value==='custom';if(!customCategory)category=''">
-                  <option value="">Без категории</option>
-                  <option value="custom">{{category||'Ввести категорию…'}}</option>
+                  <option value="">{{ t('Без категории') }}</option>
+                  <option value="custom">{{category||t('Ввести категорию…')}}</option>
                 </select>
               </label>
               <label v-if="customCategory&&!requiredAdvanced?.allowedCategories.length" class="sheet-field">
@@ -1835,18 +1877,18 @@ onUnmounted(()=>{
               <label class="sheet-field">
                 Описание съёмки
                 <textarea id="camera-description" v-model="description" maxlength="4000"
-                  rows="3" placeholder="Информация для будущих кадров"/>
+                  rows="3" :placeholder="t('Информация для будущих кадров')"/>
               </label>
               <label v-if="requiredAdvanced?.requiredTags.length" class="sheet-field">
                 Обязательные теги
                 <input id="camera-tags" v-model="privateTags" type="text" autocomplete="off" data-testid="camera-tags"
                   :placeholder="requiredAdvanced.requiredTags.join(', ')" maxlength="600">
               </label>
-              <p class="sheet-note">Категория, ракурс и описание применяются к следующим материалам.</p>
+              <p class="sheet-note">{{ t('Категория, ракурс и описание применяются к следующим материалам.') }}</p>
             </div>
             <p v-if="cameraAssignmentIssue&&error" class="sheet-note" role="status">{{cameraAssignmentIssue}}</p>
             <button type="button" class="sheet-btn primary" data-testid="camera-assignment-finish"
-              :disabled="!!cameraAssignmentIssue" @click="finishCameraAssignment">Готово</button>
+              :disabled="!!cameraAssignmentIssue" @click="finishCameraAssignment">{{ t('Готово') }}</button>
           </div>
         </section>
       </div>
@@ -1854,22 +1896,22 @@ onUnmounted(()=>{
         data-testid="camera-blind-overlay" role="dialog" aria-modal="true" aria-labelledby="camera-blind-title"
         @keydown="onBlindKeydown">
         <span class="eye-icon"><svg class="ico" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
-        <h2 id="camera-blind-title">Слепой режим</h2>
-        <p>Что-бы другие не видели, что вы делаете 👻</p>
+        <h2 id="camera-blind-title">{{ t('Слепой режим') }}</h2>
+        <p>{{ t('Что-бы другие не видели, что вы делаете 👻') }}</p>
         <div v-if="recording" class="blind-timer" id="blind-timer">
           <span class="rec-dot" aria-hidden="true"></span><span id="blind-record-time">{{recordingTime}}</span>
         </div>
         <div class="blind-controls">
           <button type="button" class="blind-shutter" id="blind-shutter" data-testid="camera-blind-shutter"
             :class="{video:captureMode!=='photo',audio:captureMode==='audio',recording}" :disabled="shutterDisabled"
-            :aria-label="captureMode==='photo'?'Снять в слепом режиме':recording?'Остановить запись':captureMode==='audio'?'Начать запись аудио':'Начать запись видео'"
+            :aria-label="captureMode==='photo'?t('Снять в слепом режиме'):recording?t('Остановить запись'):captureMode==='audio'?t('Начать запись аудио'):t('Начать запись видео')"
             @click="useShutter"><span></span></button>
           <p class="blind-note" id="blind-note">
-            {{captureMode==='photo'?'Если клавиши громкости недоступны — нажмите кнопку':
-              captureMode==='audio'?'Нажмите для начала или завершения аудиозаписи':'Нажмите для начала или завершения видеозаписи'}}
+            {{captureMode==='photo'?t('Если клавиши громкости недоступны — нажмите кнопку'):
+              captureMode==='audio'?t('Нажмите для начала или завершения аудиозаписи'):t('Нажмите для начала или завершения видеозаписи')}}
           </p>
         </div>
-        <button type="button" class="blind-back" @click="toggleBlindMode">Вернуться назад</button>
+        <button type="button" class="blind-back" @click="toggleBlindMode">{{ t('Вернуться назад') }}</button>
       </div>
 </Teleport>
 </section>

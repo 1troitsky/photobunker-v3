@@ -1107,13 +1107,38 @@ final class MediaGrantV1Test extends TestCase
         $id=(string)Str::uuid();
         $fieldworkOwner=$this->people['recipient']['id'];
         $contributor=$this->people['owner']['id'];
+        $operation=(string)Str::uuid();
+        $start=now()->subHour()->getTimestampMs();
+        $envelope=['version'=>1,'iv'=>P::encode(random_bytes(12)),
+            'ciphertext'=>P::encode(random_bytes(64)),
+            'wrappedKey'=>['iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(48))]];
+        $root=json_encode([
+            'version'=>1,'assignmentId'=>$id,'operationId'=>$operation,
+            'ownerAccountId'=>$fieldworkOwner,'revision'=>1,'policyRevision'=>1,
+            'state'=>'active','startsAt'=>$start,'endsAt'=>null,'photoGoal'=>null,
+            'allowedMedia'=>['photo'],'privateEnvelope'=>$envelope,
+        ],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $rootHash=hash('sha256',$root);
         DB::table('assignment_records_v1')->insert([
             'id'=>$id,'owner_account_id'=>$fieldworkOwner,
-            'operation_id'=>(string)Str::uuid(),
-            'contract_hash'=>str_repeat('f',64),'contract_json'=>'{}',
-            'owner_signature'=>'fixture','private_envelope_json'=>'{}',
-            'state'=>'active','starts_at'=>now()->subHour()->getTimestampMs(),
+            'operation_id'=>$operation,
+            'contract_hash'=>$rootHash,'contract_json'=>$root,
+            'owner_signature'=>$this->signature('recipient',"pb3.assignment.v1\n".$root),
+            'private_envelope_json'=>json_encode($envelope,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),
+            'state'=>'active','starts_at'=>$start,
             'ends_at'=>null,'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        // The scoped video grant requires actual signed video opt-in.
+        $change=json_encode([
+            'version'=>3,'operationId'=>(string)Str::uuid(),'assignmentId'=>$id,
+            'ownerAccountId'=>$fieldworkOwner,'rootPolicyHash'=>$rootHash,
+            'previousPolicyHash'=>$rootHash,'fromPolicyRevision'=>1,'toPolicyRevision'=>2,
+            'photoGoal'=>null,'allowedMedia'=>['photo','video'],'requiredCategory'=>false,
+            'descriptionMinLength'=>0,'requiredGps'=>false,
+        ],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        DB::table('assignment_records_v1')->where('id',$id)->update([
+            'policy_revision'=>2,'latest_policy_contract'=>$change,
+            'latest_policy_signature'=>$this->signature('recipient',"pb3.assignment-policy.v3\n".$change),
         ]);
         DB::table('assignment_invites_v1')->insert([
             'id'=>(string)Str::uuid(),'assignment_id'=>$id,

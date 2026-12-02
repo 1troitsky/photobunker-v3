@@ -4,8 +4,10 @@ import {RouterLink,useRouter,onBeforeRouteLeave} from 'vue-router'
 import {activeSession} from '../features/identity/application/session'
 import {blankProfile,readLocalProfile,saveLocalProfile,type Profile,type Visibility} from '../features/profile/application/local-profile'
 import SettingsIcon from '../ui/fieldwork/SettingsIcon.vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 
 const router=useRouter()
+const tabLease=dockTabMemory.lease()
 const draft=ref<Profile>(blankProfile())
 const original=ref<Profile>(blankProfile())
 const loading=ref(false)
@@ -42,8 +44,15 @@ watch(sessionScope,async (scope,_,onCleanup)=>{
   try{
     const value=await readLocalProfile()
     if(!stale){
-      draft.value=value
+      const suspended=dockTabMemory.take(tabLease,'profileEdit')
       original.value={...value}
+      if(suspended&&JSON.stringify(value)===JSON.stringify(suspended.baseline)){
+        draft.value={...suspended.draft}
+        void nextTick(()=>{if(!stale&&dockTabMemory.valid(tabLease))restoreDockScroll(suspended.scrollTop)})
+      }else{
+        draft.value=value
+        if(suspended)error.value='Профиль изменился. Предыдущий несохранённый черновик не применён.'
+      }
     }
   }catch{
     if(!stale)error.value='Не удалось открыть настройки профиля.'
@@ -60,9 +69,17 @@ function finishDiscard(allow=false):void{
   resolve?.(allow)
 }
 onUnmounted(()=>finishDiscard())
-onBeforeRouteLeave(async ()=>{
-  if(!activeSession.value||!dirty.value)return true
-  if(saving.value||resolveDiscard)return false
+onBeforeRouteLeave(async (to,from)=>{
+  if(!activeSession.value)return true
+  if(resolveDiscard)return false
+  if(!loading.value&&dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    if(saving.value)return false
+    dockTabMemory.save(tabLease,'profileEdit',{draft:{...draft.value},baseline:{...original.value},scrollTop:dockScrollTop()})
+    return true
+  }
+  if(!loading.value)dockTabMemory.take(tabLease,'profileEdit')
+  if(!dirty.value)return true
+  if(saving.value)return false
   const pending=new Promise<boolean>(resolve=>{resolveDiscard=resolve})
   await nextTick()
   if(!discardDialog.value){finishDiscard();return pending}
@@ -193,6 +210,9 @@ async function save():Promise<void>{
 .inline-input { display:block }
 .avatar-actions strong { font-size:12px }
 .text-button:disabled { opacity:.43 }
-.form-footer .profile-cancel { display:grid;place-items:center;min-height:44px;background:#343434;
+.form-footer .profile-cancel { display:grid;place-items:center;min-height:44px;background:var(--ui-raised);
   color:inherit;text-decoration:none;border-radius:7px;font-size:12px;font-weight:700 }
+
+.avatar-actions strong{font-size:17px}
+.form-footer .profile-cancel{background:var(--ui-control);color:var(--ui-text);border-radius:25px;font-size:17px;min-height:50px}
 </style>

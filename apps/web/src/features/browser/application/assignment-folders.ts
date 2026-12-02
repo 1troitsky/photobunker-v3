@@ -1,14 +1,17 @@
 import {activeSession,requireSession} from '../../identity/application/session'
 import {ensureOwnExchangeKey} from '../../sharing/key-directory'
 import {
-  assignmentPrivateCacheScope,cachePrivateAssignment,effectiveAssignmentEnvelope,listAllServerAssignments,
+  assignmentFilesOpenAt,schedulePermitsAt,assignmentPrivateCacheScope,cachePrivateAssignment,effectiveAssignmentEnvelope,listAllServerAssignments,
   listAssignmentInvites,listCachedAssignmentSnapshots,listCachedAssignmentInvites,
   listLocalAssignmentDrafts,listLocallyRevokedAssignmentIds,readCachedPrivateAssignment,verifyAssignmentInvite,
 } from '../../assignments/application/assignment-outbox'
 import {openOwnerAssignment,openRecipientAssignment} from '../../assignments/infrastructure/assignment-crypto'
 import type {AssignmentInviteEnvelope} from '../../assignments/infrastructure/assignment-crypto'
 
-export type BrowserAssignmentFolder={id:string;name:string}
+import {signedNumberFiles} from '../../assignments/domain/assignment-file-number'
+import {signedImportAllowed} from '../../assignments/domain/assignment-import-policy'
+
+export type BrowserAssignmentFolder={id:string;name:string;canImport?:boolean;numberFiles?:boolean;filesOpen?:boolean}
 
 export async function listBrowserAssignmentFolders(fresh=false):Promise<BrowserAssignmentFolder[]>{
   const session=requireSession()
@@ -43,7 +46,10 @@ export async function listBrowserAssignmentFolders(fresh=false):Promise<BrowserA
         }
         contributorFolders.add(item.assignmentId)
       }
-      if(data)folders.set(item.assignmentId,{id:item.assignmentId,name:data.title})
+      if(data)folders.set(item.assignmentId,{id:item.assignmentId,name:data.title,
+        numberFiles:signedNumberFiles(item),filesOpen:assignmentFilesOpenAt(item,Date.now()),
+        canImport:item.ownerAccountId===session.accountId&&item.state==='active'
+          &&assignmentFilesOpenAt(item,Date.now())&&schedulePermitsAt(item,Date.now())&&signedImportAllowed(item)})
     }catch{/* A private title is visible only after successful authentication and decryption. */}
   }
   for(const draft of drafts){

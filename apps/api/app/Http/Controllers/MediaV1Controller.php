@@ -300,12 +300,27 @@ final class MediaV1Controller extends Controller
                     ->whereIn('archive.state',['archived','deleting']);
             });
         if($after!==null)$rows->where('id','>',$after);
-        $page=$rows->orderBy('id')->limit(51)
-            ->get(['id','media_type','expires_at','plain_bytes']);
+        $now=PhotoSync::nowMs();
+        $page=$rows->select(['id','media_type','expires_at','plain_bytes'])
+            ->selectSub(function($sub)use($now){
+                $sub->from('assignment_owned_media_v1 as own')
+                    ->join('assignment_records_v1 as a','a.id','=','own.assignment_id')
+                    ->whereColumn('own.media_id','media_files_v1.id')
+                    ->whereColumn('own.owner_account_id','media_files_v1.account_id')
+                    ->whereColumn('a.owner_account_id','own.owner_account_id')
+                    ->whereColumn('own.media_contract_hash','media_files_v1.contract_hash')
+                    ->whereColumn('own.media_type','media_files_v1.media_type')
+                    ->where(function($q)use($now){$q->whereNull('a.files_access_until')->orWhere('a.files_access_until','>',$now);})
+                    ->where(function($q)use($now){$q->whereNull('a.assignment_access_until')->orWhere('a.assignment_access_until','>',$now);})
+                    ->select('own.assignment_id')->limit(1);
+            },'assignment_id')->orderBy('id')->limit(51)->get();
         $hasMore=$page->count()>50;
+        $numbers=\App\Assignments\AssignmentFileNumber::forAssets('media',$account->id,$page->take(50)->pluck('id')->all());
         $items=$page->take(50)->map(static fn($m)=>[
             'mediaId'=>$m->id,'mediaType'=>$m->media_type,
             'expiresAt'=>(int)$m->expires_at,'plainBytes'=>(int)$m->plain_bytes,
+            ...(is_string($m->assignment_id)?['assignmentId'=>$m->assignment_id]:[]),
+            ...($numbers[$m->id]??[]),
         ])->values()->all();
         return $this->identity->json([
             'items'=>$items,'nextCursor'=>$hasMore&&$items!==[]
@@ -317,10 +332,22 @@ final class MediaV1Controller extends Controller
     {
         [$account]=$this->identity->actor($request);
         $m=$this->record($mediaId,$account->id,true);
+        $share=[];
+        if($request->query('shareSource')==='1'){
+            abort_if(DB::table('browser_archive_entries_v1')->where('kind','media')
+                ->where('asset_id',$mediaId)->whereIn('state',['archived','deleting'])->exists(),410);
+            $ids=\App\Assignments\AssignmentFileAccess::mediaScopeIds($account->id,[$mediaId]);
+            sort($ids,SORT_STRING);
+            $binding=DB::table('assignment_owned_media_v1')->where('media_id',$mediaId)
+                ->where('owner_account_id',$account->id)
+                ->where('media_contract_hash',$m->contract_hash)->first();
+            $share=['shareAssignmentIds'=>$ids,'shareOwnerAssignmentId'=>$binding?->assignment_id];
+        }
         return $this->identity->json([
             'mediaId'=>$mediaId,
             'contract'=>$m->contract_json,'signature'=>$m->signature,
             'receipt'=>json_decode($m->receipt,true),
+            ...$share,
         ]);
     }
 

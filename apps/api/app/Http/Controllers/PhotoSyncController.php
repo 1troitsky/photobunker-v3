@@ -41,7 +41,8 @@ final class PhotoSyncController extends Controller
         $rows=$query->orderBy('id')->limit(51)
           ->get(['id','expires_at','metadata_asset_id','contract_json']);
         $hasMore=$rows->count()>50;
-        $page=$rows->take(50)->map(static function($photo){
+        $numbers=\App\Assignments\AssignmentFileNumber::forAssets('photo',$account->id,$rows->take(50)->pluck('id')->all());
+        $page=$rows->take(50)->map(static function($photo)use($numbers){
             // The reservation already authenticated this device-signed capture.
             // Only the photo owner receives the optional routing identifier.
             $contract=json_decode($photo->contract_json,true);
@@ -51,6 +52,7 @@ final class PhotoSyncController extends Controller
                 'photoId'=>$photo->id,'expiresAt'=>(int)$photo->expires_at,
                 'metadataAssetId'=>$photo->metadata_asset_id,
                 ...(is_string($assignment)?['assignmentId'=>$assignment]:[]),
+                ...($numbers[$photo->id]??[]),
             ];
         })->values()->all();
         return $this->sync->json([

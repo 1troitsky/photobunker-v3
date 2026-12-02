@@ -11,6 +11,7 @@ const mocks=vi.hoisted(()=>({
   preferences:vi.fn(),
 }))
 vi.mock('vue-router',()=>({
+  onBeforeRouteLeave:vi.fn(),
   useRouter:()=>({push:mocks.push}),
   RouterLink:{template:'<a><slot /></a>'},
 }))

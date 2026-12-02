@@ -2,11 +2,12 @@ import 'fake-indexeddb/auto'
 import {afterEach,describe,it,expect} from 'vitest'
 import {activeSession} from '../../identity/application/session'
 import type {Session} from '../../identity/application/session'
-import {freshPackage,newSigning} from '../../identity/infrastructure/crypto'
+import {freshPackage,newSigning,importSigner,sign} from '../../identity/infrastructure/crypto'
 import {
   enqueueEncryptedMedia,listLocalMedia,readLocalMedia,readLocalMediaMetadata,
-  classifyMediaSyncFailure,
+  classifyMediaSyncFailure,applyConfirmedOwnerReplacements,
 } from './media-outbox'
+import {sha} from '../../local-storage/infrastructure/cipher'
 
 afterEach(()=>{activeSession.value=null})
 async function identity(){
@@ -89,6 +90,67 @@ describe('P1-10 offline media outbox security',()=>{
     expect(read.metadata.fileName).toBe(file.name)
     expect(read.blob.type).toBe('audio/wav')
     expect(new Uint8Array(await read.blob.arrayBuffer())).toEqual(bytes)
+  })
+  it('durably queues an independent signed assignment edit without capture or import provenance',async()=>{
+    const accountId=await identity()
+    const sourceMediaId=crypto.randomUUID(),assignmentId=crypto.randomUUID()
+    const name='PRIVATE-EDITED-PHOTO.jpg'
+    const id=await enqueueEncryptedMedia(new File([new Uint8Array(2048).fill(17)],name,{type:'image/jpeg'}),
+      undefined,{},()=>{},undefined,{assignmentId,ownerAccountId:accountId,
+        sourceMediaId,policyRevision:2,policyHash:'a'.repeat(64),mediaType:'photo'})
+    const row=(await listLocalMedia())[0]!
+    expect(row.mediaId).toBe(id)
+    expect(row.capture).toBeUndefined()
+    expect(row.assignmentImport).toBeUndefined()
+    expect(row.ownerAssignmentState).toBe('queued')
+    expect(JSON.parse(row.assignmentEdit!.contract)).toMatchObject({source:'edit',sourceMediaId,assignmentId,mediaId:id})
+    expect(JSON.stringify(row)).not.toContain(name)
+    const read=await readLocalMedia(id)
+    expect(read.assignmentEdit).toEqual(row.assignmentEdit)
+    expect(read.metadata.fileName).toBe(name)
+  })
+  it('queues replacement intent with explicit signature domain and no expiry extension',async()=>{
+    const accountId=await identity(),assignmentId=crypto.randomUUID()
+    const source=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'SOURCE.jpg',{type:'image/jpeg'}))
+    const row=(await listLocalMedia()).find(x=>x.mediaId===source)!
+    const sourceContractHash=await sha(new TextEncoder().encode(JSON.stringify(row.contract)))
+    const id=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'EDIT.jpg',{type:'image/jpeg'}),
+      undefined,{},()=>{},undefined,{assignmentId,ownerAccountId:accountId,sourceMediaId:source,
+        policyRevision:3,policyHash:'a'.repeat(64),mediaType:'photo',replacement:{
+          sourceContractHash,sourceExpiresAt:row.expiresAt,
+        }})
+    const rows=await listLocalMedia()
+    const next=rows.find(x=>x.mediaId===id)!
+    expect(rows).toHaveLength(2)
+    expect(next.expiresAt).toBeLessThanOrEqual(row.expiresAt)
+    expect(JSON.parse(next.assignmentEdit!.contract)).toMatchObject({source:'replace',sourceMediaId:source,sourceContractHash})
+    expect(next.ownerAssignmentState).toBe('queued')
+    expect((await readLocalMedia(source)).metadata.fileName).toBe('SOURCE.jpg')
+  })
+  it('purges local originals only after exact account-signed positive replacement receipts',async()=>{
+    const accountId=await identity()
+    const session=activeSession.value!
+    const assignmentId=crypto.randomUUID()
+    const source=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'SOURCE.jpg',{type:'image/jpeg'}))
+    const unrelated=await enqueueEncryptedMedia(new File([new Uint8Array(2048)],'OTHER.jpg',{type:'image/jpeg'}))
+    const row=(await listLocalMedia()).find(x=>x.mediaId===source)!
+    const c={version:1,assignmentId,ownerAccountId:accountId,source:'replace',
+      policyRevision:2,policyHash:'a'.repeat(64),mediaId:crypto.randomUUID(),
+      mediaContractHash:'b'.repeat(64),mediaType:'photo',sourceMediaId:source,
+      sourceContractHash:await sha(new TextEncoder().encode(JSON.stringify(row.contract)))}
+    const contract=JSON.stringify(c)
+    const receipt={sourceMediaId:source,mediaId:c.mediaId,assignmentId,originalLogicallyDeleted:true,
+      contract,contractHash:await sha(new TextEncoder().encode(contract)),
+      signature:await sign(await importSigner(session.pkg.accountPkcs8),'pb3.assignment-owned-replace.v1\n'+contract)}
+    expect(await applyConfirmedOwnerReplacements({items:[]},[source,unrelated])).toEqual([])
+    await expect(applyConfirmedOwnerReplacements({items:[{...receipt,signature:'bad'}]},[source])).rejects.toThrow()
+    await expect(applyConfirmedOwnerReplacements({items:[receipt,receipt]},[source,unrelated])).rejects.toThrow()
+    await expect(applyConfirmedOwnerReplacements({items:[receipt]},[unrelated])).rejects.toThrow()
+    expect(await listLocalMedia()).toHaveLength(2)
+    expect(await applyConfirmedOwnerReplacements({items:[receipt]},[source,unrelated])).toEqual([source])
+    expect(await applyConfirmedOwnerReplacements({items:[receipt]},[source])).toEqual([])
+    await expect(readLocalMedia(source)).rejects.toThrow('media.not_available')
+    expect((await listLocalMedia()).map(x=>x.mediaId)).toEqual([unrelated])
   })
   it('cannot load or decrypt another account local media',async()=>{
     await identity()

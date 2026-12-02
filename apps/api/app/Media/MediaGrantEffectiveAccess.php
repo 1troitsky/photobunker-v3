@@ -48,7 +48,7 @@ final class MediaGrantEffectiveAccess
         catch(\Throwable){abort(410);}
         if(!is_array($signed)||array_is_list($signed))abort(410);
         $v=$signed['version']??null;
-        if(!in_array($v,[1,2,3],true)
+        if(!in_array($v,[1,2,3,4,5,6,7],true)
             ||json_encode($signed,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)!==$json
             ||($signed['grantId']??null)!==$g->id
             ||($signed['mediaId']??null)!==$g->media_id
@@ -57,7 +57,7 @@ final class MediaGrantEffectiveAccess
             ||($signed['recipientKeyDigest']??null)!==$g->recipient_key_digest
             ||($signed['mediaContractHash']??null)!==$g->media_contract_hash
             ||($signed['expiresAt']??null)!==(int)$g->expires_at
-            ||($signed['scope']??null)!==($v===3?'safe_read':'read')
+            ||($signed['scope']??null)!==(in_array($v,[4,7],true)?'preview_read':($v===3?'safe_read':'read'))
             ||!P::verify($owner->account_spki,
                 "pb3.media-grant.v".$v."\n".$json,
                 $g->account_signature))abort(410);
@@ -67,8 +67,9 @@ final class MediaGrantEffectiveAccess
             ->where('kind','media')->where('asset_id',$g->media_id)
             ->whereIn('state',['archived','deleting'])->exists(),410);
 
-        if($v===3){
-            if($g->assignment_id!==null
+        if(in_array($v,[3,4,7],true)){
+            if(($v===3&&($g->assignment_id!==null||isset($signed['assignmentId'])))
+                ||(in_array($v,[4,7],true)&&(!is_string($g->assignment_id)||($signed['assignmentId']??null)!==$g->assignment_id))
                 ||!is_string($g->source_media_id)
                 ||!is_string($g->source_contract_hash)
                 ||($signed['sourceMediaId']??null)!==$g->source_media_id
@@ -80,7 +81,7 @@ final class MediaGrantEffectiveAccess
                 ->where('account_id',$g->owner_account_id)->first();
             abort_if(!$source
                 ||$source->state!=='active'
-                ||$source->media_type!=='photo'
+                ||($v===3?$source->media_type!=='photo':!in_array($source->media_type,['photo','video','audio'],true))
                 ||$source->expires_at<=$now
                 ||!hash_equals($source->contract_hash,
                     $g->source_contract_hash)
@@ -88,6 +89,13 @@ final class MediaGrantEffectiveAccess
                     ->where('kind','media')
                     ->where('asset_id',$g->source_media_id)
                     ->whereIn('state',['archived','deleting'])->exists(),410);
+            if(in_array($v,[4,7],true)){
+                $media=DB::table('media_files_v1')->where('id',$g->media_id)
+                    ->where('account_id',$g->owner_account_id)->first();
+                abort_unless($media,410);
+                if($v===4)\App\Assignments\AssignmentPreviewGrant::requireEligible($signed,$media,$source,false);
+                else \App\Assignments\AssignmentCuratorGrant::requireEligible($signed,$media,false,$source);
+            }
         }else{
             if($g->source_media_id!==null
                 ||$g->source_contract_hash!==null
@@ -108,6 +116,17 @@ final class MediaGrantEffectiveAccess
                 AssignmentGrantScope::requireAccepted(
                     $g->assignment_id,$g->recipient_account_id,
                     $g->owner_account_id);
+            }elseif($v===5){
+                if(!is_string($g->assignment_id)||($signed['assignmentId']??null)!==$g->assignment_id)abort(410);
+                $media=DB::table('media_files_v1')->where('id',$g->media_id)
+                    ->where('account_id',$g->owner_account_id)->first();
+                abort_unless($media,410);
+                \App\Assignments\AssignmentMemberMediaGrant::requireEligible($signed,$media,false);
+            }elseif($v===6){
+                abort_unless(is_string($g->assignment_id)&&($signed['assignmentId']??null)===$g->assignment_id,410);
+                $media=DB::table('media_files_v1')->where('id',$g->media_id)->where('account_id',$g->owner_account_id)->first();
+                abort_unless($media,410);
+                \App\Assignments\AssignmentCuratorGrant::requireEligible($signed,$media,false);
             }elseif($g->assignment_id!==null
                 ||isset($signed['assignmentId']))abort(410);
         }

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   presetZoom:1,presetTorch:false,presetGpsTracking:false,
 }))
 vi.mock('vue-router', () => ({
+  onBeforeRouteLeave:vi.fn(),
   useRoute: () => mocks.route,
   useRouter: () => ({replace:vi.fn()}),
   RouterLink: {template: '<a><slot /></a>'},

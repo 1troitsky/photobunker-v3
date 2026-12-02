@@ -33,13 +33,14 @@ final class PrivateContentRevisionController extends Controller
             abort_unless($assignment&&AssignmentRetention::filesOpen($assignment),403);
             AssignmentRetention::current($assignment);
             if($write){
+                \App\Assignments\AssignmentFileAccess::requireEdit($assignment);
                 $photo=DB::table('photo_records')->where('id',$id)->lockForUpdate()->first();
                 abort_unless($photo&&$photo->state==='active'&&(int)$photo->expires_at>PhotoSync::nowMs()
                     &&$assignment->state==='active',409);
             }
             abort_if(DB::table('browser_archive_entries_v1')->where('kind','photo')
                 ->where('asset_id',$id)->whereIn('state',['archived','deleting'])->exists(),404);
-            return [$photo->contract_hash,$actor->id,0,$assignment->state==='active'];
+            return [$photo->contract_hash,$actor->id,0,$assignment->state==='active'&&\App\Assignments\AssignmentFileAccess::permitsEdit($assignment)];
         }
         $query=DB::table('team_records_v1')->where('id',$id)->where('state','active');
         if($write)$query->lockForUpdate();

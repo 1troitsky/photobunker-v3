@@ -78,7 +78,7 @@ test('P2 V-41: File Viewer fixed mobile/desktop geometry, media switching and ac
       assertGrid(before)
       const chrome=page.getByTestId('viewer-shell-actions')
       await expect(chrome.locator('button')).toHaveCount(4)
-      await expect(chrome.getByRole('button',{name:'Избранное'})).toBeDisabled()
+      await expect(chrome.getByRole('button',{name:'Поделиться'})).toBeVisible()
       await expect(chrome.getByRole('button',{name:'Копировать'})).toBeDisabled()
       await expect(chrome.getByRole('button',{name:'Скачать'})).toBeEnabled()
       await expect(chrome.getByRole('button',{name:'Удалить'})).toBeDisabled()

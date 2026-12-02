@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {RouterLink,useRoute,useRouter} from 'vue-router'
 import {searchSettings} from '../ui/fieldwork/settings-search'
@@ -51,36 +52,36 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onEscape))
       <div class="search-input-wrap">
         <SettingsIcon name="search"/>
         <input id="settings-query" ref="searchInput" v-model="query"
-          type="search" maxlength="200" placeholder="Поиск по настройкам" aria-label="Поиск по настройкам"
+          type="search" maxlength="200" :placeholder="t('Поиск по настройкам')" :aria-label="t('Поиск по настройкам')"
           autocomplete="off" autocapitalize="none" spellcheck="false" data-testid="settings-search-input">
-        <button v-if="query" type="button" class="clear-button" aria-label="Очистить поиск" @click="clear">
+        <button v-if="query" type="button" class="clear-button" :aria-label="t('Очистить поиск')" @click="clear">
           <SettingsIcon name="close"/>
         </button>
       </div>
-      <button type="button" class="close-search" @click="close">Отмена</button>
+      <button type="button" class="close-search" @click="close">{{ t('Отмена') }}</button>
     </div>
   </Teleport>
   <section class="settings-content" data-testid="settings-search-page">
     <div class="profile-narrow">
-      <div class="page-heading"><h1>Поиск по настройкам</h1></div>
+      <div class="page-heading"><h1>{{ t('Поиск по настройкам') }}</h1></div>
       <p class="result-count" data-testid="settings-search-count">
-        {{query.trim()?'Найдено: '+results.length:'Все разделы настроек'}}
+        {{query.trim()?t('Найдено:')+' '+results.length:t('Все разделы настроек')}}
       </p>
       <div v-if="results.length" class="search-list">
         <template v-for="entry in results" :key="entry.id">
           <RouterLink v-if="entry.to" :to="entry.to" class="search-result"
             :data-testid="'settings-search-result-'+entry.id">
             <span class="row-icon"><SettingsIcon :name="routeIcon(entry.to)"/></span>
-            <span class="result-copy"><strong>{{entry.label}}</strong><small>{{entry.group}} · {{entry.description}}</small></span>
+            <span class="result-copy"><strong>{{t(entry.label)}}</strong><small>{{t(entry.group)}} · {{t(entry.description)}}</small></span>
             <SettingsIcon name="chevron"/>
           </RouterLink>
           <div v-else class="search-result" aria-disabled="true" :data-testid="'settings-search-pending-'+entry.id">
             <span class="row-icon"><SettingsIcon name="user"/></span>
-            <span class="result-copy"><strong>{{entry.label}}</strong><small>{{entry.group}} · {{entry.description}}</small></span>
+            <span class="result-copy"><strong>{{t(entry.label)}}</strong><small>{{t(entry.group)}} · {{t(entry.description)}}</small></span>
           </div>
         </template>
       </div>
-      <div v-else class="empty" role="status"><strong>Ничего не найдено</strong>Попробуйте другое название настройки.</div>
+      <div v-else class="empty" role="status"><strong>{{ t('Ничего не найдено') }}</strong>{{ t('Попробуйте другое название настройки.') }}</div>
     </div>
   </section>
 </template>

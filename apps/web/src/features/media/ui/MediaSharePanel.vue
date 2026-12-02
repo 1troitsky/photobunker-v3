@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {t} from '../../../ui/fieldwork/ui-language'
+import {signedViewMode,signedShareAllowed,type AssignmentViewMode} from '../../assignments/domain/assignment-file-access'
+import {assignmentEditScopes} from '../../assignments/application/assignment-edit-guard'
 import {activeSession,reauthenticate} from '../../identity/application/session'
 import {
   confirmPeer,ensureOwnExchangeKey,inspectPeer,
@@ -7,13 +10,13 @@ import {
 import {
   attachMediaGrantLifecycle,flushMediaGrants,
   listOutgoingMediaGrants,listReceivedMediaGrants,
-  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,
-  readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,
+  queueMediaRecipientGrant,queueMediaSafeRecipientGrant,queueAssignmentPhotoPreview,queueAssignmentMemberMediaGrant,queueCloudMediaRecipientGrant,queueContributorCuratorGrant,
+  readReceivedMediaGrant,revokeMediaGrant,parseMediaGrantContract,readOutgoingMediaReview,type MediaReviewDecision,
 } from '../application/media-grants'
 import type {
   ReceivedMediaGrant,OutgoingMediaGrant,
 } from '../application/media-grants'
-import type {StoredMedia} from '../application/media-outbox'
+import {readCloudMediaGrantSource,type StoredMedia,type CloudMediaGrantSource} from '../application/media-outbox'
 import {listSafeDerivativeCandidates} from '../application/safe-derivatives'
 import type {SafeDerivativeCandidate} from '../application/safe-derivatives'
 import {prepareContributorReviewSource} from '../application/public-card-contributor-source'
@@ -53,6 +56,20 @@ const acknowledgedRecipient=ref(false)
 const acknowledgedOwner=ref(false)
 const outgoing=ref<OutgoingMediaGrant[]>([])
 const incoming=ref<ReceivedMediaGrant[]>([])
+const memberModes=ref<Record<string,AssignmentViewMode>>({})
+const cloudSource=ref<CloudMediaGrantSource|null>(null)
+const cloudReportMode=ref<AssignmentViewMode>('none')
+const cloudReportId=computed(()=>cloudSource.value?.ownerAssignmentId===null&&cloudSource.value.assignmentIds.length===1?cloudSource.value.assignmentIds[0]??null:null)
+const cloudAllowed=computed(()=>!!cloudSource.value&&(
+  cloudSource.value.assignmentIds.length===0||
+  cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
+    &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
+    &&memberModes.value[cloudSource.value.ownerAssignmentId]==='full'))
+const cloudPreviewAllowed=computed(()=>!!cloudSource.value&&['photo','video','audio'].includes(cloudSource.value.mediaType)
+  &&cloudSource.value.assignmentIds.length===1&&cloudSource.value.ownerAssignmentId!==null
+  &&cloudSource.value.assignmentIds[0]===cloudSource.value.ownerAssignmentId
+  &&['full','preview'].includes(memberModes.value[cloudSource.value.ownerAssignmentId]??'none'))
+const selectedCloudOnly=computed(()=>!!props.selectedMediaId&&!scopedLocalMedia.value.some(x=>x.state==='synced'))
 const safeCandidates=ref<SafeDerivativeCandidate[]>([])
 const scopedLocalMedia=computed(()=>props.selectedMediaId
   ?props.localMedia.filter(media=>media.mediaId===props.selectedMediaId)
@@ -88,6 +105,7 @@ const previewLabels:Record<PreviewField,string>={
   authorTeam:'Автор / команда',gps:'Геолокация',
   metadata:'Технические метаданные',
 }
+const reviews=ref<Record<string,MediaReviewDecision|'none'>>({})
 const busy=ref(false)
 const error=ref('')
 const status=ref('')
@@ -133,6 +151,31 @@ async function hydrate():Promise<void>{
     outgoing.value=next
     safeCandidates.value=localSafe
     incoming.value=received
+    const modes:Record<string,AssignmentViewMode>={}
+    cloudSource.value=null;cloudReportMode.value='none'
+    if(session.online){
+      const a=await import('../../assignments/application/assignment-outbox')
+      const ids=[...new Set(props.localMedia.map(ownedAssignmentId).filter((x):x is string=>!!x))]
+      if(selectedCloudOnly.value&&props.selectedMediaId){
+        const source=await readCloudMediaGrantSource(props.selectedMediaId)
+        if(!latest())return
+        cloudSource.value=source
+        if(source.ownerAssignmentId===null&&source.assignmentIds.length===1){
+          try{
+            const id=source.assignmentIds[0]!
+            const item=(await a.listAllServerAssignments()).find(x=>x.assignmentId===id)
+            const invite=(await a.listAssignmentInvites()).find(x=>x.assignmentId===id&&x.state==='accepted')
+            if(item&&invite){await a.verifyAssignmentInvite(invite);if(latest()&&JSON.parse(invite.contract).role==='contributor'&&signedShareAllowed(item))cloudReportMode.value=signedViewMode(item)}
+          }catch{/* no signed contributor scope */}
+        }
+        if(source.ownerAssignmentId&&!ids.includes(source.ownerAssignmentId))ids.push(source.ownerAssignmentId)
+      }
+      for(const id of ids){
+        try{const item=await a.getServerAssignmentForEdit(id);modes[id]=signedShareAllowed(item)?signedViewMode(item):'none'}
+        catch{modes[id]='none'}
+      }
+    }
+    if(latest())memberModes.value=modes
   }catch(e){
     if(latest())error.value=e instanceof Error?e.message:'media_grant.load_failed'
   }
@@ -174,7 +217,12 @@ function send(mediaId:string):void{
       &&!window.confirm('Выбран ПОЛНЫЙ исходный файл, а не закрытая копия. Получатель сможет расшифровать его без масок. Для адресной Safe-передачи используйте специальную кнопку ниже. Всё равно передать оригинал?'))
       return
     const session=activeSession.value,epoch=identityEpoch
-    const grantId=await queueMediaRecipientGrant(mediaId,peer.id)
+    const row=props.localMedia.find(x=>x.mediaId===mediaId)
+    const id=row?ownedAssignmentId(row):null
+    const grantId=selectedCloudOnly.value&&mediaId===cloudSource.value?.mediaId
+      ?await queueCloudMediaRecipientGrant(mediaId,peer.id)
+      :id?await queueAssignmentMemberMediaGrant(id,mediaId,peer.id)
+        :await queueMediaRecipientGrant(mediaId,peer.id)
     if(!currentIdentity(session,epoch))return
     const pending=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
@@ -184,7 +232,71 @@ function send(mediaId:string):void{
     const settled=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
     outgoing.value=settled
+    if(settled.find(x=>x.id===grantId)?.state==='conflict')throw Error('assignment.view_restricted')
     status.value='Разрешение сохранено: '+grantId.slice(0,8)
+  })
+}
+function ownedAssignmentId(media:StoredMedia):string|null{
+  if(media.state!=='synced')return null
+  const session=activeSession.value
+  if(!session||media.accountId!==session.accountId)return null
+  const scopes=assignmentEditScopes(media)
+  if(scopes.length!==1||scopes[0]==='invalid')return null
+  // An owner-owned receipt is only a routing hint; the actual send fetches
+  // the authenticated assignment and accepted roster before creating keys.
+  const proof=media.assignmentEdit??media.assignmentImport??media.capture
+  try{
+    if(proof&&JSON.parse(proof.contract).ownerAccountId!==session.accountId)return null
+  }catch{return null}
+  return scopes[0]!
+}
+function previewAssignmentId(media:StoredMedia):string|null{
+  return ['photo','video','audio'].includes(media.mediaType)?ownedAssignmentId(media):null
+}
+function fullAllowed(media:StoredMedia):boolean{
+  const id=ownedAssignmentId(media)
+  return id===null||memberModes.value[id]==='full'
+}
+function previewAllowed(media:StoredMedia):boolean{
+  const id=previewAssignmentId(media)
+  return id!==null&&['full','preview'].includes(memberModes.value[id]??'none')
+}
+function sendCloudReport(previewOnly:boolean):void{
+  void action(async()=>{
+    const peer=recipientPeer.value,source=cloudSource.value,id=cloudReportId.value
+    if(!peer?.confirmed||!source||!id||source.mediaId!==props.selectedMediaId
+      ||(previewOnly?cloudReportMode.value==='none':cloudReportMode.value!=='full'))throw Error('assignment.view_restricted')
+    if(!window.confirm(t(previewOnly?'Передать куратору только превью 80×80 без оригинала?':'Передать куратору оригинал отчёта, включая приватные метаданные?')))return
+    const session=activeSession.value,epoch=identityEpoch
+    const grant=await queueContributorCuratorGrant(id,source.mediaId,peer.id,previewOnly)
+    await flushMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    const rows=await listOutgoingMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    outgoing.value=rows
+    const state=rows.find(x=>x.id===grant)?.state
+    if(state==='conflict')throw Error('assignment.curator_grant_denied')
+    status.value=t(state==='sent'?'Доступ к отчёту подтверждён сервером.':'Разрешение ожидает подтверждения сервера.')
+  })
+}
+function sendAssignmentPreview(media:StoredMedia|CloudMediaGrantSource):void{
+  void action(async()=>{
+    const peer=recipientPeer.value,id='ownerAssignmentId' in media
+      ?(cloudPreviewAllowed.value?media.ownerAssignmentId:null):previewAssignmentId(media)
+    if(!peer?.confirmed||!id||props.selectedMediaId&&props.selectedMediaId!==media.mediaId)
+      throw Error('assignment.preview_source_invalid')
+    if(!window.confirm(t('Передать участнику только отдельное превью 80×80? Оригинал и его ключ не передаются.')))return
+    const session=activeSession.value,epoch=identityEpoch
+    const result=await queueAssignmentPhotoPreview(id,media.mediaId,peer.id)
+    if(!currentIdentity(session,epoch))return
+    await flushMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    const rows=await listOutgoingMediaGrants()
+    if(!currentIdentity(session,epoch))return
+    outgoing.value=rows
+    const state=rows.find(x=>x.id===result.grantId)?.state
+    if(state==='conflict')throw Error('assignment.preview_rejected')
+    status.value=state==='sent'?t('Доступ к превью подтверждён сервером.'):t('Превью ожидает подтверждения сервера.')
   })
 }
 function sendSafe(candidate:SafeDerivativeCandidate):void{
@@ -209,6 +321,7 @@ function sendSafe(candidate:SafeDerivativeCandidate):void{
     const settled=await listOutgoingMediaGrants()
     if(!currentIdentity(session,epoch))return
     outgoing.value=settled
+    if(settled.find(x=>x.id===grantId)?.state==='conflict')throw Error('assignment.share_disabled')
     status.value='Адресный Safe-грант записан: '+grantId.slice(0,8)
   })
 }
@@ -394,7 +507,8 @@ function detachEditorial():void{
 }
 function grantScopeLabel(row:OutgoingMediaGrant):string{
   try{
-    return parseMediaGrantContract(JSON.parse(row.contract)).scope==='safe_read'
+    const scope=parseMediaGrantContract(JSON.parse(row.contract)).scope
+    return scope==='preview_read'?t('Только превью 80×80'):scope==='safe_read'
       ?'Только Safe-копия':'Полный файл (read)'
   }catch{return 'Неизвестное разрешение'}
 }
@@ -433,6 +547,16 @@ function openReceived(grant:ReceivedMediaGrant):void{
     emit('openMedia',result.blob,result.metadata)
     status.value='Медиа расшифровано на устройстве'
   })
+}
+function checkReview(grant:OutgoingMediaGrant):void{
+  void action(async()=>{
+    const session=activeSession.value,epoch=identityEpoch
+    const result=await readOutgoingMediaReview(grant)
+    if(currentIdentity(session,epoch))reviews.value={...reviews.value,[grant.id]:result??'none'}
+  })
+}
+function supportsReview(grant:OutgoingMediaGrant):boolean{
+  try{return [4,5,6,7].includes(parseMediaGrantContract(JSON.parse(grant.contract)).version)}catch{return false}
 }
 function revoke(grantId:string):void{
   void action(async()=>{
@@ -475,7 +599,7 @@ watch(activeSession,(next,previous)=>{
   acknowledgedRecipient.value=false
   acknowledgedOwner.value=false
   recipientPeer.value=null;ownerPeer.value=null
-  outgoing.value=[];incoming.value=[];safeCandidates.value=[]
+  outgoing.value=[];incoming.value=[];safeCandidates.value=[];memberModes.value={};cloudSource.value=null;cloudReportMode.value='none';reviews.value={}
   busy.value=false
   error.value=''
   status.value=''
@@ -537,15 +661,31 @@ onUnmounted(()=>{
       <span v-else class="status-text">Ключ получателя подтверждён</span>
     </div>
     <template v-if="recipientPeer?.confirmed">
-      <h4>Локально подтверждённые файлы</h4>
+      <h4>{{t('Подтверждённые файлы')}}</h4>
       <p class="muted">Кнопка «Передать медиа» выдаёт полный DEK выбранного
         файла. Если это оригинал, получатель увидит его БЕЗ масок.
         Для закрытой копии используйте отдельное действие Safe ниже.</p>
       <div v-for="media in scopedLocalMedia.filter(x=>x.state==='synced')"
         :key="media.key" class="photo-row">
         <code>{{ media.mediaType }} · {{ media.mediaId.slice(0,8) }}</code>
-        <button type="button" :disabled="busy"
+        <button type="button" :disabled="busy||!fullAllowed(media)"
           @click="send(media.mediaId)">Передать медиа</button>
+        <button v-if="previewAssignmentId(media)" type="button"
+          :disabled="busy||!activeSession?.online||!previewAllowed(media)" data-testid="media-send-assignment-preview"
+          @click="sendAssignmentPreview(media)">{{ t('Передать только превью 80×80') }}</button>
+      </div>
+      <div v-if="selectedCloudOnly&&cloudSource" class="photo-row" data-testid="media-cloud-share-source">
+        <code>{{cloudSource.mediaType}} · {{cloudSource.mediaId.slice(0,8)}} · {{t('Облако')}}</code>
+        <button type="button" :disabled="busy||!cloudAllowed||!activeSession?.online"
+          @click="send(cloudSource.mediaId)">Передать медиа</button>
+        <button v-if="cloudSource.ownerAssignmentId&&['photo','video','audio'].includes(cloudSource.mediaType)" type="button"
+          :disabled="busy||!activeSession?.online||!cloudPreviewAllowed" data-testid="media-send-assignment-preview"
+          @click="sendAssignmentPreview(cloudSource)">{{t('Передать только превью 80×80')}}</button>
+        <template v-if="cloudReportId">
+          <button type="button" :disabled="busy||!activeSession?.online||cloudReportMode!=='full'" data-testid="media-cloud-report-full" @click="sendCloudReport(false)">{{t('Передать отчёт куратору')}}</button>
+          <button type="button" :disabled="busy||!activeSession?.online||cloudReportMode==='none'" data-testid="media-cloud-report-preview" @click="sendCloudReport(true)">{{t('Передать превью куратору')}}</button>
+        </template>
+        <p v-if="!cloudAllowed&&!cloudPreviewAllowed&&cloudReportMode==='none'" class="muted">{{t('Передача запрещена правилами задания.')}}</p>
       </div>
     </template>
     <template v-if="scopedSafeCandidates.length||recipientPeer?.confirmed">
@@ -661,7 +801,9 @@ onUnmounted(()=>{
         <code>{{ grant.id.slice(0,8) }} · {{ grant.state }}</code>
         <small>{{ grantScopeLabel(grant) }}</small>
         <small>{{ grant.recipientAccountId.slice(0,8) }}</small>
+        <small v-if="reviews[grant.id]">{{t(reviews[grant.id]==='approved'?'Принято куратором':reviews[grant.id]==='changes_requested'?'На доработку':'Решения пока нет')}}</small>
       </div>
+      <button v-if="supportsReview(grant)" type="button" :disabled="busy" @click="checkReview(grant)">{{t('Решение куратора')}}</button>
       <button v-if="grant.state==='sent'" type="button"
         :disabled="busy" @click="revoke(grant.id)">Отозвать медиа</button>
     </div>
@@ -673,7 +815,8 @@ onUnmounted(()=>{
       <div v-for="grant in incoming" :key="grant.grantId" class="photo-row">
       <div>
         <code>{{ grant.mediaType }} · {{ grant.mediaId.slice(0,8) }}</code>
-        <small v-if="grant.scope==='safe_read'">
+        <small v-if="grant.scope==='preview_read'">{{ t('Только превью 80×80. Оригинал не передан.') }}</small>
+        <small v-else-if="grant.scope==='safe_read'">
           Адресная закрытая JPEG-копия; оригинал не передан
         </small>
         <small>От: {{ grant.ownerAccountId.slice(0,8) }} · до

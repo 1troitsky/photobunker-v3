@@ -96,6 +96,7 @@ Route::prefix('media/v1')->middleware('throttle:pb3-media')->group(function(){
     Route::get('/',[MediaV1Controller::class,'index']);
     Route::post('/reserve',[MediaV1Controller::class,'reserve']);
     Route::post('/revisions',[MediaRevisionController::class,'create']);
+    Route::post('/replacement-receipts',[AssignmentMediaSubmissionController::class,'replacementReceipts']);
     Route::get('/{rootMediaId}/revisions',[MediaRevisionController::class,'index'])
         ->whereUuid('rootMediaId');
     Route::put('/{mediaId}/chunks/{chunkId}',[MediaV1Controller::class,'upload'])
@@ -137,6 +138,8 @@ Route::prefix('media-shares/v1')->middleware('throttle:pb3-media')->group(functi
         ->whereUuid('grantId');
     Route::get('/grants/{grantId}/chunks/{chunkId}',[MediaGrantController::class,'read'])
         ->whereUuid('grantId')->whereUuid('chunkId');
+    Route::get('/grants/{grantId}/review',[MediaGrantController::class,'showReview'])->whereUuid('grantId');
+    Route::post('/grants/{grantId}/review',[MediaGrantController::class,'review'])->whereUuid('grantId');
     Route::post('/grants/{grantId}/revoke',[MediaGrantController::class,'revoke'])
         ->whereUuid('grantId');
 });
@@ -171,6 +174,7 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
     Route::get('/{assignmentId}/editor',[AssignmentV1Controller::class,'editor'])
         ->whereUuid('assignmentId')->name('assignments.editor');
     Route::get('/usage',[AssignmentV1Controller::class,'usage']);
+    Route::get('/capabilities',[AssignmentV1Controller::class,'capabilities']);
     Route::post('/',[AssignmentV1Controller::class,'create']);
     Route::get('/invites/received',[AssignmentV1Controller::class,'inbox']);
     Route::post('/{assignmentId}/state',[AssignmentV1Controller::class,'changeState'])->whereUuid('assignmentId');
@@ -184,16 +188,23 @@ Route::prefix('assignments/v1')->middleware('throttle:pb3-assignments')->group(f
     Route::post('/{assignmentId}/private',[AssignmentV1Controller::class,'changePrivateText'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/private-history',[AssignmentV1Controller::class,'privateTextHistory'])->whereUuid('assignmentId');
     Route::get('/invites/removals',[AssignmentV1Controller::class,'removalNotices']);
+    Route::get('/{assignmentId}/grant-membership',[AssignmentV1Controller::class,'grantMembership'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/participants',[AssignmentV1Controller::class,'participants'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/invites',[AssignmentV1Controller::class,'invite'])->whereUuid('assignmentId');
+    Route::post('/{assignmentId}/invites/{oldInviteId}/reinvite',[AssignmentV1Controller::class,'reinvite'])->whereUuid('assignmentId')->whereUuid('oldInviteId');
+    Route::post('/{assignmentId}/invites/{inviteId}/role',[AssignmentV1Controller::class,'changeMemberRole'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/accept',
         [AssignmentV1Controller::class,'accept'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/invites/{inviteId}/remove',
         [AssignmentV1Controller::class,'removeMember'])->whereUuid('assignmentId')->whereUuid('inviteId');
     Route::post('/{assignmentId}/submissions',[AssignmentV1Controller::class,'submit'])->whereUuid('assignmentId');
     Route::get('/{assignmentId}/submissions',[AssignmentV1Controller::class,'submissions'])->whereUuid('assignmentId');
+    Route::post('/{assignmentId}/owned-media',
+        [AssignmentMediaSubmissionController::class,'registerOwnedCapture'])->whereUuid('assignmentId');
     Route::post('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'create'])->whereUuid('assignmentId');
+    Route::get('/{assignmentId}/report-source/{mediaId}',[AssignmentMediaSubmissionController::class,'reportSource'])->whereUuid('assignmentId')->whereUuid('mediaId');
+    Route::get('/{assignmentId}/media-submissions/{submissionId}/reviews',[AssignmentMediaSubmissionController::class,'reviews'])->whereUuid('assignmentId')->whereUuid('submissionId');
     Route::get('/{assignmentId}/media-submissions',
         [AssignmentMediaSubmissionController::class,'index'])->whereUuid('assignmentId');
 });

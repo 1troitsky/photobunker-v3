@@ -9,10 +9,12 @@ import {shallowRef} from 'vue'
  */
 export type ViewerShellActions={
   download:()=>void
+  share?:()=>void
   copyPhoto?:()=>void
+  photo?:{edit?:()=>void;editInfo?:()=>void;info:()=>void;publish:()=>void;fullscreen:()=>void}
   // Editor actions are callbacks only. The Shell never receives photo/audio
   // buffers or editor draft metadata, and never changes E2EE permissions.
-  editor?:{cancel:()=>void;save:()=>void;canSave:boolean}
+  editor?:{cancel:()=>void;save:()=>void;canSave:boolean;photoWorkspace:boolean;undo:()=>void;redo:()=>void;canUndo:boolean;canRedo:boolean}
 }
 export const viewerShellActions=shallowRef<ViewerShellActions|null>(null)
 

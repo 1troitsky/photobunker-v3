@@ -1,16 +1,21 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
 import { formatGPS } from '../ui/fieldwork/format-gps'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import {useDialogFocus} from '../ui/fieldwork/dialog-focus'
 import { assignmentMonthlyPlanLabel } from '../features/assignments/application/monthly-usage'
 import type {MixedCreationIntent,MixedCreationStage} from '../features/assignments/domain/mixed-creation'
-import { RouterLink,useRoute,useRouter } from 'vue-router'
+import { onBeforeRouteLeave,RouterLink,useRoute,useRouter } from 'vue-router'
+import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
+import {sameSessionDevice} from '../features/identity/application/session-device'
 import {assignmentShellActions} from '../features/assignments/application/assignment-shell-actions'
 import { activeSession, reauthenticate } from '../features/identity/application/session'
 import {listLocalTeams} from '../features/people/application/team-book'
 import {
   listLocalAssignmentDrafts, listPendingMixedCreations,
   assignmentCreationStatusVersion,
-  listServerAssignmentUsage,
+  listServerAssignmentUsage,ownerPhotoReplacementAvailable,
   listAllServerAssignments, listCachedAssignmentSnapshots, listAssignmentInvites,
   listAssignmentRemovalNotices, listLocallyRevokedAssignmentIds,
   listCachedVerifiedAssignmentRemovals,
@@ -52,22 +57,26 @@ import {
 import { queueRecipientGrant, flushRecipientGrants, readReceivedPhoto,
   readReceivedPhotoMetadata } from '../features/sharing/grant-flow'
 import type { GPSFix } from '../features/photo-sync/domain/capture-metadata'
-import { listLocalPhotos, flushOutbox } from '../features/photo-sync/application/p1-photo'
+import { listLocalPhotos } from '../features/photo-sync/application/p1-photo'
 import type { StoredPhoto } from '../features/photo-sync/application/p1-photo'
 import {listLocalMedia} from '../features/media/application/media-outbox'
 import type {StoredMedia} from '../features/media/application/media-outbox'
-import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant} from '../features/media/application/media-grants'
+import {queueMediaRecipientGrant,flushMediaGrants,readReceivedMediaGrant,queueContributorCuratorGrant,listOutgoingMediaGrants,listOwnerReportReviews,type OwnerReportReview} from '../features/media/application/media-grants'
+
+import {signedEditAllowed,signedReplaceOriginal,signedViewMode,signedShareAllowed,type AssignmentViewMode} from '../features/assignments/domain/assignment-file-access'
+import {signedNumberFiles,assignmentFileName} from '../features/assignments/domain/assignment-file-number'
+import {signedImportAllowed} from '../features/assignments/domain/assignment-import-policy'
 
 type VisibleAssignment={
   id:string;ownerAccountId:string;data:PrivateAssignment|null
   state:string;revision:number;policyRevision:number;privateRevision:number
-  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia
+  requirements:CaptureRequirements;allowedMedia:AllowedAssignmentMedia;allowImport:boolean;numberFiles:boolean;allowEdit:boolean;replaceOriginal:boolean;viewMode:AssignmentViewMode;allowShare:boolean
   videoRequirements:CaptureRequirements;audioRequirements:CaptureRequirements
   photoAdvanced:AdvancedRules;videoAdvanced:AdvancedRules;audioAdvanced:AdvancedRules
   localState?:string;goal:number|null;videoGoal:number|null;audioGoal:number|null
   confirmedPhotos:number|null // null = no authenticated server receipt count yet
   confirmedVideos:number|null;confirmedAudio:number|null
-  createdAt:number;isOwner:boolean;startsAt:number;endsAt:number|null
+  createdAt:number;isOwner:boolean;memberRole?:'contributor'|'viewer'|'curator';startsAt:number;endsAt:number|null
   filesAccessUntil?:number|null;assignmentAccessUntil?:number|null
   blockBeforeStart:boolean;blockAfterEnd:boolean
 }
@@ -75,6 +84,10 @@ type SafetyCheck={accountId:string;fingerprint:string;confirmed:boolean}
 type Submission=AssignmentPhotoSubmission
 
 const route=useRoute(),router=useRouter()
+defineOptions({name:'AssignmentsView'})
+const tabMemoryLease=dockTabMemory.lease()
+let assignmentTabActive=true
+let activationEpoch=0
 const assignments=ref<VisibleAssignment[]>([])
 const invites=ref<ReceivedAssignmentInvite[]>([])
 const removalNotices=ref<CheckedAssignmentRemovalNotice[]>([])
@@ -85,6 +98,7 @@ const monthlyUsage=ref<AssignmentMonthlyUsage|null>(null)
 const photos=ref<StoredPhoto[]>([])
 const mediaFiles=ref<StoredMedia[]>([])
 const mediaSubmissions=ref<AssignmentMediaSubmission[]>([])
+const ownerReportReviews=ref<Record<string,OwnerReportReview[]>>({})
 const mediaNextCursor=ref<string|null>(null)
 const loadingMoreMedia=ref(false)
 const verifiedMediaReceipts=ref<Record<string,boolean>>({})
@@ -95,9 +109,10 @@ const loadingMorePhotos=ref(false)
 const selectedId=ref('')
 const teamNames=ref<Record<string,string>>({})
 function assignmentTeamName(row:VisibleAssignment):string{
-  return row.data?.version===3&&row.data.teamId?teamNames.value[row.data.teamId]??'':''
+  return (row.data?.version===3||row.data?.version===4)&&row.data.teamId?teamNames.value[row.data.teamId]??'':''
 }
 watch(()=>[route.query.assignmentId??route.query.created,assignments.value] as const,([id])=>{
+  if(!assignmentTabActive||route.path!=='/assignments')return
   const row=typeof id==='string'?assignments.value.find(item=>item.id===id):undefined
   if(row){
     if(row.state==='finished')filters.value='all'
@@ -112,6 +127,7 @@ const editedAudioGoal=ref<string|number>('')
 const editedRequiredCategory=ref(false)
 const editedDescriptionMin=ref<string|number>(0)
 const editedRequiredGps=ref(false)
+const editedAllowPhoto=ref(true)
 const editedAllowVideo=ref(false)
 const editedAllowAudio=ref(false)
 const editedVideoReqCategory=ref(false)
@@ -143,24 +159,37 @@ const notice=ref('')
 const search=ref('')
 const showSearch=ref(false),settingsOpen=ref(false),workOpen=ref(false),menuOpen=ref(false)
 const headerOwner={}
-onMounted(()=>{assignmentShellActions.value={owner:headerOwner,search:()=>{showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:openSettings}})
-onUnmounted(()=>{if(assignmentShellActions.value?.owner===headerOwner)assignmentShellActions.value=null})
+function attachAssignmentHeader():void{
+  assignmentShellActions.value={owner:headerOwner,search:()=>{if(!assignmentTabActive)return;showSearch.value=!showSearch.value;if(!showSearch.value)search.value='';else void nextTick(()=>document.getElementById('task-search')?.focus())},settings:openSettings}
+}
+function detachAssignmentHeader():void{if(assignmentShellActions.value?.owner===headerOwner)assignmentShellActions.value=null}
 const previewUrl=ref('')
 const previewMime=ref('image/jpeg')
 const previewPrivate=ref<{category?:string;description?:string;tags?:string[];gps?:GPSFix}|null>(null)
 const filters=ref<'all'|'active'|'finished'>('active')
 type SortOrder='created'|'files'|'deadline'
-const sorting=ref<SortOrder>('created')
-const sortDraft=ref<SortOrder>('created')
+function initialSorting():SortOrder{
+  try{const value=localStorage.getItem('pb3.assignment-sort');return value==='files'||value==='deadline'?value:'created'}catch{return 'created'}
+}
+const sorting=ref<SortOrder>(initialSorting())
+watch(sorting,value=>{try{localStorage.setItem('pb3.assignment-sort',value)}catch{/* device preference unavailable */}})
+type AssignmentListMode='compact'|'expanded'
+// Device-local visual preference only. Never persist names, searches or assignments.
+function initialListMode():AssignmentListMode{
+  try{return localStorage.getItem('pb3.assignment-list-mode')==='compact'?'compact':'expanded'}
+  catch{return 'expanded'}
+}
+const listMode=ref<AssignmentListMode>(initialListMode())
+watch(listMode,value=>{try{localStorage.setItem('pb3.assignment-list-mode',value)}catch{/* unavailable device storage */}})
 function openSettings():void{
-  sortDraft.value=sorting.value
+  if(!assignmentTabActive||activeSheet.value)return
+  rememberOpener(document.querySelector('[data-testid="assignment-header-more"]'))
   settingsOpen.value=true
 }
-function applySorting():void{
-  sorting.value=sortDraft.value
-  settingsOpen.value=false
-}
 const selected=computed(()=>assignments.value.find(a=>a.id===selectedId.value)??null)
+const assignmentPage=ref<HTMLElement|null>(null)
+const activeSheet=computed(()=>!activeSession.value||!assignmentTabActive?null:settingsOpen.value?'settings':selected.value?menuOpen.value?'menu':workOpen.value?'work':'detail':null)
+const {rememberOpener,onDialogKeydown}=useDialogFocus(activeSheet,assignmentPage)
 const localAssignmentPhotos=computed(()=>{
   const byAssignment=new Map<string,number>()
   const add=(id:unknown)=>{
@@ -199,6 +228,7 @@ function effectiveEnd(assignment:VisibleAssignment):number|null{
 /** A navigation convenience, not an authorization decision: Camera validates
  * the current signed policy, peer role, time limits and media permissions. */
 function canOpenCamera(assignment:VisibleAssignment):boolean{
+  if(!assignment.isOwner&&assignment.memberRole!=='contributor')return false
   if(assignment.state!=='active'
     ||['queued','retry','conflict'].includes(assignment.localState??'')
     ||assignment.allowedMedia.length===0)return false
@@ -209,9 +239,9 @@ function canOpenCamera(assignment:VisibleAssignment):boolean{
     ||(assignment.assignmentAccessUntil??Infinity)<=now)return false
   return true
 }
-const dateFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'})
+const dateFormatter=computed(()=>new Intl.DateTimeFormat(displayedLanguage.value,{day:'numeric',month:'short'}))
 function dateText(value:number|null|undefined):string{
-  return typeof value==='number'?dateFormatter.format(value):'Без срока'
+  return typeof value==='number'?dateFormatter.value.format(value):t('Без срока')
 }
 function calendarDay(value:number):number{
   const date=new Date(value)
@@ -219,22 +249,24 @@ function calendarDay(value:number):number{
 }
 function duration(assignment:VisibleAssignment):string{
   const finish=effectiveEnd(assignment)
-  if(finish===null)return 'Без срока'
+  if(finish===null)return t('Без срока')
   const days=(calendarDay(finish)-calendarDay(assignment.startsAt))/86400000
   if(days<0)return '—'
-  return days>=14&&days%7===0?days/7+' нед.':days+' дн.'
+  return displayedLanguage.value==='ru'?(days>=14&&days%7===0?days/7+' нед.':days+' дн.')
+    :new Intl.NumberFormat('en',{style:'unit',unit:days>=14&&days%7===0?'week':'day',unitDisplay:'short'}).format(days>=14&&days%7===0?days/7:days)
 }
 function canOpenBrowser(assignment:VisibleAssignment):boolean{
   const now=Date.now()
   return (assignment.filesAccessUntil??Infinity)>now
     &&(assignment.assignmentAccessUntil??Infinity)>now
-    &&((verifiedFileCount(assignment)??0)>0
+    &&(assignment.isOwner||assignment.memberRole!==undefined&&assignment.viewMode!=='none'||((verifiedFileCount(assignment)??0)>0
       ||localAssignmentPhotos.value.has(assignment.id)
       ||mediaFiles.value.some(file=>{
-        if(!file.capture||file.expiresAt<=now)return false
-        try{return (JSON.parse(file.capture.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
+        const proof=file.assignmentEdit??file.assignmentImport??file.capture
+        if(!proof||file.expiresAt<=now||file.ownerAssignmentState==='conflict')return false
+        try{return (JSON.parse(proof.contract) as {assignmentId?:unknown}).assignmentId===assignment.id}
         catch{return false}
-      }))
+      })))
 }
 async function duplicateAssignment():Promise<void>{
   const assignment=selected.value
@@ -243,14 +275,17 @@ async function duplicateAssignment():Promise<void>{
   const suffix=' — копия'
   const title=data.title.slice(0,80-suffix.length).trimEnd()+suffix
   await operate(async()=>{
+    if(assignment.replaceOriginal&&activeSession.value?.online&&navigator.onLine&&!await ownerPhotoReplacementAvailable())
+      throw Error('assignment.replacement_disabled')
     await queueAssignmentCreation({
       title,instructions:data.instructions,photoGoal:assignment.goal,
       photoInstructions:data.version===1?'':data.photoInstructions,
       videoInstructions:data.version===1?'':data.videoInstructions,
       audioInstructions:data.version===1?'':data.audioInstructions,
-      teamId:data.version===3?data.teamId??undefined:undefined,
+      teamId:data.version===3||data.version===4?data.teamId??undefined:undefined,
+      cameraPreset:data.version===4?data.cameraPreset:null,
       initialPolicy:{
-        ...assignment.requirements,allowedMedia:assignment.allowedMedia,
+        ...assignment.requirements,allowedMedia:assignment.allowedMedia,allowImport:assignment.allowImport,numberFiles:assignment.numberFiles,allowEdit:assignment.allowEdit,replaceOriginal:assignment.replaceOriginal,viewMode:assignment.viewMode,allowShare:assignment.allowShare,
         videoGoal:assignment.videoGoal,audioGoal:assignment.audioGoal,
         photoAdvanced:assignment.photoAdvanced,
         videoRequirements:assignment.videoRequirements,audioRequirements:assignment.audioRequirements,
@@ -279,7 +314,7 @@ const visible=computed(()=>{
       ||filters.value==='finished'&&a.state==='finished')
     .filter(a=>!needle||[
       a.data?.title,a.data?.instructions,a.id,assignmentTeamName(a),
-      ...a.allowedMedia.map(kind=>({photo:'фото',video:'видео',audio:'аудио'})[kind]),
+      ...a.allowedMedia.flatMap(kind=>[kind,({photo:'фото',video:'видео',audio:'аудио'})[kind]]),
     ].some(value=>(value??'').toLocaleLowerCase().includes(needle)))
     .sort((a,b)=>{
       if(sorting.value==='files'){
@@ -311,7 +346,7 @@ const eligibleMedia=computed(()=>mediaFiles.value.filter(x=>{
   // Imported P2 JPEG (v3) has no camera claim. A P2 camera JPEG (v4)
   // must be scoped to THIS assignment and independently signed later.
   // Never silently widen legacy P1 camera photo_records permissions.
-  if(!x.capture)return true // personal media requires distinct confirmation
+  if(!x.capture)return selected.value?.allowImport===true // personal media requires distinct confirmation
   try{
     const proof=JSON.parse(x.capture.contract) as {assignmentId?:string}
     return proof.assignmentId===selectedId.value
@@ -319,7 +354,8 @@ const eligibleMedia=computed(()=>mediaFiles.value.filter(x=>{
 }))
 const eligiblePhotos=computed(()=>photos.value
   .filter(p=>p.state==='synced'
-    &&(!p.capture||p.capture.assignmentId===selectedId.value))
+    &&(p.capture?p.capture.assignmentId===selectedId.value:selected.value?.allowImport===true)
+    &&selected.value?.allowedMedia.includes('photo'))
   .sort((a,b)=>Number(!!b.capture)-Number(!!a.capture)))
 function progressPercentage(assignment:VisibleAssignment):number|null{
   const targeted=visibleMedia(assignment).filter(row=>row.goal!==null)
@@ -355,11 +391,11 @@ function resetSensitive():void {
   teamNames.value={}
   cachedRemovalNotices.value=[]
   removalNoticesError.value='';operations.value=[];photos.value=[]
-  mediaFiles.value=[];mediaSubmissions.value=[];verifiedMediaReceipts.value={}
+  mediaFiles.value=[];mediaSubmissions.value=[];verifiedMediaReceipts.value={};ownerReportReviews.value={}
   mediaNextCursor.value=null
   monthlyUsage.value=null;pendingMixed.value={}
   submissions.value=[];photoNextCursor.value=null;verifiedPhotoReceipts.value={}
-  selectedId.value='';ownerCheck.value=null
+  selectedId.value='';settingsOpen.value=false;menuOpen.value=false;workOpen.value=false;ownerCheck.value=null
   contributorCheck.value=null;showingOfflineSnapshot.value=false;cleanPreview()
 }
 function explain(e:unknown):string{
@@ -372,16 +408,18 @@ async function operate(fn:()=>Promise<void>):Promise<void>{
   finally{busy.value=false}
 }
 async function hydrate():Promise<void>{
-  const identity=activeSession.value
+  if(!assignmentTabActive)return
+  const identity=activeSession.value,epoch=activationEpoch
+  const stillActive=()=>assignmentTabActive&&epoch===activationEpoch&&activeSession.value===identity
   if(!identity){resetSensitive();return}
   // Render durable local drafts and signed queued operations BEFORE any HTTP.
   const [local,ops,localPhotos,localMedia,mixed]=await Promise.all([
     listLocalAssignmentDrafts(),listAssignmentOperations(),listLocalPhotos(),
     listLocalMedia(),listPendingMixedCreations(),
   ])
-  if(activeSession.value!==identity)return
+  if(!stillActive())return
   void listLocalTeams().then(teams=>{
-    if(activeSession.value===identity)
+    if(stillActive())
       teamNames.value=Object.fromEntries(teams.map(team=>[team.teamId,team.name]))
   }).catch(()=>{})
   operations.value=ops;photos.value=localPhotos;mediaFiles.value=localMedia
@@ -403,7 +441,7 @@ async function hydrate():Promise<void>{
       audioRequirements:{requiredCategory:false,descriptionMinLength:0,requiredGps:false},
       photoAdvanced:EMPTY_ADVANCED_RULES,videoAdvanced:EMPTY_ADVANCED_RULES,
       audioAdvanced:EMPTY_ADVANCED_RULES,
-      allowedMedia:['photo'],
+      allowedMedia:['photo'],allowImport:true,numberFiles:false,allowEdit:true,replaceOriginal:false,viewMode:'full',allowShare:true,
       localState:item.state,goal:item.photoGoal,videoGoal:null,audioGoal:null,
       confirmedPhotos:null,confirmedVideos:null,confirmedAudio:null,
       createdAt:item.createdAt,isOwner:true,startsAt:item.startsAt,endsAt:item.endsAt,
@@ -411,7 +449,7 @@ async function hydrate():Promise<void>{
       blockBeforeStart:true,blockAfterEnd:item.endsAt!==null,
     }
   }))
-  if(activeSession.value!==identity)return
+  if(!stillActive())return
   assignments.value=localRows
   let offline=!identity.online||!navigator.onLine
   showingOfflineSnapshot.value=offline
@@ -427,16 +465,17 @@ async function hydrate():Promise<void>{
     ])
   }else{
     try{
-      const [server,invitesFromServer]=await Promise.all([
-        listAllServerAssignments(),listAssignmentInvites(),
-      ])
+      // Rejoin verification may clear an old local membership denial.
+      // Fetch signed snapshots only after the authenticated inbox.
+      const invitesFromServer=await listAssignmentInvites()
+      const server=await listAllServerAssignments()
       snapshots=server
       received=invitesFromServer
     }catch(e){
       // navigator.onLine may remain true during API/S3 outages or captive
       // portals. Fall back to the previously verified encrypted cache, NEVER
       // claim fresh grants/receipts, and surface the failed verification.
-      if(activeSession.value!==identity)return
+      if(!stillActive())return
       offline=true
       showingOfflineSnapshot.value=true
       error.value=explain(e)
@@ -445,7 +484,7 @@ async function hydrate():Promise<void>{
       ])
     }
   }
-  if(activeSession.value!==identity)return
+  if(!stillActive())return
   // Receipt history is always read separately from live membership; it
   // cannot make a removed assignment visible again.
   removalNotices.value=[]
@@ -454,20 +493,20 @@ async function hydrate():Promise<void>{
   if(!offline){
     try{
       const notices=await listAssignmentRemovalNotices()
-      if(activeSession.value!==identity)return
+      if(!stillActive())return
       removalNotices.value=notices
       const verified=notices.filter(x=>x.verified).map(x=>x.notice)
       const verifiedIds=new Set(verified.map(x=>x.inviteId))
-      const verifiedAssignments=new Set(verified.map(x=>x.assignmentId))
+      const verifiedAssignments=await listLocallyRevokedAssignmentIds()
       received=received.filter(item=>!verifiedIds.has(item.inviteId)
-        &&!verifiedAssignments.has(item.assignmentId))
+        &&(!verifiedAssignments.has(item.assignmentId)||item.state==='pending'&&!!item.reinviteChain?.length))
       // Even if an old server read or stale local snapshot slips through,
       // an independently authenticated owner removal cannot be shown as a
       // live recipient assignment. Owner-authored tasks are unaffected.
       snapshots=snapshots.filter(item=>item.ownerAccountId===identity.accountId
         ||!verifiedAssignments.has(item.assignmentId))
     }catch(e){
-      if(activeSession.value!==identity)return
+      if(!stillActive())return
       removalNoticesError.value=explain(e)
     }
   }
@@ -476,20 +515,24 @@ async function hydrate():Promise<void>{
   // key without network access; do not resurrect deleted invitations.
   try{
     const cached=await listCachedVerifiedAssignmentRemovals()
-    if(activeSession.value!==identity)return
+    if(!stillActive())return
     const current=new Set(removalNotices.value.map(row=>row.notice.inviteId))
     cachedRemovalNotices.value=cached.filter(row=>!current.has(row.proof.inviteId))
   }catch(e){
-    if(activeSession.value!==identity)return
+    if(!stillActive())return
     if(!removalNoticesError.value)removalNoticesError.value=explain(e)
   }
   invites.value=received
   const rows=[...localRows]
   for(const item of snapshots){
+    if(!stillActive())return
     if(!assignmentOpenAt(item,Date.now()))continue
     const previous=rows.find(a=>a.id===item.assignmentId)
     // A fresh signed private revision must invalidate prior root/plaintext
     // previews. Never show an outdated title from a locally queued draft.
+    let memberRole:VisibleAssignment['memberRole']
+    const accepted=received.find(i=>i.assignmentId===item.assignmentId&&i.state==='accepted')
+    if(accepted){try{await verifyAssignmentInvite(accepted,offline);memberRole=JSON.parse(accepted.contract).role}catch{/* unverified role */}}
     let data=(previous?.privateRevision??1)===(item.privateRevision??1)
       ?previous?.data??null:null
     if(!data){
@@ -513,7 +556,7 @@ async function hydrate():Promise<void>{
                 assignmentId:item.assignmentId,inviteId:invite.inviteId,
                 ownerAccountId:item.ownerAccountId,
                 recipientAccountId:identity.accountId,
-                role:'contributor',expiresAt:invite.expiresAt,
+                role:contract.role,expiresAt:invite.expiresAt,
               },contract.envelope,effectiveAssignmentEnvelope(item))
               await cachePrivateAssignment(item.assignmentId,
                 assignmentPrivateCacheScope(item),data)
@@ -542,11 +585,11 @@ async function hydrate():Promise<void>{
         ?(item.confirmedVideoCount??null):0,
       confirmedAudio:offline?null:assignmentFilesOpenAt(item,Date.now())
         ?(item.confirmedAudioCount??null):0,
-      allowedMedia:signedAllowedAssignmentMedia(item),
+      allowedMedia:signedAllowedAssignmentMedia(item),allowImport:signedImportAllowed(item),numberFiles:signedNumberFiles(item),allowEdit:signedEditAllowed(item),replaceOriginal:signedReplaceOriginal(item),viewMode:signedViewMode(item),allowShare:signedShareAllowed(item),
       createdAt:previous?.createdAt??item.startsAt,
       filesAccessUntil:item.filesAccessUntil??null,
       assignmentAccessUntil:item.assignmentAccessUntil??null,
-      isOwner:item.ownerAccountId===identity.accountId,
+      isOwner:item.ownerAccountId===identity.accountId,memberRole,
       startsAt:effectiveTime.startsAt,endsAt:effectiveTime.endsAt,
       blockBeforeStart:effectiveTime.blockBeforeStart,
       blockAfterEnd:effectiveTime.blockAfterEnd,
@@ -558,7 +601,7 @@ async function hydrate():Promise<void>{
   // decrypted a previously received private envelope. Check just before
   // publishing reactive rows; never show revoked recipient titles again.
   const denied=await listLocallyRevokedAssignmentIds()
-  if(activeSession.value!==identity)return
+  if(!stillActive())return
   assignments.value=rows.filter(row=>row.isOwner||!denied.has(row.id))
 }
 // Coalesce overlapping initial offline hydration, subsequent online proof and
@@ -567,30 +610,83 @@ async function hydrate():Promise<void>{
 let currentRefresh:Promise<void>|null=null
 let refreshRequested=false
 function refresh():Promise<void>{
+  if(!assignmentTabActive)return Promise.resolve()
   if(currentRefresh){
     refreshRequested=true
     return currentRefresh
   }
+  const epoch=activationEpoch
+  const current=()=>assignmentTabActive&&activationEpoch===epoch
   currentRefresh=(async()=>{
     syncing.value=true
     try{
       do{
         refreshRequested=false
-        try{await hydrate()}catch(e){error.value=explain(e)}
-      }while(refreshRequested)
-    }finally{syncing.value=false}
-  })().finally(()=>{currentRefresh=null})
+        try{await hydrate()}catch(e){if(current())error.value=explain(e)}
+      }while(current()&&refreshRequested)
+    }finally{if(current())syncing.value=false}
+  })().finally(()=>{if(current())currentRefresh=null})
   return currentRefresh
 }
-async function synchronize():Promise<void>{
-  await operate(async()=>{
-    if(!activeSession.value?.online)await reauthenticate()
-    await flushOutbox()
-    await flushRecipientGrants()
-    await flushAssignmentOutbox()
-    await refresh()
-    notice.value='Локальное и серверное состояние обновлено'
-  })
+// The global outbox lifecycle owns transport retries. The active list also
+// refreshes on reconnection, visibility and a bounded foreground interval.
+let assignmentRefreshTimer:ReturnType<typeof setInterval>|undefined
+let automaticRefreshRunning=false
+function refreshVisibleAssignments():void{
+  const session=activeSession.value
+  if(!assignmentTabActive||!session||!navigator.onLine||document.hidden||busy.value||syncing.value||automaticRefreshRunning)return
+  const epoch=activationEpoch
+  automaticRefreshRunning=true
+  void (async()=>{
+    try{
+      if(session.online)await flushAssignmentOutbox()
+      if(assignmentTabActive&&activationEpoch===epoch&&sameSessionDevice(session,activeSession.value))await refresh()
+    }catch(e){
+      if(assignmentTabActive&&activationEpoch===epoch&&sameSessionDevice(session,activeSession.value))error.value=explain(e)
+    }finally{automaticRefreshRunning=false}
+  })()
+}
+function startAssignmentRefresh():void{
+  if(assignmentRefreshTimer!==undefined)return
+  window.addEventListener('online',refreshVisibleAssignments)
+  document.addEventListener('visibilitychange',refreshVisibleAssignments)
+  assignmentRefreshTimer=setInterval(refreshVisibleAssignments,15000)
+}
+function stopAssignmentRefresh():void{
+  if(assignmentRefreshTimer!==undefined)clearInterval(assignmentRefreshTimer)
+  assignmentRefreshTimer=undefined
+  window.removeEventListener('online',refreshVisibleAssignments)
+  document.removeEventListener('visibilitychange',refreshVisibleAssignments)
+}
+function openAssignmentMenu(id:string,opener?:EventTarget|null):void{
+  if(busy.value)return
+  if(opener)rememberOpener(opener)
+  choose(id)
+  menuOpen.value=true
+}
+function onAssignmentCardClick(event:MouseEvent,id:string):void{
+  if(!(event.target instanceof Element)||event.target.closest('button,a,input,select,textarea'))return
+  const card=event.currentTarget
+  openAssignmentMenu(id,card instanceof Element?card.querySelector('.task-title'):null)
+}
+function assignmentFilesAvailable(assignment:VisibleAssignment):boolean{
+  const now=Date.now()
+  return !['queued','retry','conflict'].includes(assignment.localState??'')
+    &&(assignment.filesAccessUntil??Infinity)>now
+    &&(assignment.assignmentAccessUntil??Infinity)>now
+}
+function canChangeSelectedState():boolean{
+  const a=selected.value
+  return !!a?.isOwner&&!busy.value&&!pendingStateChange.value
+    &&!['queued','retry','conflict'].includes(a.localState??'')
+    &&(a.assignmentAccessUntil??Infinity)>Date.now()
+    &&(a.state==='active'||a.state==='finished'&&!(a.blockAfterEnd&&a.endsAt!==null&&a.endsAt<=Date.now()))
+}
+async function archiveFromMenu():Promise<void>{
+  if(!canChangeSelectedState()||!selected.value)return
+  const action=selected.value.state==='finished'?'resume':'finish'
+  await changeState(action)
+  if(!error.value)choose('')
 }
 function populateOwnerPolicyForm(chosen:VisibleAssignment|undefined):void{
   editedGoal.value=chosen?.goal??''
@@ -599,6 +695,7 @@ function populateOwnerPolicyForm(chosen:VisibleAssignment|undefined):void{
   editedRequiredCategory.value=chosen?.requirements.requiredCategory??false
   editedDescriptionMin.value=chosen?.requirements.descriptionMinLength??0
   editedRequiredGps.value=chosen?.requirements.requiredGps??false
+  editedAllowPhoto.value=chosen?.allowedMedia.includes('photo')??true
   editedAllowVideo.value=chosen?.allowedMedia.includes('video')??false
   editedAllowAudio.value=chosen?.allowedMedia.includes('audio')??false
   editedVideoReqCategory.value=chosen?.videoRequirements.requiredCategory??false
@@ -625,18 +722,19 @@ function choose(assignmentId:string):void{
   ownerCheck.value=null
   contributorCheck.value=null;recipientId.value=''
   submissions.value=[];photoNextCursor.value=null;verifiedPhotoReceipts.value={}
-  mediaSubmissions.value=[];verifiedMediaReceipts.value={}
+  mediaSubmissions.value=[];verifiedMediaReceipts.value={};ownerReportReviews.value={}
   mediaNextCursor.value=null
   cleanPreview()
 }
 async function refreshUsage():Promise<void>{
-  const identity=activeSession.value
+  if(!assignmentTabActive)return
+  const identity=activeSession.value,epoch=activationEpoch
   if(!identity?.online||!navigator.onLine)return
   try{
     const data=await listServerAssignmentUsage()
-    if(activeSession.value===identity&&!showingOfflineSnapshot.value)monthlyUsage.value=data
+    if(assignmentTabActive&&activationEpoch===epoch&&activeSession.value===identity&&!showingOfflineSnapshot.value)monthlyUsage.value=data
   }catch{
-    if(activeSession.value===identity)monthlyUsage.value=null
+    if(assignmentTabActive&&activationEpoch===epoch&&activeSession.value===identity)monthlyUsage.value=null
   }
 }
 async function loadSubmissions():Promise<void>{
@@ -720,12 +818,17 @@ async function changeState(action:'finish'|'resume'):Promise<void>{
     const assignment=selected.value
     if(!assignment?.isOwner||assignment.localState==='queued')
       throw new Error('assignment.owner_required')
-    await queueAssignmentStateTransition(assignment.id,action)
+    const session=activeSession.value
+    const operationId=await queueAssignmentStateTransition(assignment.id,action)
     if(activeSession.value?.online&&navigator.onLine)await flushAssignmentOutbox()
+    if(!sameSessionDevice(session,activeSession.value))return
     await refresh()
-    notice.value=action==='finish'
-      ?'Завершение задания подписано и поставлено в очередь. Личные файлы участников сохраняются.'
-      :'Возобновление задания подписано и поставлено в очередь.'
+    if(!sameSessionDevice(session,activeSession.value))return
+    const result=(await listAssignmentOperations()).find(op=>op.id===operationId)
+    if(result?.state==='conflict')throw Error(result.lastError??'assignment.state_conflict')
+    notice.value=result?.state==='sent'
+      ?(action==='finish'?'Задание перемещено в архив.':'Задание возобновлено.')
+      :t('Изменение состояния ожидает подтверждения сервера.')
   })
 }
 
@@ -741,7 +844,7 @@ async function changeGoal():Promise<void>{
     const videoInput=String(editedVideoGoal.value).trim()
     const audioInput=String(editedAudioGoal.value).trim()
     await queueAssignmentPolicyChange(a.id,{
-      photoGoal:value,
+      photoGoal:editedAllowPhoto.value?value:null,
       videoGoal:editedAllowVideo.value&&videoInput!==''?Number(videoInput):null,
       audioGoal:editedAllowAudio.value&&audioInput!==''?Number(audioInput):null,
       videoRequirements:{
@@ -750,8 +853,8 @@ async function changeGoal():Promise<void>{
         requiredGps:editedAllowVideo.value&&editedVideoReqGps.value,
       },
       photoAdvanced:{
-        allowedCategories:parseRulesCsv(editedPhotoAllowed.value,16,64),
-        requiredTags:parseRulesCsv(editedPhotoTags.value,12,48),
+        allowedCategories:editedAllowPhoto.value?parseRulesCsv(editedPhotoAllowed.value,16,64):[],
+        requiredTags:editedAllowPhoto.value?parseRulesCsv(editedPhotoTags.value,12,48):[],
       },
       videoAdvanced:{
         allowedCategories:editedAllowVideo.value?parseRulesCsv(editedVideoAllowed.value,16,64):[],
@@ -766,11 +869,11 @@ async function changeGoal():Promise<void>{
         descriptionMinLength:editedAllowAudio.value?Number(editedAudioReqDescription.value):0,
         requiredGps:editedAllowAudio.value&&editedAudioReqGps.value,
       },
-      requiredCategory:editedRequiredCategory.value,
-      descriptionMinLength:Number(editedDescriptionMin.value),
-      requiredGps:editedRequiredGps.value,
+      requiredCategory:editedAllowPhoto.value&&editedRequiredCategory.value,
+      descriptionMinLength:editedAllowPhoto.value?Number(editedDescriptionMin.value):0,
+      requiredGps:editedAllowPhoto.value&&editedRequiredGps.value,
       allowedMedia:[
-        'photo',...(editedAllowVideo.value?['video']:[]),
+        ...(editedAllowPhoto.value?['photo']:[]),...(editedAllowVideo.value?['video']:[]),
         ...(editedAllowAudio.value?['audio']:[]),
       ] as AllowedAssignmentMedia,
     })
@@ -966,10 +1069,46 @@ async function submitMedia(media:StoredMedia):Promise<void>{
     notice.value='Подписанный media-grant и отправка сохранены в очереди. Прогресс изменится только после серверного подтверждения.'
   })
 }
+const curatorAccount=ref('')
+function confirmedReport(mediaId:string):boolean{
+  return operations.value.some(op=>{
+    if(op.kind!=='media-submit'||op.state!=='sent')return false
+    try{const p=JSON.parse(op.contract);return p.assignmentId===selectedId.value&&p.mediaId===mediaId}catch{return false}
+  })
+}
+async function shareReportWithCurator(media:StoredMedia,previewOnly=false):Promise<void>{
+  await operate(async()=>{
+    const target=selected.value,id=curatorAccount.value.trim().toLowerCase()
+    if(!target||target.memberRole!=='contributor'||!confirmedReport(media.mediaId))throw Error('assignment.confirmed_report_required')
+    const session=activeSession.value
+    const peer=await inspectPeer(id)
+    if(!peer.confirmed)throw Error('assignment.curator_pin_required')
+    if(!window.confirm(t(previewOnly?'Передать куратору только превью 80×80 без оригинала?':'Передать куратору оригинал отчёта, включая приватные метаданные?')))return
+    if(session!==activeSession.value||target.id!==selectedId.value)return
+    const grant=await queueContributorCuratorGrant(target.id,media.mediaId,id,previewOnly)
+    await flushMediaGrants()
+    const row=(await listOutgoingMediaGrants()).find(x=>x.id===grant)
+    if(session!==activeSession.value||target.id!==selectedId.value)return
+    if(row?.state==='sent')notice.value=t('Доступ к отчёту подтверждён сервером.')
+    else if(row?.state==='conflict')throw Error(row.lastError??'assignment.curator_grant_denied')
+    else notice.value=t('Разрешение ожидает подтверждения сервера.')
+  })
+}
+async function loadReportReviews(entry:AssignmentMediaSubmission):Promise<void>{
+  await operate(async()=>{
+    const target=selected.value,session=activeSession.value,epoch=activationEpoch
+    if(!target?.isOwner||!verifiedMediaReceipts.value[entry.submissionId])throw Error('assignment.receipt_unverified')
+    const reviews=await listOwnerReportReviews(target.id,entry)
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==session||selectedId.value!==target.id)return
+    ownerReportReviews.value={...ownerReportReviews.value,[entry.submissionId]:reviews}
+  })
+}
 async function openMediaSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
     // The owner must have independently pinned the contributor fingerprint.
+    const epoch=activationEpoch,identity=activeSession.value,id=selectedId.value
     const result=await readReceivedMediaGrant(grantId)
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==identity||selectedId.value!==id)return
     cleanPreview()
     previewUrl.value=URL.createObjectURL(result.blob)
     previewMime.value=result.metadata.mime
@@ -979,9 +1118,11 @@ async function openMediaSubmission(grantId:string):Promise<void>{
 }
 async function openSubmission(grantId:string):Promise<void>{
   await operate(async()=>{
+    const epoch=activationEpoch,identity=activeSession.value,id=selectedId.value
     const [blob,metadata]=await Promise.all([
       readReceivedPhoto(grantId),readReceivedPhotoMetadata(grantId),
     ]) // both assets independently verify pinned owner + DEK + active ACL
+    if(!assignmentTabActive||activationEpoch!==epoch||activeSession.value!==identity||selectedId.value!==id)return
     cleanPreview()
     previewUrl.value=URL.createObjectURL(blob)
     previewMime.value='image/jpeg'
@@ -1006,41 +1147,82 @@ watch(activeSession,(next,previous)=>{
     ||next.pkg.accountSpki!==previous.pkg.accountSpki
     ||next.pkg.revision!==previous.pkg.revision
   if(identityChanged)resetSensitive()
-  void refresh()
+  if(assignmentTabActive)void refresh()
 })
-watch(assignmentCreationStatusVersion,()=>{void refresh()})
+watch(assignmentCreationStatusVersion,()=>{if(assignmentTabActive)void refresh()})
 watch(settingsOpen,open=>{if(open)void refreshUsage()})
 watch(workOpen,open=>{if(open&&selected.value?.isOwner)void loadSubmissions()})
-onMounted(()=>{void refresh()})
-onUnmounted(cleanPreview)
+let assignmentTabMounted=false
+let tabScrollRestore:ReturnType<typeof beginDockScrollRestore>|undefined
+onBeforeRouteLeave(()=>{
+  // Do not suspend a live signing/confirmation operation. The user can
+  // switch immediately once it settles; a PIN lock still tears down the host.
+  if(busy.value&&dockTabMemory.valid(tabMemoryLease)){notice.value='Дождитесь завершения операции.';return false}
+  dockTabMemory.save(tabMemoryLease,'assignments',{filter:filters.value,sorting:sorting.value,search:search.value,
+    showSearch:showSearch.value,detailId:activeSheet.value==='detail'?selectedId.value:null,scrollTop:dockScrollTop()})
+})
+function resumeAssignments():void{
+  assignmentTabActive=true
+  assignmentTabMounted=true
+  attachAssignmentHeader()
+  startAssignmentRefresh()
+  const epoch=activationEpoch
+  const saved=dockTabMemory.read(tabMemoryLease,'assignments'),identity=activeSession.value
+  if(saved){filters.value=saved.filter;sorting.value=saved.sorting;search.value=saved.search;showSearch.value=saved.showSearch}
+  if(saved)tabScrollRestore=beginDockScrollRestore(saved.scrollTop,()=>assignmentTabMounted&&dockTabMemory.valid(tabMemoryLease)&&sameSessionDevice(identity,activeSession.value))
+  void refresh().then(async()=>{
+    if(!saved||epoch!==activationEpoch||!dockTabMemory.valid(tabMemoryLease)||!assignmentTabMounted||!sameSessionDevice(identity,activeSession.value))return
+    // A fresh explicit assignment link wins over a suspended detail.
+    if(!selectedId.value&&!route.query.assignmentId&&!route.query.created&&saved.detailId&&assignments.value.some(row=>row.id===saved.detailId))choose(saved.detailId)
+    await nextTick()
+    if(epoch===activationEpoch&&dockTabMemory.valid(tabMemoryLease)&&assignmentTabMounted&&sameSessionDevice(identity,activeSession.value))tabScrollRestore?.finish()
+  })
+}
+function suspendAssignments():void{
+  if(!assignmentTabActive)return
+  assignmentTabActive=false;assignmentTabMounted=false;activationEpoch++
+  tabScrollRestore?.cancel();tabScrollRestore=undefined
+  detachAssignmentHeader()
+  stopAssignmentRefresh()
+  currentRefresh=null;refreshRequested=false;syncing.value=false
+  // Retain the list component and its controls, not decrypted assignment
+  // records, participant receipts, grants, confirmation forms or media URLs.
+  resetSensitive();populateOwnerPolicyForm(undefined)
+  recipientId.value='';checkAgreed.value=false;incomingAgreed.value=false
+  error.value='';notice.value='';loadingMorePhotos.value=false;loadingMoreMedia.value=false
+}
+onMounted(resumeAssignments)
+onActivated(()=>{if(!assignmentTabActive)resumeAssignments()})
+onDeactivated(suspendAssignments)
+onBeforeUnmount(suspendAssignments)
 </script>
 
 <template>
-<section class="approved-assignments content-inner" data-testid="assignments-page">
-<div class="page-heading"><h1>Задания</h1><div class="task-counters" aria-label="Статистика заданий"><div><strong>{{count}}</strong><small>Всего</small></div><div><strong>{{activeCount}}</strong><small>Активных</small></div><div><strong>{{finishedCount}}</strong><small>Готово</small></div></div></div>
-<nav class="list-tabs" role="tablist" aria-label="Фильтр заданий"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{item.label}}</button></nav>
-<label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" aria-label="Поиск заданий" placeholder="Поиск по заданиям" autocomplete="off"></label>
-<div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">Создать или восстановить аккаунт</RouterLink></div>
+<section ref="assignmentPage" class="approved-assignments content-inner" data-testid="assignments-page">
+<div class="page-heading native-counters"><div class="task-counters" :aria-label="t('Статистика заданий')"><div><strong>{{count}}</strong><small>{{ t('Всего') }}</small></div><div><strong>{{activeCount}}</strong><small>{{ t('Активных') }}</small></div><div><strong>{{finishedCount}}</strong><small>{{ t('Готово') }}</small></div></div></div>
+<nav class="list-tabs" role="tablist" :aria-label="t('Фильтр заданий')"><button v-for="item in [{id:'active',label:'Активные'},{id:'finished',label:'Архив'},{id:'all',label:'Все'}] as const" :key="item.id" role="tab" :aria-selected="filters===item.id" :class="{selected:filters===item.id}" type="button" @click="filters=item.id">{{ t(item.label) }}</button></nav>
+<label v-if="showSearch" class="search-box"><input type="search" id="task-search" v-model="search" :aria-label="t('Поиск заданий')" :placeholder="t('Поиск по заданиям')" autocomplete="off"></label>
+<div v-if="!activeSession" class="empty-state"><RouterLink to="/welcome">{{ t('Создать или восстановить аккаунт') }}</RouterLink></div>
 <div v-else id="task-list" class="task-list" aria-live="polite">
-<article v-for="assignment in visible" :key="assignment.id" class="task-card" :data-testid="'assignment-card-'+assignment.id">
-<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" @click="workOpen=false;choose(assignment.id)"><strong>{{assignment.data?.title||'Зашифрованное задание'}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?'Не принято':assignment.localState==='retry'?'Повтор отправки':assignment.localState==='queued'?'В очереди':assignment.state==='finished'?'Завершено':assignment.startsAt>Date.now()?'Запланировано':'В работе'}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?'Владелец':'Исполнитель'}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="'Действия: '+(assignment.data?.title||assignment.id)" @click="choose(assignment.id);menuOpen=true">•••</button></div>
+<article v-for="assignment in visible" :key="assignment.id" class="task-card" @click="onAssignmentCardClick($event,assignment.id)" :class="{'task-compact':listMode==='compact'}" :data-testid="'assignment-card-'+assignment.id">
+<div class="task-card-top"><span class="task-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M14 7h2M9 11h2M14 11h2M9 15h2M14 15h2M10 21v-4h4v4"/></svg></span><button type="button" class="task-title" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)"><strong>{{assignment.data?.title||t('Зашифрованное задание')}}</strong><span class="task-subline"><span class="task-state" :class="{done:assignment.state==='finished',planned:assignment.startsAt>Date.now()}">{{assignment.localState==='conflict'?t('Не принято'):assignment.localState==='retry'?t('Повтор отправки'):assignment.localState==='queued'?t('В очереди'):assignment.state==='finished'?t('Завершено'):assignment.startsAt>Date.now()?t('Запланировано'):t('В работе')}}</span><span class="task-members"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4"/></svg>{{assignment.isOwner?t('Владелец'):assignment.memberRole==='curator'?t('Куратор'):assignment.memberRole==='viewer'?t('Наблюдатель'):assignment.memberRole==='contributor'?t('Исполнитель'):t('Роль не подтверждена')}}</span><span v-if="assignmentTeamName(assignment)" class="task-team">{{assignmentTeamName(assignment)}}</span></span></button><button type="button" class="task-more" :aria-label="t('Действия: ')+(assignment.data?.title||assignment.id)" aria-haspopup="dialog" @click="openAssignmentMenu(assignment.id,$event.currentTarget)">•••</button></div>
 <p class="task-description">{{assignment.data?.instructions}}</p>
 <div class="task-dates">
-  <div><small>Начало</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
-  <div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?'По автоудалению':'Окончание'}}</small><strong>{{dateText(effectiveEnd(assignment))}}</strong></div>
-  <div><small>Длительность</small><strong>{{duration(assignment)}}</strong></div>
+  <div><small>{{ t('Начало') }}</small><strong>{{dateText(assignment.startsAt)}}</strong></div>
+  <div><small>{{assignment.endsAt===null&&effectiveEnd(assignment)!==null?t('По автоудалению'):t('Окончание')}}</small><strong>{{dateText(effectiveEnd(assignment))}}</strong></div>
+  <div><small>{{ t('Длительность') }}</small><strong>{{duration(assignment)}}</strong></div>
 </div>
-<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Файлы: {{dateText(assignment.filesAccessUntil)}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>Задание: {{dateText(assignment.assignmentAccessUntil)}}</span></div>
-<div class="media-summary"><strong>Материалы</strong><b v-if="progressPercentage(assignment)!==null">{{progressPercentage(assignment)}}%</b></div>
-<div class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/><rect x="9" y="2" width="6" height="13" rx="3"/></template></svg><span class="media-name">{{media.label}}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="media.label" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
-<template v-if="progressPercentage(assignment)!==null"><div class="task-total"><span>Выполнено по целям</span><strong>{{visibleMedia(assignment).filter(m=>m.goal!==null).reduce((n,m)=>n+Math.min(m.count??0,m.goal!),0)}} <span>/ {{visibleMedia(assignment).reduce((n,m)=>n+(m.goal??0),0)}}</span></strong></div><div class="task-track"><i :style="{width:progressPercentage(assignment)+'%'}"></i></div></template>
+<div v-if="assignment.filesAccessUntil||assignment.assignmentAccessUntil" class="task-expiry"><span v-if="assignment.filesAccessUntil" class="expiry-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ t('Файлы:') }} {{dateText(assignment.filesAccessUntil)}}</span><span v-if="assignment.assignmentAccessUntil" class="expiry-chip danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>{{ t('Задание:') }} {{dateText(assignment.assignmentAccessUntil)}}</span></div>
+<div class="media-summary"><strong>{{ t('Материалы') }}</strong><b v-if="progressPercentage(assignment)!==null">{{progressPercentage(assignment)}}%</b></div>
+<div v-if="listMode==='expanded'" class="media-list" data-testid="assignment-media-summary"><div v-for="media in visibleMedia(assignment)" :key="media.kind" class="media-item" :data-testid="'assignment-media-'+media.kind"><div class="media-head"><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="media.kind==='photo'"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></template><template v-else-if="media.kind==='video'"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></template><template v-else><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/><rect x="9" y="2" width="6" height="13" rx="3"/></template></svg><span class="media-name">{{ t(media.label) }}</span><strong class="media-value">{{media.count??'—'}}<em v-if="media.goal!==null"> / {{media.goal}}</em></strong></div><div v-if="media.goal!==null&&media.count!==null" class="media-mini-track" role="progressbar" :aria-label="t(media.label)" :aria-valuenow="Math.min(media.count,media.goal)" :aria-valuemax="media.goal"><i :style="{width:Math.min(100,media.count/media.goal*100)+'%'}"></i></div></div></div>
+<template v-if="progressPercentage(assignment)!==null"><div class="task-total"><span>{{ t('Выполнено по целям') }}</span><strong>{{visibleMedia(assignment).filter(m=>m.goal!==null).reduce((n,m)=>n+Math.min(m.count??0,m.goal!),0)}} <span>/ {{visibleMedia(assignment).reduce((n,m)=>n+(m.goal??0),0)}}</span></strong></div><div class="task-track" role="progressbar" :aria-label="t('Общий прогресс')" :aria-valuenow="progressPercentage(assignment)??undefined" aria-valuemin="0" aria-valuemax="100"><i :style="{width:progressPercentage(assignment)+'%'}"></i></div></template>
 <div v-if="canOpenCamera(assignment)||canOpenBrowser(assignment)" class="task-actions">
   <RouterLink v-if="canOpenCamera(assignment)" class="primary" :to="{path:'/camera',query:{assignmentId:assignment.id}}" :data-testid="'assignment-capture-'+assignment.id">
     <template v-if="assignment.allowedMedia.length===1&&assignment.allowedMedia[0]==='audio'">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>Записать
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>{{ t('Записать') }}
     </template>
     <template v-else>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg>Снимать
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="4"/></svg>{{ t('Снимать') }}
     </template>
   </RouterLink>
   <RouterLink v-if="canOpenBrowser(assignment)" :to="{path:'/browser',query:{assignmentId:assignment.id}}" :data-testid="'assignment-browser-'+assignment.id">
@@ -1048,86 +1230,93 @@ onUnmounted(cleanPreview)
   </RouterLink>
 </div>
 </article>
-<div v-if="!visible.length" class="empty-state">Задания не найдены</div>
+<div v-if="!visible.length" class="empty-state">{{ t('Задания не найдены') }}</div>
 </div>
-<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Настройки заданий"><div class="dialog-heading"><strong>Настройки заданий</strong><button type="button" aria-label="Закрыть" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">Сортировка<select v-model="sortDraft" id="sort-select"><option value="created">Дата создания</option><option disabled>Дата изменения</option><option value="files">Количество материалов</option><option value="deadline">Дата завершения</option></select></label><button type="button" @click="applySorting">Применить</button><button type="button" :disabled="busy||syncing" @click="synchronize">Синхронизировать</button><p v-if="monthlyUsage" class="dialog-note">Заданий за месяц: {{monthlyUsage.used}} / {{monthlyUsage.limit??'без ограничений'}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
+<div v-if="settingsOpen" class="dialog-overlay" @keydown.esc.stop="settingsOpen=false" @click.self="settingsOpen=false"><section class="dialog-sheet" data-assignment-sheet="settings" tabindex="-1" role="dialog" aria-modal="true" :aria-label="t('Настройки заданий')" @keydown="onDialogKeydown"><div class="dialog-heading"><strong>{{ t('Настройки заданий') }}</strong><button type="button" :aria-label="t('Закрыть')" @click="settingsOpen=false">✕</button></div><div class="dialog-content"><label class="dialog-select">{{ t('Вид списка') }}<select v-model="listMode" data-testid="assignment-list-mode"><option value="compact">{{ t('Компактный') }}</option><option value="expanded">{{ t('Расширенный') }}</option></select></label><label class="dialog-select">{{ t('Сортировка') }}<select v-model="sorting" id="sort-select"><option value="created">{{ t('Дата создания') }}</option><option value="files">{{ t('Количество материалов') }}</option><option value="deadline">{{ t('Дата завершения') }}</option></select></label><p v-if="monthlyUsage" class="dialog-note">{{ t('Заданий за месяц:') }} {{monthlyUsage.used}} / {{monthlyUsage.limit??t('без ограничений')}} · {{assignmentMonthlyPlanLabel(monthlyUsage.planId)}}</p></div></section></div>
 <div v-if="selected&&menuOpen" class="dialog-overlay" @click.self="choose('')" @keydown.esc.stop="choose('')">
-  <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Действия с заданием'">
-    <div class="dialog-heading"><strong>{{selected.data?.title||'Задание'}}</strong><button type="button" aria-label="Закрыть" @click="choose('')">✕</button></div>
+  <section class="dialog-sheet" data-assignment-sheet="menu" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Действия с заданием')" @keydown="onDialogKeydown">
+    <div class="dialog-heading"><strong>{{selected.data?.title||t('Задание')}}</strong><button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button></div>
     <div class="dialog-content">
-      <button type="button" @click="menuOpen=false">Открыть задание</button>
-      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">Редактировать</RouterLink>
-      <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">Дублировать</button>
-      <button v-if="selected.isOwner" type="button" :disabled="busy" @click="changeState(selected.state==='finished'?'resume':'finish')">{{selected.state==='finished'?'Возобновить':'Завершить'}}</button>
+      <RouterLink v-if="canOpenCamera(selected)" :to="{path:'/camera',query:{assignmentId:selected.id}}" data-testid="assignment-menu-capture">{{ t('Снимать') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Снимать') }}</button>
+      <RouterLink v-if="assignmentFilesAvailable(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}" data-testid="assignment-menu-files">{{ t('Смотреть файлы') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Смотреть файлы') }}</button>
+      <RouterLink v-if="selected.isOwner&&selected.state==='active'&&!['queued','retry','conflict'].includes(selected.localState??'')&&!pendingStateChange" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="edit-assignment-from-menu">{{ t('Редактировать') }}</RouterLink>
+      <button v-else type="button" disabled>{{ t('Редактировать') }}</button>
+      <button type="button" data-testid="assignment-menu-archive" :disabled="!canChangeSelectedState()" @click="archiveFromMenu">{{selected.state==='finished'?t('Возобновить'):t('В архив')}}</button>
+      <button class="assignment-menu-details" type="button" @click="menuOpen=false">{{ t('Открыть задание') }}</button>
+      <p v-if="pendingStateChange" role="status" class="dialog-note">{{ t('Изменение состояния ожидает подтверждения сервера.') }}</p>
+      <p v-if="error" role="alert" class="dialog-note">{{ t(error) }}</p>
     </div>
   </section>
 </div>
 <div v-if="selected&&!workOpen&&!menuOpen" class="dialog-overlay" @keydown.esc.stop="choose('')" @click.self="choose('')">
-  <section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="selected.data?.title||'Задание'">
+  <section class="dialog-sheet" data-assignment-sheet="detail" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Задание')" @keydown="onDialogKeydown">
     <div class="dialog-heading">
-      <strong>{{selected.data?.title||'Задание'}}</strong>
-      <button type="button" aria-label="Закрыть" @click="choose('')">✕</button>
+      <strong>{{selected.data?.title||t('Задание')}}</strong>
+      <button type="button" :aria-label="t('Закрыть')" @click="choose('')">✕</button>
     </div>
     <div class="dialog-content">
       <div class="dialog-note">
         <strong>{{selected.data?.title}}</strong>
         <p>{{selected.data?.instructions}}</p>
-        <div class="dialog-rule">Начало: {{dateText(selected.startsAt)}} · Завершение: {{dateText(effectiveEnd(selected))}}</div>
-        <div v-if="selected.filesAccessUntil" class="dialog-rule">Закрытие доступа к файлам: {{dateText(selected.filesAccessUntil)}}</div>
-        <div v-if="selected.assignmentAccessUntil" class="dialog-rule">Закрытие доступа к заданию: {{dateText(selected.assignmentAccessUntil)}}</div>
-        <div v-for="media in visibleMedia(selected)" :key="media.kind" class="dialog-rule">{{media.label}}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div>
+        <div class="dialog-rule">{{ t('Начало:') }} {{dateText(selected.startsAt)}} · {{ t('Завершение:') }} {{dateText(effectiveEnd(selected))}}</div>
+        <div v-if="selected.filesAccessUntil" class="dialog-rule">{{ t('Закрытие доступа к файлам:') }} {{dateText(selected.filesAccessUntil)}}</div>
+        <div v-if="selected.assignmentAccessUntil" class="dialog-rule">{{ t('Закрытие доступа к заданию:') }} {{dateText(selected.assignmentAccessUntil)}}</div>
+        <div v-for="media in visibleMedia(selected)" :key="media.kind" class="dialog-rule">{{ t(media.label) }}: {{media.count??'—'}}{{media.goal===null?'':' / '+media.goal}}</div>
       </div>
-      <RouterLink v-if="canOpenBrowser(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}">Открыть Browser</RouterLink>
-      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">Редактировать задание</RouterLink>
-      <button type="button" @click="workOpen=true">Участники и материалы</button>
+      <RouterLink v-if="canOpenBrowser(selected)" :to="{path:'/browser',query:{assignmentId:selected.id}}">{{ t('Открыть Browser') }}</RouterLink>
+      <RouterLink v-if="selected.isOwner" :to="{name:'assignment-edit',params:{assignmentId:selected.id}}" data-testid="open-fieldwork-editor">{{ t('Редактировать задание') }}</RouterLink>
+      <button type="button" @click="workOpen=true">{{ t('Участники и материалы') }}</button>
+      <button v-if="selected.isOwner&&selected.data" type="button" :disabled="busy" @click="duplicateAssignment">{{ t('Дублировать') }}</button>
     </div>
   </section>
 </div>
 <template v-if="activeSession">
-      <div v-if="selected&&workOpen" class="dialog-overlay"><section class="dialog-sheet"><div class="dialog-content assignment-detail">
+      <div v-if="selected&&workOpen" class="dialog-overlay" @keydown.esc.stop="choose('')"><section class="dialog-sheet" data-assignment-sheet="work" tabindex="-1" role="dialog" aria-modal="true" :aria-label="selected.data?.title||t('Участники и материалы')" @keydown="onDialogKeydown"><div class="dialog-content assignment-detail">
         <div class="assignment-detail-title">
-          <h2>{{ selected.data?.title||'Зашифрованное задание' }}</h2>
-          <button type="button" @click="choose('')">Закрыть</button>
+          <h2>{{ selected.data?.title||t('Зашифрованное задание') }}</h2>
+          <button type="button" @click="choose('')">{{ t('Закрыть') }}</button>
         </div>
-        <p v-if="selected.state==='active'&&selected.localState!=='queued'">
-          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">Снимать по заданию</RouterLink>
+        <p v-if="canOpenCamera(selected)">
+          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Снимать по заданию') }}</RouterLink>
         </p>
         <p v-if="selected.data" class="muted">{{ selected.data.instructions }}</p>
         <div v-if="selected.data&&selected.data.version!==1" class="assignment-private-media-instructions"
           data-testid="assignment-private-media-instructions">
           <p v-if="selected.data.photoInstructions" class="muted">
-            <strong>Инструкции для фото:</strong> {{ selected.data.photoInstructions }}
+            <strong>{{ t('Инструкции для фото:') }}</strong> {{ selected.data.photoInstructions }}
           </p>
           <p v-if="selected.allowedMedia.includes('video')&&selected.data.videoInstructions"
-            class="muted"><strong>Инструкции для видео:</strong> {{ selected.data.videoInstructions }}</p>
+            class="muted"><strong>{{ t('Инструкции для видео:') }}</strong> {{ selected.data.videoInstructions }}</p>
           <p v-if="selected.allowedMedia.includes('audio')&&selected.data.audioInstructions"
-            class="muted"><strong>Инструкции для аудио:</strong> {{ selected.data.audioInstructions }}</p>
+            class="muted"><strong>{{ t('Инструкции для аудио:') }}</strong> {{ selected.data.audioInstructions }}</p>
         </div>
         <p><code>{{ selected.id }}</code></p>
-        <p class="muted">Разрешённые типы: {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?'Без цели по фото':'Фото: цель '+selected.goal }} · {{ selected.isOwner?'Владелец':'Исполнитель' }}</p>
-        <p class="muted">Цели для прогресса: Видео — {{ selected.videoGoal??'не задана' }}, Аудио — {{ selected.audioGoal??'не задана' }}. Цели не ограничивают отправку файлов.</p>
+        <p class="muted">{{ t('Разрешённые типы:') }} {{ selected.allowedMedia.join(', ') }} · {{ selected.goal===null?t('Без цели по фото'):t('Фото: цель ')+selected.goal }} · {{ selected.isOwner?t('Владелец'):selected.memberRole==='curator'?t('Куратор'):selected.memberRole==='viewer'?t('Наблюдатель'):selected.memberRole==='contributor'?t('Исполнитель'):t('Роль не подтверждена') }}</p>
+        <p class="muted">{{ t('Цели для прогресса: Видео —') }} {{ selected.videoGoal??t('не задана') }}, {{ t('Аудио —') }} {{ selected.audioGoal??t('не задана') }}. {{ t('Цели не ограничивают отправку файлов.') }}</p>
         <p class="muted">
-          Подписанные требования: категория {{ selected.requirements.requiredCategory?'обязательна':'необязательна' }};
+          Подписанные требования: категория {{ selected.requirements.requiredCategory?t('обязательна'):t('необязательна') }};
           описание минимум {{ selected.requirements.descriptionMinLength }} символов;
-          GPS {{ selected.requirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.requirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-if="selected.allowedMedia.includes('video')" class="muted" data-testid="assignment-video-requirements">
-          Видео: категория {{ selected.videoRequirements.requiredCategory?'обязательна':'необязательна' }},
+          Видео: категория {{ selected.videoRequirements.requiredCategory?t('обязательна'):t('необязательна') }},
           описание минимум {{ selected.videoRequirements.descriptionMinLength }} символов,
-          GPS {{ selected.videoRequirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.videoRequirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-if="selected.allowedMedia.includes('audio')" class="muted" data-testid="assignment-audio-requirements">
-          Аудио: категория {{ selected.audioRequirements.requiredCategory?'обязательна':'необязательна' }},
+          Аудио: категория {{ selected.audioRequirements.requiredCategory?t('обязательна'):t('необязательна') }},
           описание минимум {{ selected.audioRequirements.descriptionMinLength }} символов,
-          GPS {{ selected.audioRequirements.requiredGps?'обязателен':'необязателен' }}.
+          GPS {{ selected.audioRequirements.requiredGps?t('обязателен'):t('необязателен') }}.
         </p>
         <p v-for="item in [
           {name:'Фото',allowed:selected.allowedMedia.includes('photo'),rules:selected.photoAdvanced},
           {name:'Видео',allowed:selected.allowedMedia.includes('video'),rules:selected.videoAdvanced},
           {name:'Аудио',allowed:selected.allowedMedia.includes('audio'),rules:selected.audioAdvanced},
         ]" :key="item.name" v-show="item.allowed" class="muted">
-          {{ item.name }} — допустимые категории: {{ item.rules.allowedCategories.join(', ')||'любые' }};
-          обязательные теги: {{ item.rules.requiredTags.join(', ')||'нет' }}.
+          {{ item.name }} — допустимые категории: {{ item.rules.allowedCategories.join(', ')||t('любые') }};
+          обязательные теги: {{ item.rules.requiredTags.join(', ')||t('нет') }}.
         </p>
         <p v-if="selected.confirmedPhotos!==null" class="muted">
           Подтверждено сервером: Фото {{ selected.confirmedPhotos }}
@@ -1148,38 +1337,40 @@ onUnmounted(cleanPreview)
         <template v-if="selected.isOwner">
           <div class="assignment-toolbar">
             <RouterLink :to="{name:'assignment-edit',params:{assignmentId:selected.id}}"
-              class="fieldwork-editor-link" data-testid="open-fieldwork-editor">Редактировать задание</RouterLink>
-            <span class="muted">Версия состояния: {{ selected.revision }}</span>
-            <span class="muted">Версия правил: {{ selected.policyRevision }}</span>
+              class="fieldwork-editor-link" data-testid="open-fieldwork-editor">{{ t('Редактировать задание') }}</RouterLink>
+            <span class="muted">{{ t('Версия состояния:') }} {{ selected.revision }}</span>
+            <span class="muted">{{ t('Версия правил:') }} {{ selected.policyRevision }}</span>
             <button v-if="selected.state==='active'" type="button"
               :disabled="busy||selected.localState==='queued'||pendingStateChange"
-              @click="changeState('finish')">Завершить задание</button>
+              @click="changeState('finish')">{{ t('Завершить задание') }}</button>
             <button v-else-if="selected.state==='finished'" type="button"
               :disabled="busy||pendingStateChange||(selected.blockAfterEnd&&selected.endsAt!==null&&selected.endsAt<=Date.now())"
-              @click="changeState('resume')">Возобновить задание</button>
+              @click="changeState('resume')">{{ t('Возобновить задание') }}</button>
           </div>
-          <p v-if="pendingStateChange" class="muted" role="status">Подписанное изменение состояния или правил ожидает подтверждения сервера.</p>
+          <p v-if="pendingStateChange" class="muted" role="status">{{ t('Подписанное изменение состояния или правил ожидает подтверждения сервера.') }}</p>
           <div v-if="selected.state==='active'" class="dialog-note"
             @input="ownerFormTouched=true" @change="ownerFormTouched=true">
-            <h3>Подписанные правила съёмки</h3>
-            <label for="assignment-edited-goal">Цель по фото (пусто — без цели)</label>
-            <input id="assignment-edited-goal" v-model="editedGoal" type="number" min="1" max="9999" placeholder="Без цели">
+            <h3>{{ t('Подписанные правила съёмки') }}</h3>
+            <label class="checkline"><input id="assignment-allow-photo" v-model="editedAllowPhoto" type="checkbox">{{ t('Фото') }}</label>
+            <template v-if="editedAllowPhoto">
+            <label for="assignment-edited-goal">{{ t('Цель по фото (пусто — без цели)') }}</label>
+            <input id="assignment-edited-goal" v-model="editedGoal" type="number" min="1" max="9999" :placeholder="t('Без цели')">
             <label class="checkline">
               <input id="assignment-category-required" v-model="editedRequiredCategory" type="checkbox">
               Категория обязательна
             </label>
-            <label for="assignment-description-min">Описание: минимум символов (0 — необязательно)</label>
+            <label for="assignment-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
             <input id="assignment-description-min" v-model="editedDescriptionMin"
               type="number" min="0" max="4000">
             <label class="checkline">
               <input id="assignment-gps-required" v-model="editedRequiredGps" type="checkbox">
               GPS обязателен
             </label>
-            <label for="assignment-photo-allowed">Фото · допустимые категории (через запятую; пусто — любые)</label>
+            <label for="assignment-photo-allowed">{{ t('Фото · допустимые категории (через запятую; пусто — любые)') }}</label>
             <textarea id="assignment-photo-allowed" v-model="editedPhotoAllowed" rows="2" maxlength="1500"/>
-            <label for="assignment-photo-required-tags">Фото · обязательные теги (через запятую; пусто — нет)</label>
+            <label for="assignment-photo-required-tags">{{ t('Фото · обязательные теги (через запятую; пусто — нет)') }}</label>
             <textarea id="assignment-photo-required-tags" v-model="editedPhotoTags" rows="2" maxlength="600"/>
-            <p class="muted">Дополнительные типы — отдельное добровольное расширение подписанной политики. Ранее созданные задания разрешают только фото.</p>
+            </template>
             <label class="checkline">
               <input id="assignment-allow-video" v-model="editedAllowVideo" type="checkbox">
               Разрешить видео (E2EE)
@@ -1188,143 +1379,150 @@ onUnmounted(cleanPreview)
               <input id="assignment-allow-audio" v-model="editedAllowAudio" type="checkbox">
               Разрешить аудио (E2EE)
             </label>
-            <label v-if="editedAllowVideo" for="assignment-video-goal">Цель по видео (1–999, пусто — без цели)</label>
+            <label v-if="editedAllowVideo" for="assignment-video-goal">{{ t('Цель по видео (1–999, пусто — без цели)') }}</label>
             <input v-if="editedAllowVideo" id="assignment-video-goal" v-model="editedVideoGoal"
-              type="number" min="1" max="999" step="1" placeholder="Без цели">
-            <label v-if="editedAllowAudio" for="assignment-audio-goal">Цель по аудио (1–999, пусто — без цели)</label>
+              type="number" min="1" max="999" step="1" :placeholder="t('Без цели')">
+            <label v-if="editedAllowAudio" for="assignment-audio-goal">{{ t('Цель по аудио (1–999, пусто — без цели)') }}</label>
             <input v-if="editedAllowAudio" id="assignment-audio-goal" v-model="editedAudioGoal"
-              type="number" min="1" max="999" step="1" placeholder="Без цели">
+              type="number" min="1" max="999" step="1" :placeholder="t('Без цели')">
             <div v-if="editedAllowVideo" class="dialog-note">
-              <h4>Обязательные приватные поля видео</h4>
+              <h4>{{ t('Обязательные приватные поля видео') }}</h4>
               <label class="checkline"><input id="assignment-video-required-category"
-                v-model="editedVideoReqCategory" type="checkbox">Категория обязательна</label>
-              <label for="assignment-video-description-min">Описание: минимум символов (0 — необязательно)</label>
+                v-model="editedVideoReqCategory" type="checkbox">{{ t('Категория обязательна') }}</label>
+              <label for="assignment-video-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
               <input id="assignment-video-description-min" v-model="editedVideoReqDescription"
                 type="number" min="0" max="4000" step="1">
               <label class="checkline"><input id="assignment-video-required-gps"
-                v-model="editedVideoReqGps" type="checkbox">GPS обязателен</label>
-              <label for="assignment-video-allowed">Допустимые категории видео (через запятую)</label>
+                v-model="editedVideoReqGps" type="checkbox">{{ t('GPS обязателен') }}</label>
+              <label for="assignment-video-allowed">{{ t('Допустимые категории видео (через запятую)') }}</label>
               <textarea id="assignment-video-allowed" v-model="editedVideoAllowed" rows="2" maxlength="1500"/>
-              <label for="assignment-video-required-tags">Обязательные теги видео (через запятую)</label>
+              <label for="assignment-video-required-tags">{{ t('Обязательные теги видео (через запятую)') }}</label>
               <textarea id="assignment-video-required-tags" v-model="editedVideoTags" rows="2" maxlength="600"/>
             </div>
             <div v-if="editedAllowAudio" class="dialog-note">
-              <h4>Обязательные приватные поля аудио</h4>
+              <h4>{{ t('Обязательные приватные поля аудио') }}</h4>
               <label class="checkline"><input id="assignment-audio-required-category"
-                v-model="editedAudioReqCategory" type="checkbox">Категория обязательна</label>
-              <label for="assignment-audio-description-min">Описание: минимум символов (0 — необязательно)</label>
+                v-model="editedAudioReqCategory" type="checkbox">{{ t('Категория обязательна') }}</label>
+              <label for="assignment-audio-description-min">{{ t('Описание: минимум символов (0 — необязательно)') }}</label>
               <input id="assignment-audio-description-min" v-model="editedAudioReqDescription"
                 type="number" min="0" max="4000" step="1">
               <label class="checkline"><input id="assignment-audio-required-gps"
-                v-model="editedAudioReqGps" type="checkbox">GPS обязателен</label>
-              <label for="assignment-audio-allowed">Допустимые категории аудио (через запятую)</label>
+                v-model="editedAudioReqGps" type="checkbox">{{ t('GPS обязателен') }}</label>
+              <label for="assignment-audio-allowed">{{ t('Допустимые категории аудио (через запятую)') }}</label>
               <textarea id="assignment-audio-allowed" v-model="editedAudioAllowed" rows="2" maxlength="1500"/>
-              <label for="assignment-audio-required-tags">Обязательные теги аудио (через запятую)</label>
+              <label for="assignment-audio-required-tags">{{ t('Обязательные теги аудио (через запятую)') }}</label>
               <textarea id="assignment-audio-required-tags" v-model="editedAudioTags" rows="2" maxlength="600"/>
             </div>
-            <p class="muted">Цели — только для подсчёта подтверждённого прогресса. При отключении типа его цель и требования сбрасываются в следующей подписанной версии.</p>
+            <p class="muted">{{ t('Цели — только для подсчёта подтверждённого прогресса. При отключении типа его цель и требования сбрасываются в следующей подписанной версии.') }}</p>
             <button type="button"
               :disabled="busy||selected.localState==='queued'||pendingStateChange"
-              @click="changeGoal">Подписать новые правила</button>
-            <p class="muted">Допустимые категории и обязательные названия тегов — открытая часть подписанной политики и видны серверу. Фактически выбранная категория, применённые теги, описание и GPS шифруются на устройстве. Это проверка клиента, а не независимое подтверждение происхождения файла или GPS.</p>
+              @click="changeGoal">{{ t('Подписать новые правила') }}</button>
+            <p class="muted">{{ t('Допустимые категории и обязательные названия тегов — открытая часть подписанной политики и видны серверу. Фактически выбранная категория, применённые теги, описание и GPS шифруются на устройстве. Это проверка клиента, а не независимое подтверждение происхождения файла или GPS.') }}</p>
           </div>
-          <p v-if="pendingPolicyChange" class="muted">Новая версия правил находится в локальной очереди. Старые снимки сохраняют исходную подписанную политику.</p>
-          <p class="muted">Завершение прекращает новые отправки в задание и съёмку после закрытия, но не удаляет личные фотографии участников и выданные ранее разрешения.</p>
-          <h3>Участники</h3>
-          <label for="assignment-recipient-id">ID аккаунта исполнителя</label>
-          <input id="assignment-recipient-id" v-model="recipientId" autocomplete="off" spellcheck="false" placeholder="UUID аккаунта">
-          <button type="button" :disabled="busy||!recipientId" @click="inspectRecipient">Проверить ключ исполнителя</button>
+          <p v-if="pendingPolicyChange" class="muted">{{ t('Новая версия правил находится в локальной очереди. Старые снимки сохраняют исходную подписанную политику.') }}</p>
+          <p class="muted">{{ t('Завершение прекращает новые отправки в задание и съёмку после закрытия, но не удаляет личные фотографии участников и выданные ранее разрешения.') }}</p>
+          <h3>{{ t('Участники') }}</h3>
+          <label for="assignment-recipient-id">{{ t('ID аккаунта исполнителя') }}</label>
+          <input id="assignment-recipient-id" v-model="recipientId" autocomplete="off" spellcheck="false" :placeholder="t('UUID аккаунта')">
+          <button type="button" :disabled="busy||!recipientId" @click="inspectRecipient">{{ t('Проверить ключ исполнителя') }}</button>
           <div v-if="ownerCheck" id="assignment-contributor-key-verification" class="fingerprint-panel">
-            <strong>Отпечаток исполнителя</strong>
+            <strong>{{ t('Отпечаток исполнителя') }}</strong>
             <code>{{ ownerCheck.fingerprint }}</code>
             <template v-if="!ownerCheck.confirmed">
-              <p class="muted">Сверьте отпечаток через независимый канал. Подпись из серверного каталога не заменяет независимую проверку.</p>
-              <label class="checkline"><input v-model="checkAgreed" type="checkbox"> Я сверил отпечаток исполнителя</label>
-              <button type="button" :disabled="busy||!checkAgreed" @click="approveRecipient">Подтвердить исполнителя</button>
+              <p class="muted">{{ t('Сверьте отпечаток через независимый канал. Подпись из серверного каталога не заменяет независимую проверку.') }}</p>
+              <label class="checkline"><input v-model="checkAgreed" type="checkbox"> {{ t('Я сверил отпечаток исполнителя') }}</label>
+              <button type="button" :disabled="busy||!checkAgreed" @click="approveRecipient">{{ t('Подтвердить исполнителя') }}</button>
             </template>
-            <p v-else class="toast">Ключ подтверждён</p>
+            <p v-else class="toast">{{ t('Ключ подтверждён') }}</p>
           </div>
-          <button v-if="ownerCheck?.confirmed" type="button" :disabled="busy||selected.localState==='queued'" @click="invite">Пригласить исполнителя</button>
-          <h3>Подтверждённые материалы</h3>
-          <button type="button" :disabled="busy" @click="loadSubmissions">Обновить материалы</button>
-          <p v-if="!submissions.length&&!mediaSubmissions.length" class="muted">Нет подтверждённых отправок или доступа по E2EE grant.</p>
+          <button v-if="ownerCheck?.confirmed" type="button" :disabled="busy||selected.localState==='queued'" @click="invite">{{ t('Пригласить исполнителя') }}</button>
+          <h3>{{ t('Подтверждённые материалы') }}</h3>
+          <button type="button" :disabled="busy" @click="loadSubmissions">{{ t('Обновить материалы') }}</button>
+          <p v-if="!submissions.length&&!mediaSubmissions.length" class="muted">{{ t('Нет подтверждённых отправок или доступа по E2EE grant.') }}</p>
           <div v-for="entry in submissions" :key="entry.submissionId" class="photo-row">
             <div>
-              <strong>{{ entry.photoId.slice(0,8) }}</strong>
-              <small>{{ verifiedPhotoReceipts[entry.submissionId]?'Подпись отправки проверена':'Подпись отправки не проверена' }}</small>
-              <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <strong>{{ assignmentFileName(selected.id,entry.assignmentFileNumber,'.jpg')||entry.photoId.slice(0,8) }}</strong>
+              <small>{{ verifiedPhotoReceipts[entry.submissionId]?t('Подпись отправки проверена'):t('Подпись отправки не проверена') }}</small>
+              <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
             </div>
-            <button v-if="!verifiedPhotoReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">Сверить ключ автора</button>
-            <button type="button" :disabled="busy" @click="openSubmission(entry.photoGrantId)">Просмотр</button>
+            <button v-if="!verifiedPhotoReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
+            <button type="button" :disabled="busy" @click="openSubmission(entry.photoGrantId)">{{ t('Просмотр') }}</button>
           </div>
           <button v-if="photoNextCursor" type="button"
             :disabled="busy||loadingMorePhotos" @click="loadMorePhotoSubmissions">
-            {{ loadingMorePhotos?'Загрузка фотографий…':'Загрузить ещё фотографии' }}
+            {{ loadingMorePhotos?t('Загрузка фотографий…'):t('Загрузить ещё фотографии') }}
           </button>
           <div v-for="entry in mediaSubmissions" :key="entry.submissionId" class="photo-row" data-testid="assignment-media-submission">
             <div>
-              <strong>{{ entry.mediaType==='video'?'Видео':entry.mediaType==='photo'?'Фото P2':'Аудио' }} · {{ entry.mediaId.slice(0,8) }}</strong>
-              <small>{{ entry.capturedInAssignment?'Заявлена запись по заданию (не доказательство камеры)':'Личный файл · передан вручную' }}</small>
-              <small>{{ verifiedMediaReceipts[entry.submissionId]?'Подпись согласия исполнителя проверена':'Подпись согласия исполнителя не проверена' }}</small>
-              <small>Автор: {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <strong>{{ entry.mediaType==='video'?t('Видео'):entry.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ assignmentFileName(selected.id,entry.assignmentFileNumber)||entry.mediaId.slice(0,8) }}</strong>
+              <small>{{ entry.capturedInAssignment?t('Заявлена запись по заданию (не доказательство камеры)'):t('Личный файл · передан вручную') }}</small>
+              <small>{{ verifiedMediaReceipts[entry.submissionId]?t('Подпись согласия исполнителя проверена'):t('Подпись согласия исполнителя не проверена') }}</small>
+              <small>{{ t('Автор:') }} {{ entry.contributorAccountId.slice(0,8) }}</small>
+              <small v-for="review in ownerReportReviews[entry.submissionId]||[]" :key="review.grantId" data-testid="owner-report-review">{{review.reviewerAccountId.slice(0,8)}} · {{t(review.previewOnly?'Превью 80×80':'Оригинал')}} · {{t(review.decision==='approved'?'Принято куратором':'На доработку')}}</small>
+              <small v-if="ownerReportReviews[entry.submissionId]?.length===0">{{t('Нет действующих решений куратора')}}</small>
             </div>
-            <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">Сверить ключ автора</button>
-            <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">Открыть медиа задания</button>
+            <button v-if="verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="loadReportReviews(entry)" data-testid="owner-report-reviews">{{t('Решения кураторов')}}</button>
+            <button v-if="!verifiedMediaReceipts[entry.submissionId]" type="button" :disabled="busy" @click="inspectContributorReceipt(entry.contributorAccountId)">{{ t('Сверить ключ автора') }}</button>
+            <button type="button" :disabled="busy" @click="openMediaSubmission(entry.mediaGrantId)">{{ t('Открыть медиа задания') }}</button>
           </div>
           <button v-if="mediaNextCursor" type="button"
             :disabled="busy||loadingMoreMedia" @click="loadMoreMediaSubmissions">
-            {{ loadingMoreMedia?'Загрузка материалов…':'Загрузить ещё материалы' }}
+            {{ loadingMoreMedia?t('Загрузка материалов…'):t('Загрузить ещё материалы') }}
           </button>
         </template>
 
-        <template v-else>
-          <h3>Исполнитель</h3>
+        <template v-else-if="selected.memberRole==='contributor'">
+          <h3>{{ t('Исполнитель') }}</h3>
           <button v-if="invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')"
             type="button" :disabled="busy" @click="inspectOwner(invites.find(i=>i.assignmentId===selected?.id&&i.state==='accepted')!)">
             Проверить ключ владельца
           </button>
-          <h3>Файлы · мои снимки</h3>
-          <p class="muted">Перед передачей проверяются подпись правил, принадлежность фото заданию и обязательные поля. Подписанный E2EE grant даст владельцу задания возможность расшифровать и фото, и метаданные (включая описание и GPS, если указаны). Сервер их не видит. Для личного снимка потребуется отдельное подтверждение.</p>
+          <h3>{{ t('Файлы · мои снимки') }}</h3>
+          <p class="muted">{{ t('Перед передачей проверяются подпись правил, принадлежность фото заданию и обязательные поля. Подписанный E2EE grant даст владельцу задания возможность расшифровать и фото, и метаданные (включая описание и GPS, если указаны). Сервер их не видит. Для личного снимка потребуется отдельное подтверждение.') }}</p>
           <div v-for="photo in eligiblePhotos" :key="photo.key" class="photo-row">
             <div><strong>{{ photo.photoId.slice(0,8) }}</strong>
-              <small>{{ photo.capture?'Снято для этого задания':'Личный снимок · отдельная передача' }}</small>
+              <small>{{ photo.capture?t('Снято для этого задания'):t('Личный снимок · отдельная передача') }}</small>
               <small>{{ photo.state }}</small>
             </div>
-            <button type="button" :disabled="busy||!contributorCheck?.confirmed" @click="submit(photo)">Отправить в задание</button>
+            <button type="button" :disabled="busy||!contributorCheck?.confirmed" @click="submit(photo)">{{ t('Отправить в задание') }}</button>
           </div>
-          <p v-if="!eligiblePhotos.length" class="muted">Для этого задания нет подходящих синхронизированных фотографий.</p>
+          <p v-if="!eligiblePhotos.length" class="muted">{{ t('Для этого задания нет подходящих синхронизированных фотографий.') }}</p>
           <template v-if="selected.allowedMedia.length">
-            <h3>Файлы P2 · фото, видео и аудио из Browser</h3>
-            <p class="muted">Понадобится зашифрованный файл разрешённого типа. До E2EE-передачи проверяются подписанные требования задания к категории, описанию, GPS и тегам; фактические приватные значения серверу недоступны. Импортированное фото P2 считается личным файлом, отправленным участником; прямой JPEG из камеры получает отдельную подпись съёмки. Ни одна подпись не доказывает аппаратное происхождение или точность GPS.</p>
+            <h3>{{ t('Файлы P2 · фото, видео и аудио из Browser') }}</h3>
+            <p class="muted">{{ t('Понадобится зашифрованный файл разрешённого типа. До E2EE-передачи проверяются подписанные требования задания к категории, описанию, GPS и тегам; фактические приватные значения серверу недоступны. Импортированное фото P2 считается личным файлом, отправленным участником; прямой JPEG из камеры получает отдельную подпись съёмки. Ни одна подпись не доказывает аппаратное происхождение или точность GPS.') }}</p>
+            <label v-if="eligibleMedia.some(file=>confirmedReport(file.mediaId))">{{t('ID подтверждённого куратора')}}<input v-model="curatorAccount" autocomplete="off" data-testid="report-curator-account"></label>
             <div v-for="file in eligibleMedia" :key="file.key" class="photo-row">
-              <div><strong>{{ file.mediaType==='video'?'Видео':file.mediaType==='photo'?'Фото P2':'Аудио' }} · {{ file.mediaId.slice(0,8) }}</strong>
-                <small>{{ file.capture?'Снято по заданию · подписано':'Личный медиафайл · требуется согласие' }}</small>
-                <small>{{ file.state }} · {{ file.plainBytes.toLocaleString('ru-RU') }} байт</small>
+              <div><strong>{{ file.mediaType==='video'?t('Видео'):file.mediaType==='photo'?t('Фото P2'):t('Аудио') }} · {{ file.mediaId.slice(0,8) }}</strong>
+                <small>{{ file.capture?t('Снято по заданию · подписано'):t('Личный медиафайл · требуется согласие') }}</small>
+                <small>{{ file.state }} · {{ file.plainBytes.toLocaleString(displayedLanguage) }} {{ t('байт') }}</small>
               </div>
               <button type="button" :disabled="busy||!contributorCheck?.confirmed"
-                @click="submitMedia(file)">Отправить медиа в задание</button>
+                @click="submitMedia(file)">{{ t('Отправить медиа в задание') }}</button>
+              <button v-if="confirmedReport(file.mediaId)" type="button" :disabled="busy||!curatorAccount.trim()||selected.viewMode!=='full'||!selected.allowShare" @click="shareReportWithCurator(file)" :data-testid="'share-report-curator-'+file.mediaId">{{t('Передать отчёт куратору')}}</button>
+              <button v-if="confirmedReport(file.mediaId)" type="button" :disabled="busy||!curatorAccount.trim()||selected.viewMode==='none'||!selected.allowShare" @click="shareReportWithCurator(file,true)" :data-testid="'share-report-preview-curator-'+file.mediaId">{{t('Передать превью куратору')}}</button>
             </div>
-            <p v-if="!eligibleMedia.length" class="muted">Нет синхронизированных файлов разрешённого типа.</p>
-            <RouterLink to="/browser">Импортировать фото, видео или аудио</RouterLink>
-            <p><RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">Снять фото P2 или записать видео/аудио по заданию</RouterLink></p>
+            <p v-if="!eligibleMedia.length" class="muted">{{ t('Нет синхронизированных файлов разрешённого типа.') }}</p>
+            <RouterLink v-if="selected.allowImport" to="/browser">{{ t('Импортировать фото, видео или аудио') }}</RouterLink>
+            <p v-else class="muted">{{ t('Импорт запрещён правилами задания.') }}</p>
+            <p><RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Снять фото P2 или записать видео/аудио по заданию') }}</RouterLink></p>
           </template>
-          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">Камера задания</RouterLink>
+          <RouterLink :to="{path:'/camera',query:{assignmentId:selected.id}}">{{ t('Камера задания') }}</RouterLink>
         </template>
       </div></section></div>
 
       <div v-if="invites.some(i=>i.state==='pending')" class="dialog-note">
-        <h2>Приглашения</h2>
+        <h2>{{ t('Приглашения') }}</h2>
         <div v-for="invitation in invites.filter(i=>i.state==='pending')" :key="invitation.inviteId" class="assignment-invite">
-          <div><strong>Задание {{ invitation.assignmentId.slice(0,8) }}</strong>
-            <p class="muted">От {{ invitation.ownerAccountId.slice(0,8) }} · до {{ new Date(invitation.expiresAt).toLocaleString() }}</p>
+          <div><strong>{{ t('Задание') }} {{ invitation.assignmentId.slice(0,8) }}</strong>
+            <p class="muted">{{ t('От') }} {{ invitation.ownerAccountId.slice(0,8) }} · {{ t(invitation.role==='curator'?'Куратор':invitation.role==='viewer'?'Наблюдатель':invitation.role==='contributor'?'Исполнитель':'Роль не подтверждена') }} · {{ t('до') }} {{ new Date(invitation.expiresAt).toLocaleString(displayedLanguage) }}</p>
           </div>
-          <button type="button" :disabled="busy" @click="inspectOwner(invitation)">Ключ владельца</button>
-          <button type="button" :disabled="busy||contributorCheck?.accountId!==invitation.ownerAccountId||!contributorCheck.confirmed" @click="accept(invitation)">Принять задание</button>
+          <button type="button" :disabled="busy" @click="inspectOwner(invitation)">{{ t('Ключ владельца') }}</button>
+          <button type="button" :disabled="busy||contributorCheck?.accountId!==invitation.ownerAccountId||!contributorCheck.confirmed" @click="accept(invitation)">{{ t('Принять задание') }}</button>
         </div>
       </div>
       <div v-if="removalNotices.length||cachedRemovalNotices.length||removalNoticesError"
         class="dialog-note" data-testid="assignment-removal-notices">
-        <h2>История участия</h2>
+        <h2>{{ t('История участия') }}</h2>
         <p v-if="removalNoticesError" class="error-text" role="alert">
           Не удалось получить подписанные уведомления: {{ removalNoticesError }}
         </p>
@@ -1332,15 +1530,15 @@ onUnmounted(cleanPreview)
           class="assignment-invite" :data-testid="'assignment-removal-'+row.notice.inviteId">
           <template v-if="row.verified">
             <div>
-              <strong>Исключён владельцем</strong>
-              <p class="muted">Задание {{ row.notice.assignmentId.slice(0,8) }}
+              <strong>{{ t('Исключён владельцем') }}</strong>
+              <p class="muted">{{ t('Задание') }} {{ row.notice.assignmentId.slice(0,8) }}
                 · Подпись владельца проверена на этом устройстве</p>
             </div>
           </template>
           <template v-else>
             <div>
-              <strong>Непроверенное уведомление об участии</strong>
-              <p class="muted">Подпись не подтверждена. Нельзя доверять статусу или считать это новым разрешением.</p>
+              <strong>{{ t('Непроверенное уведомление об участии') }}</strong>
+              <p class="muted">{{ t('Подпись не подтверждена. Нельзя доверять статусу или считать это новым разрешением.') }}</p>
             </div>
             <button type="button" :disabled="busy" @click="inspectOwner(row.notice)">
               Сверить ключ владельца
@@ -1352,59 +1550,59 @@ onUnmounted(cleanPreview)
           :data-testid="'assignment-offline-removal-'+row.proof.inviteId">
           <template v-if="row.verified">
             <div>
-              <strong>Исключён владельцем</strong>
-              <p class="muted">Задание {{ row.proof.assignmentId.slice(0,8) }}
+              <strong>{{ t('Исключён владельцем') }}</strong>
+              <p class="muted">{{ t('Задание') }} {{ row.proof.assignmentId.slice(0,8) }}
                 · Подпись исключения повторно проверена по ранее подтверждённому ключу владельца.
                 Это сохранённая история, не новое подтверждение от сервера.</p>
             </div>
           </template>
           <template v-else>
             <div>
-              <strong>Сохранённое уведомление пока не проверено</strong>
+              <strong>{{ t('Сохранённое уведомление пока не проверено') }}</strong>
               <p class="muted">Нет подтверждённого локального ключа или подпись не совпала.
                 Для актуального статуса потребуется защищённое подключение.</p>
             </div>
           </template>
         </div>
-        <p class="muted">Исключение закрывает будущий доступ по разрешениям задания. Уже расшифрованные офлайн-копии нельзя дистанционно отозвать.</p>
+        <p class="muted">{{ t('Исключение закрывает будущий доступ по разрешениям задания. Уже расшифрованные офлайн-копии нельзя дистанционно отозвать.') }}</p>
       </div>
 
       <div v-if="contributorCheck" class="foundation-card fingerprint-panel">
-        <strong>Отпечаток владельца задания</strong>
+        <strong>{{ t('Отпечаток владельца задания') }}</strong>
         <code>{{ contributorCheck.fingerprint }}</code>
         <template v-if="!contributorCheck.confirmed">
-          <p class="muted">Сверьте непосредственно с владельцем вне приложения.</p>
-          <label class="checkline"><input v-model="incomingAgreed" type="checkbox"> Я сверил отпечаток владельца</label>
-          <button type="button" :disabled="busy||!incomingAgreed" @click="approveOwner">Подтвердить владельца</button>
+          <p class="muted">{{ t('Сверьте непосредственно с владельцем вне приложения.') }}</p>
+          <label class="checkline"><input v-model="incomingAgreed" type="checkbox"> {{ t('Я сверил отпечаток владельца') }}</label>
+          <button type="button" :disabled="busy||!incomingAgreed" @click="approveOwner">{{ t('Подтвердить владельца') }}</button>
         </template>
-        <p v-else class="toast">Владелец подтверждён</p>
+        <p v-else class="toast">{{ t('Владелец подтверждён') }}</p>
       </div>
 
       <div v-if="selectedOperations.length" class="dialog-note">
-        <h2>Состояние операций</h2>
+        <h2>{{ t('Состояние операций') }}</h2>
         <div v-for="op in selectedOperations" :key="op.id" class="photo-row">
-          <div><strong>{{ op.kind }}</strong><small>{{ op.state }} · {{ new Date(op.createdAt).toLocaleString() }}</small></div>
+          <div><strong>{{ op.kind }}</strong><small>{{ op.state }} · {{ new Date(op.createdAt).toLocaleString(displayedLanguage) }}</small></div>
           <small v-if="op.lastError" class="error-text">{{ op.lastError }}</small>
         </div>
       </div>
 
       <div v-if="previewUrl" class="dialog-note">
-        <h2>Расшифровано на устройстве</h2>
+        <h2>{{ t('Расшифровано на устройстве') }}</h2>
         <img v-if="previewMime.startsWith('image/')" :src="previewUrl" class="decrypted-preview" alt="Полученная зашифрованная фотография">
         <video v-else-if="previewMime.startsWith('video/')" :src="previewUrl" class="decrypted-preview" controls playsinline preload="metadata"/>
         <audio v-else-if="previewMime.startsWith('audio/')" :src="previewUrl" controls preload="metadata"/>
         <div v-if="previewPrivate" class="muted" data-testid="assignment-decrypted-private-metadata">
-          <p v-if="previewPrivate.category">Категория: {{ previewPrivate.category }}</p>
-          <p v-if="previewPrivate.description">Описание: {{ previewPrivate.description }}</p>
-          <p v-if="previewPrivate.tags?.length">Теги: {{ previewPrivate.tags.join(', ') }}</p>
+          <p v-if="previewPrivate.category">{{ t('Категория:') }} {{ previewPrivate.category }}</p>
+          <p v-if="previewPrivate.description">{{ t('Описание:') }} {{ previewPrivate.description }}</p>
+          <p v-if="previewPrivate.tags?.length">{{ t('Теги:') }} {{ previewPrivate.tags.join(', ') }}</p>
           <p v-if="previewPrivate.gps">GPS: {{ formatGPS(previewPrivate.gps) }}</p>
-          <small>Приватные поля расшифрованы на устройстве по отдельному E2EE-разрешению.</small>
+          <small>{{ t('Приватные поля расшифрованы на устройстве по отдельному E2EE-разрешению.') }}</small>
         </div>
-        <button type="button" @click="cleanPreview">Закрыть</button>
+        <button type="button" @click="cleanPreview">{{ t('Закрыть') }}</button>
       </div>
 
-      <p v-if="notice" role="status" class="toast">{{ notice }}</p>
-      <p v-if="error" role="alert" class="error-text">{{ error }}</p>
+      <p v-if="notice" role="status" class="toast">{{ t(notice) }}</p>
+      <p v-if="error" role="alert" class="error-text">{{ t(error) }}</p>
     </template>
   </section>
 </template>

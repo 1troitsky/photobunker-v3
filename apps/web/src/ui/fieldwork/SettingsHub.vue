@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from './ui-language'
 import {computed,ref,watch} from 'vue'
 import {RouterLink} from 'vue-router'
 import {activeSession} from '../../features/identity/application/session'
@@ -8,7 +9,7 @@ import SettingsIcon from './SettingsIcon.vue'
 
 const profile=ref(blankProfile())
 const handle=computed(()=>profile.value.username?'@'+profile.value.username:'')
-const name=computed(()=>profile.value.name||handle.value||'Мой аккаунт')
+const name=computed(()=>profile.value.name||handle.value||t('Мой аккаунт'))
 
 watch(activeSession,async (session,_,onCleanup)=>{
   let stale=false
@@ -24,9 +25,9 @@ watch(activeSession,async (session,_,onCleanup)=>{
 
 <template>
   <section class="settings-content" data-testid="fieldwork-settings" aria-labelledby="settings-main-title">
-    <div class="page-heading"><h1 id="settings-main-title">Настройки</h1></div>
+    <div class="page-heading"><h1 id="settings-main-title">{{ t('Настройки') }}</h1></div>
     <RouterLink class="account-overview" to="/settings/profile"
-      data-testid="settings-own-profile" aria-label="Открыть свою карточку профиля">
+      data-testid="settings-own-profile" :aria-label="t('Открыть свою карточку профиля')">
       <span class="person-avatar" aria-hidden="true">{{(profile.name||profile.username||'Я').slice(0,1).toUpperCase()}}</span>
       <span class="account-copy">
         <strong>{{name}}</strong>
@@ -38,12 +39,12 @@ watch(activeSession,async (session,_,onCleanup)=>{
     <div class="settings-grid">
       <section v-for="group in settingsGroups" :key="group.id" class="settings-group"
         :aria-labelledby="'settings-group-'+group.id">
-        <h2 class="group-title" :id="'settings-group-'+group.id">{{group.title}}</h2>
+        <h2 class="group-title" :id="'settings-group-'+group.id">{{t(group.title)}}</h2>
         <div class="settings-list">
           <RouterLink v-for="entry in group.entries" :key="entry.id" :to="entry.to"
             class="settings-row" :data-testid="'settings-nav-'+entry.id">
             <span class="row-icon"><SettingsIcon :name="entry.icon"/></span>
-            <span class="row-copy"><strong>{{entry.label}}</strong><small>{{entry.description}}</small></span>
+            <span class="row-copy"><strong>{{t(entry.label)}}</strong><small>{{t(entry.description)}}</small></span>
             <span class="row-chevron"><SettingsIcon name="chevron"/></span>
           </RouterLink>
         </div>

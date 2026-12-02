@@ -83,13 +83,13 @@ final class AssignmentContract
      */
     public static function policyAmendment(array $d,string $owner,string $assignment):void
     {
-        abort_unless(in_array($d['version'],[1,2,3,4,5,6],true)
+        abort_unless(in_array($d['version'],[1,2,3,4,5,6,7,8,9,10,11,12],true)
             &&$d['assignmentId']===$assignment
             &&$d['ownerAccountId']===$owner
             &&is_int($d['fromPolicyRevision'])
             &&$d['fromPolicyRevision']>=1&&$d['fromPolicyRevision']<1001
             &&$d['toPolicyRevision']===$d['fromPolicyRevision']+1
-            &&self::allowedMedia($d['allowedMedia'],$d['version']>=3),422);
+            &&self::allowedMedia($d['allowedMedia'],$d['version']>=3,$d['version']>=6),422);
         foreach(['assignmentId','ownerAccountId','operationId'] as $key)
             self::uuid($d,$key);
         foreach(['rootPolicyHash','previousPolicyHash'] as $key){
@@ -107,6 +107,10 @@ final class AssignmentContract
                 &&is_int($d['descriptionMinLength'])
                 &&$d['descriptionMinLength']>=0
                 &&$d['descriptionMinLength']<=4000,422);
+        }
+        if(!in_array('photo',$d['allowedMedia'],true)){
+            abort_unless($d['photoGoal']===null && $d['requiredCategory']===false
+                &&$d['descriptionMinLength']===0 && $d['requiredGps']===false,422);
         }
         if($d['version']>=4){
             // Target counts are progress indicators, never upload ceilings.
@@ -138,7 +142,14 @@ final class AssignmentContract
                 }
             }
         }
-        if($d['version']===6){
+        if($d['version']>=7)abort_unless(is_bool($d['allowImport']??null),422);
+        if($d['version']>=8)abort_unless(is_bool($d['numberFiles']??null),422);
+        if($d['version']>=9)abort_unless(is_bool($d['allowEdit']??null),422);
+        if($d['version']===12)abort_unless(is_bool($d['allowShare']??null),422);
+        if($d['version']>=11)abort_unless(in_array($d['viewMode']??null,['none','preview','full'],true),422);
+        if($d['version']>=10)abort_unless(is_bool($d['replaceOriginal']??null)
+            &&(!$d['replaceOriginal']||($d['allowEdit']&&in_array('photo',$d['allowedMedia'],true))),422);
+        if($d['version']>=6){
             $empty=['allowedCategories'=>[],'requiredTags'=>[]];
             foreach(['photo'=>'photoAdvanced','video'=>'videoAdvanced',
                 'audio'=>'audioAdvanced'] as $kind=>$field){
@@ -197,14 +208,15 @@ final class AssignmentContract
         self::envelope($d['privateEnvelope']);
     }
 
-    public static function allowedMedia(mixed $value,bool $extended):bool
+    public static function allowedMedia(mixed $value,bool $extended,bool $independent=false):bool
     {
         if(!is_array($value)||!array_is_list($value))return false;
         if(!$extended)return $value===['photo'];
-        return in_array($value,[
-            ['photo'],['photo','video'],['photo','audio'],
-            ['photo','video','audio'],
-        ],true);
+        $sets=[['photo'],['photo','video'],['photo','audio'],['photo','video','audio']];
+        // V6 explicitly signs all per-kind restrictions. Earlier versions
+        // retain their original photo-first semantics.
+        if($independent)$sets=array_merge($sets,[['video'],['audio'],['video','audio']]);
+        return in_array($value,$sets,true);
     }
 
     public static function mediaSubmission(array $d,string $contributor,
@@ -263,7 +275,7 @@ final class AssignmentContract
     public static function invite(array $d,string $owner,string $assignment):void
     {
         abort_unless($d['version']===1&&$d['ownerAccountId']===$owner
-          &&$d['assignmentId']===$assignment&&$d['role']==='contributor',422);
+          &&$d['assignmentId']===$assignment&&in_array($d['role'],['contributor','viewer','curator'],true),422);
         foreach(['inviteId','assignmentId','ownerAccountId','recipientAccountId'] as $key)
             self::uuid($d,$key);
         abort_unless($owner!==$d['recipientAccountId'],422);
@@ -281,11 +293,12 @@ final class AssignmentContract
 
     public static function acceptance(array $d,string $recipient,string $assignment,string $invite):void
     {
-        abort_unless($d['version']===1&&$d['action']==='accept'
+        abort_unless(in_array($d['version'],[1,2],true)&&$d['action']==='accept'
           &&$d['assignmentId']===$assignment&&$d['inviteId']===$invite
           &&$d['recipientAccountId']===$recipient,422);
         foreach(['assignmentId','inviteId','operationId','recipientAccountId'] as $key)
             self::uuid($d,$key);
+        if($d['version']===2)abort_unless(is_string($d['inviteContractHash']??null)&&preg_match('/^[a-f0-9]{64}$/D',$d['inviteContractHash'])===1,422);
     }
 
     /** Owner-signed revocation of the invitation's current live authority. */

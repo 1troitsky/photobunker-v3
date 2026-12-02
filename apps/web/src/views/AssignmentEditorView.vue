@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {t} from '../ui/fieldwork/ui-language'
+import {assignmentEditorShellActions,clearAssignmentEditorShellActions} from '../features/assignments/application/assignment-shell-actions'
+import {displayedLanguage} from '../ui/fieldwork/visual-preferences'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
+import type {AssignmentEditDraft} from '../ui/fieldwork/dock-tab-memory'
 import { onBeforeRouteLeave, useRoute,useRouter } from 'vue-router'
 import { activeSession } from '../features/identity/application/session'
+import {sameSessionDevice} from '../features/identity/application/session-device'
 import {
-  flushAssignmentOutbox, listAssignmentOperations,
-  getCachedAssignmentForEdit, getServerAssignmentForEdit,
-  queueAssignmentInvitation, queueAssignmentMemberRemoval, queueAssignmentPolicyChange,
+  flushAssignmentOutbox, listAssignmentOperations,assignmentOperationStatusVersion,
+  getCachedAssignmentForEdit, getServerAssignmentForEdit,ownerPhotoReplacementAvailable,ownerRetentionDeletionAvailable,
+  queueAssignmentInvitation, queueAssignmentMemberRemoval, changeAssignmentMemberRole, reinviteAssignmentMember, queueAssignmentPolicyChange,
   queueAssignmentPrivateTextChange,effectiveAssignmentEnvelope,
   queueAssignmentScheduleChange,signedAssignmentSchedule,
   queueAssignmentRetentionChange,signedAssignmentRetention,
   verifySignedAssignmentPolicy,listAssignmentParticipants,readPublicPolicyDraft,queuePublicPolicy,
 } from '../features/assignments/application/assignment-outbox'
-import type { AssignmentListing,AssignmentParticipant } from '../features/assignments/application/assignment-outbox'
+import type { AssignmentListing,AssignmentParticipant,AssignmentRole } from '../features/assignments/application/assignment-outbox'
 import { scheduleDraftFromListing,buildEditorSchedule } from '../features/assignments/application/schedule-editor'
 import type { ScheduleEditorDraft } from '../features/assignments/application/schedule-editor'
 import {retentionDraftFromListing,buildEditorRetention} from '../features/assignments/application/retention-editor'
@@ -19,12 +25,14 @@ import type {RetentionDraft} from '../features/assignments/application/retention
 import { blankEditorDraft,buildEditorPolicy,editorDraftFromListing } from '../features/assignments/application/assignment-editor-model'
 import type { EditorDraft } from '../features/assignments/application/assignment-editor-model'
 import { openOwnerAssignment, upgradePrivateAssignment } from '../features/assignments/infrastructure/assignment-crypto'
-import type { PrivateAssignment, PrivateAssignmentV2, PrivateAssignmentV3 } from '../features/assignments/infrastructure/assignment-crypto'
+import type { PrivateAssignment, PrivateAssignmentV2, PrivateAssignmentV3, PrivateAssignmentV4 } from '../features/assignments/infrastructure/assignment-crypto'
 import { confirmPeer, inspectPeer } from '../features/sharing/key-directory'
 import { listConfirmedContacts } from '../features/people/application/contact-book'
 import type { ConfirmedContact } from '../features/people/application/contact-book'
 import {excludeLocallyBlockedContacts,listLocallyBlockedPeers} from '../features/people/application/contact-blocklist'
 import {listOwnerTeamRoster} from '../features/people/application/team-invitations'
+import AssignmentCameraPresetPicker from '../features/assignments/ui/AssignmentCameraPresetPicker.vue'
+import type {AssignmentCameraPreset} from '../features/assignments/domain/assignment-camera-preset'
 import AssignmentTeamPicker from '../features/assignments/ui/AssignmentTeamPicker.vue'
 import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSummary.vue'
 import {defaultAssignmentPublicPolicy,ZERO_POLICY_HASH} from '../features/media/application/public-card-policy'
@@ -40,15 +48,32 @@ const tabs:ReadonlyArray<{id:Tab;label:string}>=[
 ]
 const router=useRouter()
 const route=useRoute()
+async function openCameraSettings():Promise<void>{
+  const target=router.resolve({path:'/camera',query:{settings:'1'}})
+  const end=dockTabMemory.beginSwitch(route,target)
+  try{await router.push(target.fullPath)}finally{end()}
+}
 const assignmentId=computed(()=>String(route.params.assignmentId??''))
+const tabLease=dockTabMemory.lease()
+const suspended=dockTabMemory.take(tabLease,'assignmentEdit')
+let suspendedEdit=suspended&&suspended.route===route.fullPath&&suspended.assignmentId===assignmentId.value?suspended:undefined
+const restoringDraft=ref(!!suspendedEdit)
 function requestedTab():Tab{return route.query.tab==='rules'?'rules':'main'}
-const activeTab=ref<Tab>(requestedTab())
+const activeTab=ref<Tab>(suspendedEdit?'main':requestedTab())
 const draft=reactive<EditorDraft>(blankEditorDraft())
+const replacementAvailable=ref(false),retentionDeletionAvailable=ref(false)
+watch(activeSession,async(session,_,cleanup)=>{
+  let canceled=false;cleanup(()=>{canceled=true})
+  replacementAvailable.value=false;retentionDeletionAvailable.value=false
+  if(!session?.online)return
+  try{const [value,deletion]=await Promise.all([ownerPhotoReplacementAvailable(),ownerRetentionDeletionAvailable()]);if(!canceled){replacementAvailable.value=value;retentionDeletionAvailable.value=deletion}}catch{/* disabled until checked */}
+},{immediate:true})
+watch([()=>draft.allowEdit,()=>draft.photo],([allowed,photo])=>{if(!allowed||!photo)draft.replaceOriginal=false})
 const scheduleDraft=reactive<ScheduleEditorDraft>({
   startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
 })
 const retentionDraft=reactive<RetentionDraft>({
-  filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+  filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
 })
 const publicPolicy=ref(defaultAssignmentPublicPolicy())
 const previewBaseline=ref('')
@@ -66,10 +91,15 @@ const videoInstructions=ref('')
 const audioInstructions=ref('')
 const teamId=ref<string|null>(null)
 const teamInEnvelope=ref(false)
+const presetInEnvelope=ref(false)
+const cameraPreset=ref<AssignmentCameraPreset|null>(null)
 const loadState=ref<'loading'|'offline'|'fresh'|'missing'>('loading')
 const busy=ref(false)
 const pending=ref(false)
 const pendingSaveIds=ref<string[]>([])
+const partialSave=ref(false)
+let syncing=false
+let refreshAfterSave=false
 const error=ref('')
 const notice=ref('')
 const baseline=ref('')
@@ -86,17 +116,19 @@ const rosterError=ref('')
 const confirmedContacts=ref<ConfirmedContact[]>([])
 const contactsLoading=ref(false)
 const contactsError=ref('')
-const peerId=ref('')
+const peerId=ref(''),inviteRole=ref<'contributor'|'viewer'|'curator'>('contributor')
 const peerFingerprint=ref('')
 const peerConfirmed=ref(false)
 const peerAgreed=ref(false)
 let run=0
-function privateForm():PrivateAssignmentV2|PrivateAssignmentV3{
+function privateForm():PrivateAssignmentV2|PrivateAssignmentV3|PrivateAssignmentV4{
   const data={
     title:title.value.trim(),instructions:instructions.value,
     photoInstructions:photoInstructions.value,videoInstructions:videoInstructions.value,
     audioInstructions:audioInstructions.value,
   }
+  if(cameraPreset.value||presetInEnvelope.value)
+    return {version:4,...data,teamId:teamId.value,cameraPreset:cameraPreset.value?{...cameraPreset.value}:null}
   return teamId.value||teamInEnvelope.value
     ?{version:3,...data,teamId:teamId.value}
     :{version:2,...data}
@@ -107,8 +139,10 @@ function applyPrivate(value:PrivateAssignment):void{
   photoInstructions.value=next.photoInstructions
   videoInstructions.value=next.videoInstructions
   audioInstructions.value=next.audioInstructions
-  teamInEnvelope.value=next.version===3
-  teamId.value=next.version===3?next.teamId:null
+  teamInEnvelope.value=next.version===3||next.version===4
+  teamId.value=next.version===3||next.version===4?next.teamId:null
+  presetInEnvelope.value=next.version===4
+  cameraPreset.value=next.version===4?next.cameraPreset:null
   baselineText.value=JSON.stringify(privateForm())
 }
 function clearPrivate():void{
@@ -116,23 +150,28 @@ function clearPrivate():void{
   videoInstructions.value='';audioInstructions.value=''
   teamInEnvelope.value=false
   teamId.value=null
+  presetInEnvelope.value=false;cameraPreset.value=null
 }
 const dirtyPreview=computed(()=>!!previewBaseline.value
   &&JSON.stringify(publicPolicy.value)!==previewBaseline.value)
 const previewEditable=computed(()=>editable.value&&!!previewBaseline.value
   &&!previewLoading.value&&!previewPending.value)
-const dirtyPolicy=computed(()=>!!baseline.value&&JSON.stringify(draft)!==baseline.value)
+const dirtyPolicy=computed(()=>!!baseline.value&&(JSON.stringify(draft)!==baseline.value
+  ||categoriesEnabled.value!==!!draft.photoCategories.trim()
+  ||tagsEnabled.value!==!!draft.photoTags.trim()))
 const dirtyText=computed(()=>!!baselineText.value&&JSON.stringify(privateForm())!==baselineText.value)
 const dirtySchedule=computed(()=>!!baselineSchedule.value
-  &&JSON.stringify(scheduleDraft)!==baselineSchedule.value)
+  &&(JSON.stringify(scheduleDraft)!==baselineSchedule.value
+    ||hasFinish.value!==!!scheduleDraft.endsAt))
 const dirtyRetention=computed(()=>!!baselineRetention.value
   &&JSON.stringify(retentionDraft)!==baselineRetention.value)
 const dirty=computed(()=>dirtyPolicy.value||dirtyText.value
   ||dirtySchedule.value||dirtyRetention.value)
 const owner=computed(()=>!!activeSession.value&&listing.value?.ownerAccountId===activeSession.value.accountId)
 const editable=computed(()=>owner.value&&listing.value?.state==='active'
-  &&!pending.value&&!busy.value)
+  &&!pending.value&&!busy.value&&!restoringDraft.value)
 const editorStatus=computed(()=>{
+  if(restoringDraft.value)return 'Проверяем актуальность сохранённого черновика…'
   if(!listing.value){
     return loadState.value==='loading'?'Загружаем сохранённое задание…'
       :'Задание недоступно. Проверьте аккаунт и обновите.'
@@ -142,8 +181,7 @@ const editorStatus=computed(()=>{
   return ''
 })
 function sameIdentity(a:typeof activeSession.value,b:typeof activeSession.value):boolean{
-  return !!a&&!!b&&a.accountId===b.accountId&&a.deviceId===b.deviceId
-    &&a.pkg.accountSpki===b.pkg.accountSpki&&a.pkg.revision===b.pkg.revision
+  return sameSessionDevice(a,b)
 }
 function fail(e:unknown):string{return e instanceof Error?e.message:'assignment.editor_error'}
 function resetPreview():void{
@@ -217,7 +255,7 @@ function applySchedule(row:AssignmentListing):void{
 function applyRetention(row:AssignmentListing):void{
   const values=retentionDraftFromListing(row)
   Object.assign(retentionDraft,values)
-  baselineRetention.value=JSON.stringify(values)
+  baselineRetention.value=JSON.stringify(retentionDraft)
   baselineRetentionRevision.value=row.retentionRevision??1
 }
 async function fromRow(row:AssignmentListing,session:NonNullable<typeof activeSession.value>,
@@ -234,9 +272,15 @@ async function fromRow(row:AssignmentListing,session:NonNullable<typeof activeSe
     const saved=pendingSaveIds.value.map(id=>operations.find(op=>op.id===id))
     if(saved.every(op=>op?.state==='sent')){
       pendingSaveIds.value=[]
-      baseline.value='';baselineText.value='';baselineSchedule.value='';baselineRetention.value=''
+      if(partialSave.value){
+        notice.value='Часть независимых изменений принята, остальные требуют сверки.'
+        partialSave.value=false
+      }else{
+        baseline.value='';baselineText.value='';baselineSchedule.value='';baselineRetention.value=''
+        notice.value='Изменение подписано и принято сервером.'
+      }
     }else if(saved.some(op=>op?.state==='conflict')){
-      pendingSaveIds.value=[]
+      pendingSaveIds.value=[];partialSave.value=false
       notice.value='Сервер отклонил часть правок. Перечитайте задание перед повторным сохранением.'
     }
   }
@@ -303,6 +347,48 @@ async function refreshRoster(
     rosterStatus.value='error';rosterError.value=fail(e)
   }
 }
+function captureDraft():AssignmentEditDraft{
+  return {route:route.fullPath,assignmentId:assignmentId.value,tab:activeTab.value,
+    policy:{...draft},schedule:{...scheduleDraft},retention:{...retentionDraft},
+    privateForm:{...privateForm(),title:title.value},publicPolicy:{...publicPolicy.value,fields:{...publicPolicy.value.fields}},
+    policyRevision:baselineRevision.value,privateRevision:baselinePrivateRevision.value,
+    scheduleRevision:baselineScheduleRevision.value,retentionRevision:baselineRetentionRevision.value,
+    previewBaseline:previewBaseline.value,previewRevision:previewRevision.value,previewHash:previewHash.value,
+    hasFinish:hasFinish.value,categoriesEnabled:categoriesEnabled.value,tagsEnabled:tagsEnabled.value,descriptionEnabled:descriptionEnabled.value,
+    scrollTop:dockScrollTop()}
+}
+async function restoreDraft(generation:number,session:typeof activeSession.value):Promise<void>{
+  const state=suspendedEdit
+  if(!state)return
+  const current=()=>run===generation&&sameIdentity(session,activeSession.value)&&dockTabMemory.valid(tabLease)&&route.fullPath===state.route
+  if(!current())return
+  if(state.previewBaseline)await loadPreview()
+  if(!current())return
+  suspendedEdit=undefined;restoringDraft.value=false
+  const matches=owner.value&&listing.value?.state==='active'&&!pending.value
+    &&baselineRevision.value===state.policyRevision&&baselinePrivateRevision.value===state.privateRevision
+    &&baselineScheduleRevision.value===state.scheduleRevision&&baselineRetentionRevision.value===state.retentionRevision
+    &&(!state.previewBaseline||(!previewPending.value&&previewBaseline.value===state.previewBaseline
+      &&previewRevision.value===state.previewRevision&&previewHash.value===state.previewHash))
+  if(!matches){
+    notice.value='Версия задания или правила доступа изменились. Несохранённый черновик не применён.'
+    activeTab.value=requestedTab()
+    return
+  }
+  Object.assign(draft,state.policy);Object.assign(scheduleDraft,state.schedule);Object.assign(retentionDraft,state.retention)
+  // applyPrivate establishes a baseline, so restore raw fields without changing
+  // the verified baseline used by the existing signed revision guards.
+  title.value=state.privateForm.title;instructions.value=state.privateForm.instructions
+  photoInstructions.value=state.privateForm.photoInstructions;videoInstructions.value=state.privateForm.videoInstructions
+  audioInstructions.value=state.privateForm.audioInstructions
+  teamInEnvelope.value=state.privateForm.version===3||state.privateForm.version===4;teamId.value=state.privateForm.version===3||state.privateForm.version===4?state.privateForm.teamId:null
+  presetInEnvelope.value=state.privateForm.version===4;cameraPreset.value=state.privateForm.version===4?state.privateForm.cameraPreset:null
+  hasFinish.value=state.hasFinish;categoriesEnabled.value=state.categoriesEnabled;tagsEnabled.value=state.tagsEnabled;descriptionEnabled.value=state.descriptionEnabled
+  if(state.previewBaseline)publicPolicy.value=state.publicPolicy
+  activeTab.value=state.tab
+  await nextTick()
+  if(current())restoreDockScroll(state.scrollTop)
+}
 async function refresh():Promise<void>{
   const generation=++run
   const session=activeSession.value
@@ -323,6 +409,7 @@ async function refresh():Promise<void>{
     rosterStatus.value='offline'
     if(cached&&activeTab.value==='rules')void loadPreview()
     if(!cached)loadState.value='missing'
+    await restoreDraft(generation,session)
     return
   }
   try{
@@ -331,6 +418,8 @@ async function refresh():Promise<void>{
     await fromRow(latest,session,generation)
     if(run===generation){
       loadState.value='fresh'
+      await restoreDraft(generation,session)
+      if(run!==generation)return
       if(activeTab.value==='rules')void loadPreview()
       if(activeTab.value==='people'){
         void refreshRoster(id,session,generation)
@@ -345,6 +434,11 @@ async function refresh():Promise<void>{
       }
       if(!listing.value)loadState.value='missing'
       error.value=fail(e)
+      // Keep the pending snapshot in this active editor for a retry when
+      // the server is temporarily unavailable; do not apply unverified edits.
+      if(suspendedEdit&&(fail(e)==='api.http_404'||fail(e)==='api.http_403')){
+        suspendedEdit=undefined;restoringDraft.value=false
+      }
     }
   }
 }
@@ -368,7 +462,7 @@ async function save():Promise<void>{
   if(!editable.value||!dirty.value||!listing.value)return
   const session=activeSession.value
   if(!session)return
-  busy.value=true;error.value='';notice.value=''
+  busy.value=true;error.value='';notice.value='';partialSave.value=false
   try{
     if(hasFinish.value&&!scheduleDraft.endsAt)throw Error('Укажите дату окончания')
     if(categoriesEnabled.value&&!draft.photoCategories.trim())throw Error('Укажите разрешённые категории')
@@ -378,7 +472,7 @@ async function save():Promise<void>{
       throw Error('Проверьте минимальную длину описания')
     // Online freshness: prevent a stale editor from silently overwriting
     // a newer, independently owner-signed policy revision.
-    if(session.online&&navigator.onLine){
+    if(activeSession.value?.online&&navigator.onLine){
       const fresh=await getServerAssignmentForEdit(assignmentId.value)
       if(fresh.policyRevision!==baselineRevision.value
         ||(fresh.privateRevision??1)!==baselinePrivateRevision.value
@@ -391,7 +485,10 @@ async function save():Promise<void>{
       ||(listing.value.retentionRevision??1)!==baselineRetentionRevision.value)
       throw Error('assignment.editor_revision_changed')
     if(!sameIdentity(session,activeSession.value))throw Error('identity.changed')
-    const policy=dirtyPolicy.value?buildEditorPolicy(draft,editorDraftFromListing(listing.value)):null
+    const oldPolicy=editorDraftFromListing(listing.value)
+    const policy=dirtyPolicy.value?buildEditorPolicy(draft,oldPolicy):null
+    if(policy?.replaceOriginal&&!oldPolicy.replaceOriginal&&activeSession.value?.online&&navigator.onLine
+      &&!replacementAvailable.value)throw Error('assignment.replacement_disabled')
     const text=dirtyText.value?privateForm():null
     // Validate all changed representations before persisting signed operations.
     const previousSchedule=signedAssignmentSchedule(listing.value)
@@ -403,6 +500,10 @@ async function save():Promise<void>{
       ?buildEditorRetention(retentionDraft,previousRetention,
         (schedule??previousSchedule).endsAt)
       :null
+    if(retention?.deleteOriginals&&(!previousRetention.deleteOriginals||retention.assignmentAccessUntil!==previousRetention.assignmentAccessUntil)){
+      if(!retentionDeletionAvailable.value)throw Error('assignment.retention_deletion_disabled')
+      if(!window.confirm(t('После указанного срока собственные файлы без зависимостей будут необратимо удалены. Продолжить?')))return
+    }
     const effectiveRetention=retention??previousRetention
     const desiredEnd=(schedule??previousSchedule).endsAt
     if(desiredEnd!==null
@@ -435,13 +536,13 @@ async function save():Promise<void>{
         ids.push(await queueAssignmentRetentionChange(assignmentId.value,retention))
     }catch(e){
       // Partial dual-event signing never becomes an invisible failure.
-      if(ids.length)pending.value=true
+      if(ids.length){pendingSaveIds.value=ids;pending.value=true;partialSave.value=true}
       throw e
     }
     pendingSaveIds.value=ids
     pending.value=ids.length>0
     notice.value='Подписанное изменение сохранено локально в зашифрованной очереди.'
-    if(session.online&&navigator.onLine){
+    if(activeSession.value?.online&&navigator.onLine){
       await flushAssignmentOutbox()
       if(!sameIdentity(session,activeSession.value))throw Error('identity.changed')
       const ops=await listAssignmentOperations()
@@ -524,7 +625,7 @@ async function invite():Promise<void>{
   if(!owner.value||!peerConfirmed.value||!listing.value)return
   busy.value=true;error.value=''
   try{
-    const id=await queueAssignmentInvitation(assignmentId.value,peerId.value)
+    const id=await queueAssignmentInvitation(assignmentId.value,peerId.value,inviteRole.value)
     notice.value='Подписанное приглашение в очереди: '+id.slice(0,8)
     if(activeSession.value?.online&&navigator.onLine){
       await flushAssignmentOutbox()
@@ -539,7 +640,7 @@ async function removeMember(person:AssignmentParticipant):Promise<void>{
     ||!['pending','accepted'].includes(person.state))return
   // Revocation immediately stops assignment grants; it does NOT delete the
   // contributor's personal files. Re-invitation requires a future protocol.
-  if(!window.confirm('Исключить исполнителя из задания? Доступ по разрешениям задания будет закрыт. Личные файлы не удаляются. Повторное приглашение пока недоступно.'))return
+  if(!window.confirm(t('Исключить исполнителя из задания? Доступ по разрешениям задания будет закрыт. Личные файлы не удаляются. Повторное приглашение пока недоступно.')))return
   busy.value=true;error.value='';notice.value=''
   const session=activeSession.value,generation=run
   try{
@@ -572,15 +673,24 @@ function keyTab(e:KeyboardEvent):void{
   const buttons=document.querySelectorAll<HTMLButtonElement>('.fieldwork-editor-tabs [role="tab"]')
   buttons[next]?.focus()
 }
-onBeforeRouteLeave(()=>{
+onBeforeRouteLeave((to,from)=>{
+  if(busy.value||previewLoading.value&&dirtyPreview.value)return false
+  if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    if(suspendedEdit)dockTabMemory.save(tabLease,'assignmentEdit',suspendedEdit)
+    else if(listing.value&&!pending.value)dockTabMemory.save(tabLease,'assignmentEdit',captureDraft())
+    return true
+  }
+  dockTabMemory.take(tabLease,'assignmentEdit')
+  if(suspendedEdit)return window.confirm(t('Отменить несохранённые изменения задания?'))
   if((dirty.value||dirtyPreview.value)&&!pending.value)
-    return window.confirm('Отменить несохранённые изменения задания?')
+    return window.confirm(t('Отменить несохранённые изменения задания?'))
 })
 watch(activeSession,(next,previous)=>{
   if(!sameIdentity(next,previous)){
     ++run
+    suspendedEdit=undefined;restoringDraft.value=false
     listing.value=null;clearPrivate()
-    pending.value=false;pendingSaveIds.value=[]
+    pending.value=false;pendingSaveIds.value=[];partialSave.value=false;refreshAfterSave=false
     baseline.value='';baselineRevision.value=null
     baselineText.value='';baselinePrivateRevision.value=null
   baselineSchedule.value='';baselineScheduleRevision.value=null
@@ -590,7 +700,7 @@ watch(activeSession,(next,previous)=>{
       startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
     })
     Object.assign(retentionDraft,{
-      filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+      filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
     })
     peerReset()
     resetPreview()
@@ -601,12 +711,14 @@ watch(activeSession,(next,previous)=>{
     // Session proof may complete AFTER editor's first offline render.
     // A same-identity offline→online transition must refresh live roster.
     // Never discard local edits merely because network auth recovered.
-    void syncEditor()
+    if(busy.value)refreshAfterSave=true
+    else void syncEditor()
   }
 })
 watch(assignmentId,()=>{
+  suspendedEdit=undefined;restoringDraft.value=false
   clearPrivate();listing.value=null
-  pending.value=false;pendingSaveIds.value=[]
+  pending.value=false;pendingSaveIds.value=[];partialSave.value=false;refreshAfterSave=false
   baseline.value='';baselineRevision.value=null
   baselineText.value='';baselinePrivateRevision.value=null
   baselineSchedule.value='';baselineScheduleRevision.value=null
@@ -616,7 +728,7 @@ watch(assignmentId,()=>{
     startsAt:'',endsAt:'',blockBeforeStart:true,blockAfterEnd:false,
   })
   Object.assign(retentionDraft,{
-    filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',
+    filesEnabled:false,filesDate:'',assignmentEnabled:false,assignmentDate:'',deleteOriginals:false,
   })
   peerReset()
   resetPreview()
@@ -625,16 +737,20 @@ watch(assignmentId,()=>{
   void refresh()
 })
 async function syncEditor():Promise<void>{
-  if(busy.value)return
+  if(busy.value||syncing)return
+  const session=activeSession.value,id=assignmentId.value
+  if(!session)return
+  syncing=true;refreshAfterSave=false
   try{
     await flushAssignmentOutbox()
-    await refresh()
-  }catch(e){error.value=fail(e)}
+    if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)await refresh()
+  }catch(e){if(sameIdentity(session,activeSession.value)&&assignmentId.value===id)error.value=fail(e)}
+  finally{syncing=false}
 }
 const retryPendingOnReconnect=()=>{
   if(!navigator.onLine||document.visibilityState==='hidden')return
   if(pending.value)void syncEditor()
-  if(activeTab.value==='rules'&&previewPending.value)void flushAssignmentOutbox().then(loadPreview)
+  if(previewPending.value)void flushAssignmentOutbox().then(loadPreview).catch(e=>{previewError.value=fail(e)})
 }
 onMounted(()=>{
   window.addEventListener('online',retryPendingOnReconnect)
@@ -652,7 +768,7 @@ watch(()=>scheduleDraft.endsAt,(value)=>{
   if(!value)scheduleDraft.blockAfterEnd=false
 })
 onUnmounted(()=>{
-  ++run;clearPrivate();confirmedContacts.value=[]
+  ++run;suspendedEdit=undefined;restoringDraft.value=false;clearPrivate();confirmedContacts.value=[]
   baseline.value='';baselineText.value=''
   baselineSchedule.value='';baselineRetention.value=''
   resetPreview()
@@ -661,6 +777,32 @@ onUnmounted(()=>{
 })
 
 const memberSheet=ref<AssignmentParticipant|null>(null),ownerSheet=ref(false)
+const replacementRole=ref<AssignmentRole>('contributor')
+const mayReinvite=computed(()=>!!memberSheet.value&&memberSheet.value.state==='removed'&&!memberSheet.value.reinvited&&!participants.value.some(p=>p.recipientAccountId===memberSheet.value?.recipientAccountId&&p.state!=='removed'))
+async function reinviteMember():Promise<void>{
+  const person=memberSheet.value,session=activeSession.value,generation=run
+  if(!person||!mayReinvite.value||!session?.online||!owner.value||busy.value||rosterStatus.value!=='ready')return
+  if(!window.confirm(t('Отправить новое приглашение? Старые разрешения на файлы задания не восстановятся.')))return
+  busy.value=true;error.value=''
+  try{await reinviteAssignmentMember(assignmentId.value,person,replacementRole.value);if(!sameIdentity(session,activeSession.value)||generation!==run)return
+    await refreshRoster();memberSheet.value=null;notice.value=t('Новое приглашение отправлено. Ожидается согласие участника.')
+  }catch(e){if(sameIdentity(session,activeSession.value)&&generation===run)error.value=fail(e)}
+  finally{if(sameIdentity(session,activeSession.value)&&generation===run)busy.value=false}
+}
+watch(memberSheet,person=>{if(person)replacementRole.value=person.role})
+async function updateMemberRole():Promise<void>{
+  const person=memberSheet.value,role=replacementRole.value,session=activeSession.value,generation=run
+  if(!person||!owner.value||!session?.online||busy.value||rosterStatus.value!=='ready'||person.role===role)return
+  if(!window.confirm(t('Сменить роль? Участнику потребуется повторно принять приглашение. Ранее выданные владельцем разрешения на файлы будут закрыты.')))return
+  busy.value=true;error.value='';notice.value=''
+  try{
+    await changeAssignmentMemberRole(assignmentId.value,person,role)
+    if(!sameIdentity(session,activeSession.value)||generation!==run)return
+    await refreshRoster();memberSheet.value=null
+    notice.value=t('Новая роль подписана. Ожидается согласие участника.')
+  }catch(e){if(sameIdentity(session,activeSession.value)&&generation===run)error.value=fail(e)}
+  finally{if(sameIdentity(session,activeSession.value)&&generation===run)busy.value=false}
+}
 const inviteSheet=ref(false)
 const teamContributors=ref<string[]>([])
 const contactSearch=ref('')
@@ -686,8 +828,8 @@ watch([inviteSheet,teamId],async ([open,id],_,onCleanup)=>{
     // The verified contact picker still works if the team roster is unavailable.
   }
 })
-const videoEnabled=computed(()=>draft.video),audioEnabled=computed(()=>draft.audio)
-const peopleCount=computed(()=>participants.value.length+1)
+const photoEnabled=computed(()=>draft.photo),videoEnabled=computed(()=>draft.video),audioEnabled=computed(()=>draft.audio)
+const peopleCount=computed(()=>participants.value.filter(p=>p.state!=='removed').length+1)
 const hasFinish=ref(false),categoriesEnabled=ref(false),tagsEnabled=ref(false),descriptionEnabled=ref(false)
 const filesEnabled=computed(()=>retentionDraft.filesEnabled),assignmentEnabled=computed(()=>retentionDraft.assignmentEnabled)
 const finishLabel=computed(()=>{
@@ -695,7 +837,7 @@ const finishLabel=computed(()=>{
     retentionDraft.filesEnabled?retentionDraft.filesDate:'',
     retentionDraft.assignmentEnabled?retentionDraft.assignmentDate:'',
   ].filter(Boolean).sort()[0]
-  return date?'Завершение: '+new Date(date).toLocaleString('ru-RU'):'Без срока окончания'
+  return date?t('Завершение: ')+new Date(date).toLocaleString(displayedLanguage.value):t('Без срока окончания')
 })
 watch(hasFinish,v=>{
   if(!v){scheduleDraft.endsAt='';scheduleDraft.blockAfterEnd=false}
@@ -707,69 +849,102 @@ watch(descriptionEnabled,v=>{
   else if(draft.photoDescriptionMin===0)draft.photoDescriptionMin=10
 })
 const resetForm=undo
-async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.value&&(dirtyPreview.value||(activeTab.value==='rules'&&previewRevision.value===0)))await savePreview()}
+const submitting=ref(false)
+async function submitForm():Promise<void>{
+  if(submitting.value||!editable.value)return
+  submitting.value=true
+  error.value=''
+  try{
+    if(dirty.value)await save()
+    if(!error.value&&!pending.value&&dirtyPreview.value)await savePreview()
+  }finally{submitting.value=false}
+}
+// A proof may finish while Save is busy; that transition cannot be lost.
+// Reconcile only pending work, never refresh over an unrelated dirty draft.
+watch([busy,submitting,pending,()=>activeSession.value?.online,assignmentOperationStatusVersion],()=>{
+  if(!busy.value&&!submitting.value&&!syncing&&activeSession.value?.online&&navigator.onLine
+    &&(pending.value||refreshAfterSave))void syncEditor()
+})
+const editorShellOwner={}
+watch([()=>route.path,busy,activeSession,editable,submitting,previewLoading,dirty],()=>{
+  if(route.name!=='assignment-edit'){clearAssignmentEditorShellActions(editorShellOwner);return}
+  assignmentEditorShellActions.value={
+    owner:editorShellOwner,path:route.path,busy:busy.value,
+    // Public Card hydration is independent of core assignment changes.
+    // Do not toggle the header button off during a real core save click.
+    canSave:editable.value&&!submitting.value&&(!previewLoading.value||dirty.value),
+    save:()=>{void submitForm()},reset:()=>{void resetForm()},
+  }
+},{immediate:true})
+onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
+
 
 </script>
 <template>
 <section class="approved-assignment-editor app" data-testid="fieldwork-assignment-editor">
 <div class="app-main" id="editor-content"><div class="content-inner">
-<div class="editor-heading"><h1>Редактирование задания</h1><span v-if="busy||dirty||dirtyPreview" id="draft-state">{{busy?'Сохранение…':'Есть изменения'}}</span></div>
+<div v-if="busy||dirty||dirtyPreview" class="editor-heading native-draft-state"><span id="draft-state">{{busy?t('Сохранение…'):t('Есть изменения')}}</span></div>
 <div v-if="editorStatus" class="form-section" role="status">
-  <p>{{editorStatus}}</p>
-  <button v-if="pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">Обновить задание</button>
+  <p>{{ t(editorStatus) }}</p>
+  <button v-if="restoringDraft||pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">{{ t('Обновить задание') }}</button>
 </div>
 <template v-if="listing">
-<nav class="editor-tabs fieldwork-editor-tabs" @keydown="keyTab" role="tablist" aria-label="Разделы задания"><button type="button" role="tab" :class="{selected:activeTab==='main'}" :aria-selected="activeTab==='main'" @click="activeTab='main'">Основное</button><button type="button" role="tab" :class="{selected:activeTab==='files'}" :aria-selected="activeTab==='files'" @click="activeTab='files'">Файлы</button><button type="button" role="tab" :class="{selected:activeTab==='people'}" :aria-selected="activeTab==='people'" @click="activeTab='people'">Участники</button><button type="button" role="tab" :class="{selected:activeTab==='rules'}" :aria-selected="activeTab==='rules'" @click="activeTab='rules'">Правила</button></nav>
+<nav class="editor-tabs fieldwork-editor-tabs" @keydown="keyTab" role="tablist" :aria-label="t('Разделы задания')"><button type="button" role="tab" :class="{selected:activeTab==='main'}" :aria-selected="activeTab==='main'" @click="activeTab='main'">{{ t('Основное') }}</button><button type="button" role="tab" :class="{selected:activeTab==='files'}" :aria-selected="activeTab==='files'" @click="activeTab='files'">{{ t('Файлы') }}</button><button type="button" role="tab" :class="{selected:activeTab==='people'}" :aria-selected="activeTab==='people'" @click="activeTab='people'">{{ t('Участники') }}</button><button type="button" role="tab" :class="{selected:activeTab==='rules'}" :aria-selected="activeTab==='rules'" @click="activeTab='rules'">{{ t('Правила') }}</button></nav>
 <section class="tab-pane" data-pane="basics" v-show="activeTab==='main'">
-<div class="form-section"><h2>Общие данные</h2>
-<label class="field">Название задания<input name="name" maxlength="80" required v-model="title" :disabled="!editable||busy"></label>
-<label class="field">Описание и инструкции<textarea name="instructions" maxlength="4000" rows="4" v-model="instructions" :disabled="!editable||busy"></textarea></label>
+<div class="form-section"><h2>{{ t('Общие данные') }}</h2>
+<label class="field">{{ t('Название задания') }}<input name="name" maxlength="80" required v-model="title" :disabled="!editable||busy"></label>
+<label class="field">{{ t('Описание и инструкции') }}<textarea name="instructions" maxlength="4000" rows="4" v-model="instructions" :disabled="!editable||busy"></textarea></label>
 </div>
-<div class="form-section"><h2>Период выполнения</h2>
-<label class="field">Дата начала<input name="startsAt" type="datetime-local" required v-model="scheduleDraft.startsAt" :disabled="!editable||busy"><small class="hint">Не раньше текущего времени</small></label>
-<label class="rule-row"><span><strong>Запретить добавление файлов до начала</strong><small>Съёмка и импорт начнутся только с даты начала</small></span><input class="switch" type="checkbox" role="switch" name="blockBefore" v-model="scheduleDraft.blockBeforeStart" :disabled="!editable||busy"></label>
-<label class="rule-row"><span><strong>Установить дату окончания</strong><small>Без срока окончания по умолчанию</small></span><input class="switch" type="checkbox" role="switch" name="hasFinish" v-model="hasFinish" :disabled="!editable||busy"></label>
+<div class="form-section"><h2>{{ t('Период выполнения') }}</h2>
+<label class="field">{{ t('Дата начала') }}<input name="startsAt" type="datetime-local" required v-model="scheduleDraft.startsAt" :disabled="!editable||busy"><small class="hint">{{ t('Не раньше текущего времени') }}</small></label>
+<label class="rule-row"><span><strong>{{ t('Запретить добавление файлов до начала') }}</strong><small>{{ t('Съёмка и импорт начнутся только с даты начала') }}</small></span><input class="switch" type="checkbox" role="switch" name="blockBefore" v-model="scheduleDraft.blockBeforeStart" :disabled="!editable||busy"></label>
+<label class="rule-row"><span><strong>{{ t('Установить дату окончания') }}</strong><small>{{ t('Без срока окончания по умолчанию') }}</small></span><input class="switch" type="checkbox" role="switch" name="hasFinish" v-model="hasFinish" :disabled="!editable||busy"></label>
 <div class="nested-block" v-show="hasFinish">
-<label class="field">Дата окончания<input type="datetime-local" name="finishesAt" v-model="scheduleDraft.endsAt" :disabled="!editable||busy"><small class="hint">Не раньше завтрашнего дня и позже даты начала</small></label>
-<label class="rule-row"><span><strong>Запретить добавление файлов после окончания</strong><small>Относится и к съёмке, и к загрузке</small></span><input class="switch" type="checkbox" role="switch" name="blockAfter" v-model="scheduleDraft.blockAfterEnd" :disabled="!editable||busy"></label>
+<label class="field">{{ t('Дата окончания') }}<input type="datetime-local" name="finishesAt" v-model="scheduleDraft.endsAt" :disabled="!editable||busy"><small class="hint">{{ t('Не раньше завтрашнего дня и позже даты начала') }}</small></label>
+<label class="rule-row"><span><strong>{{ t('Запретить добавление файлов после окончания') }}</strong><small>{{ t('Относится и к съёмке, и к загрузке') }}</small></span><input class="switch" type="checkbox" role="switch" name="blockAfter" v-model="scheduleDraft.blockAfterEnd" :disabled="!editable||busy"></label>
 </div></div>
-<div class="form-section"><h2>Автоматическое прекращение доступа</h2><p class="effective-finish" id="effective-finish" aria-live="polite">{{finishLabel}}</p>
-<label class="rule-row"><span><strong>Закрыть доступ к файлам задания</strong><small>Задаёт срок доступа через задание. Оригиналы хранятся согласно тарифу.</small></span><input class="switch" type="checkbox" role="switch" name="autoFiles" v-model="retentionDraft.filesEnabled" :disabled="!editable||busy"></label>
-<div class="nested-block" v-show="filesEnabled"><label class="field">Доступ к файлам до<input type="datetime-local" name="removeFilesAt" v-model="retentionDraft.filesDate" :disabled="!editable||busy"><small class="hint">Если окончание не задано, эта дата учитывается при расчёте срока завершения.</small></label></div>
-<label class="rule-row"><span><strong>Закрыть доступ к заданию</strong><small>По умолчанию — никогда</small></span><input class="switch" type="checkbox" role="switch" name="autoAssignment" v-model="retentionDraft.assignmentEnabled" :disabled="!editable||busy"></label>
-<div class="nested-block" v-show="assignmentEnabled"><label class="field">Доступ к заданию до<input type="datetime-local" name="removeAssignmentAt" v-model="retentionDraft.assignmentDate" :disabled="!editable||busy"><small class="hint">Если окончание не задано, эта дата учитывается при расчёте срока завершения.</small></label>
-<label class="rule-row"><span><strong>Удалить также файлы задания</strong><small>При выключенном параметре файлы остаются в каталоге; личные копии других участников не затрагиваются</small></span><input class="switch" type="checkbox" role="switch" name="removeFilesWithAssignment" disabled></label>
+<div class="form-section"><h2>{{ t('Автоматическое прекращение доступа') }}</h2><p class="effective-finish" id="effective-finish" aria-live="polite">{{finishLabel}}</p>
+<label class="rule-row"><span><strong>{{ t('Закрыть доступ к файлам задания') }}</strong><small>{{ t('Задаёт срок доступа через задание. Оригиналы хранятся согласно тарифу.') }}</small></span><input class="switch" type="checkbox" role="switch" name="autoFiles" v-model="retentionDraft.filesEnabled" :disabled="!editable||busy"></label>
+<div class="nested-block" v-show="filesEnabled"><label class="field">{{ t('Доступ к файлам до') }}<input type="datetime-local" name="removeFilesAt" v-model="retentionDraft.filesDate" :disabled="!editable||busy"><small class="hint">{{ t('Если окончание не задано, эта дата учитывается при расчёте срока завершения.') }}</small></label></div>
+<label class="rule-row"><span><strong>{{ t('Закрыть доступ к заданию') }}</strong><small>{{ t('По умолчанию — никогда') }}</small></span><input class="switch" type="checkbox" role="switch" name="autoAssignment" v-model="retentionDraft.assignmentEnabled" :disabled="!editable||busy"></label>
+<div class="nested-block" v-show="assignmentEnabled"><label class="field">{{ t('Доступ к заданию до') }}<input type="datetime-local" name="removeAssignmentAt" v-model="retentionDraft.assignmentDate" :disabled="!editable||busy"><small class="hint">{{ t('Если окончание не задано, эта дата учитывается при расчёте срока завершения.') }}</small></label>
+<label class="rule-row"><span><strong>{{t('Удалить собственные файлы после окончания доступа к заданию')}}</strong><small>{{t('Только собственные файлы P2 без других зависимостей. Файлы участников и защищённые оригиналы сохраняются.')}}</small></span><input class="switch" type="checkbox" role="switch" name="removeFiles" v-model="retentionDraft.deleteOriginals" :disabled="busy||(!retentionDraft.assignmentEnabled&&!retentionDraft.deleteOriginals)||(!retentionDeletionAvailable&&!retentionDraft.deleteOriginals)||!editable"></label><p v-if="!retentionDeletionAvailable" class="hint">{{t('Автоматическое удаление отключено на сервере.')}}</p><p class="hint">{{ t('Окончание доступа не удаляет личные оригиналы участников.') }}</p>
 </div></div>
 </section>
 <section class="tab-pane" data-pane="camera" v-show="activeTab==='files'">
-<div class="form-section"><h2>Камера</h2><label class="field">Пресет камеры<select name="presetId" disabled><option>Настройки устройства</option></select></label><button class="secondary wide" type="button" @click="router.push('/camera')">Открыть настройки камеры</button><p class="hint">Пресет задаёт параметры съёмки. Разрешённые типы файлов выбираются ниже.</p></div>
-<div class="form-section" id="media-section"><h2>Разрешённые типы файлов</h2><p class="hint">Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.</p>
-<div class="media-type" data-type="photo"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>Фото</strong><small>Фотографии и изображения</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" aria-label="Разрешить фото" checked disabled></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно фотографий</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество фото</span><input type="number" name="photoCount" min="1" max="9999" placeholder="Без цели" v-model="draft.photoGoal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для фото <span class="optional">(необязательно)</span><textarea name="photoShots" data-testid="editor-photo-instructions" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?'Инструкции указаны':'Без дополнительных инструкций'}}</p></div></div>
-<div class="media-type" data-type="video" :class="{off:!videoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>Видео</strong><small>Видеозаписи объекта</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" aria-label="Разрешить видео" v-model="draft.video" :disabled="!editable||busy"></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно видео</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество видео</span><input type="number" name="videoCount" min="1" max="999" placeholder="Без цели" v-model="draft.videoGoal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для видео <span class="optional">(необязательно)</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="video">{{videoInstructions.trim()?'Инструкции указаны':'Без дополнительных инструкций'}}</p></div></div>
-<div class="media-type" data-type="audio" :class="{off:!audioEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></svg></span><span><strong>Аудио</strong><small>Голос и звуковые записи</small></span></span><input class="switch media-enable" type="checkbox" name="allowAudio" aria-label="Разрешить аудио" v-model="draft.audio" :disabled="!editable||busy"></label><div class="media-config"><div class="target-line"><div><strong style="font-size:12px">Нужно аудио</strong><p class="hint">Только для прогресса</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">Количество аудио</span><input type="number" name="audioCount" min="1" max="999" placeholder="Без цели" v-model="draft.audioGoal" :disabled="!editable||busy"></label></div><label class="field">Инструкции для аудио <span class="optional">(необязательно)</span><textarea name="audioShots" rows="3" v-model="audioInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="audio">{{audioInstructions.trim()?'Инструкции указаны':'Без дополнительных инструкций'}}</p></div></div>
+<div class="form-section"><h2>{{ t('Камера') }}</h2><AssignmentCameraPresetPicker v-model="cameraPreset" :disabled="!editable||busy"/><button class="secondary wide" type="button" @click="openCameraSettings">{{ t('Открыть настройки камеры') }}</button></div>
+<div class="form-section" id="media-section"><h2>{{ t('Разрешённые типы файлов') }}</h2><p class="hint">{{ t('Включите допустимые форматы. Количество необязательно: оно влияет только на прогресс, но не ограничивает объём задания.') }}</p>
+<div class="media-type" data-type="photo" :class="{off:!photoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.2"/></svg></span><span><strong>{{ t('Фото') }}</strong><small>{{ t('Фотографии и изображения') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowPhoto" :aria-label="t('Фото')" v-model="draft.photo" :disabled="!editable||busy"></label><div class="media-config" v-show="photoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно фотографий') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество фото') }}</span><input type="number" name="photoCount" min="1" max="9999" :placeholder="t('Без цели')" v-model="draft.photoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для фото') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="photoShots" data-testid="editor-photo-instructions" rows="4" v-model="photoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="photo">{{photoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
+<div class="media-type" data-type="video" :class="{off:!videoEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/></svg></span><span><strong>{{ t('Видео') }}</strong><small>{{ t('Видеозаписи объекта') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowVideo" :aria-label="t('Разрешить видео')" v-model="draft.video" :disabled="!editable||busy"></label><div class="media-config" v-show="videoEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно видео') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество видео') }}</span><input type="number" name="videoCount" min="1" max="999" :placeholder="t('Без цели')" v-model="draft.videoGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для видео') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="videoShots" rows="3" v-model="videoInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="video">{{videoInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
+<div class="media-type" data-type="audio" :class="{off:!audioEnabled}"><label class="rule-row"><span class="type-heading"><span class="type-icon"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12M9 9l11-2"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="15" r="3"/></svg></span><span><strong>{{ t('Аудио') }}</strong><small>{{ t('Голос и звуковые записи') }}</small></span></span><input class="switch media-enable" type="checkbox" name="allowAudio" :aria-label="t('Разрешить аудио')" v-model="draft.audio" :disabled="!editable||busy"></label><div class="media-config" v-show="audioEnabled"><div class="target-line"><div><strong style="font-size:12px">{{ t('Нужно аудио') }}</strong><p class="hint">{{ t('Только для прогресса') }}</p></div><label class="field"><span class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">{{ t('Количество аудио') }}</span><input type="number" name="audioCount" min="1" max="999" :placeholder="t('Без цели')" v-model="draft.audioGoal" :disabled="!editable||busy"></label></div><label class="field">{{ t('Инструкции для аудио') }} <span class="optional">{{ t('(необязательно)') }}</span><textarea name="audioShots" rows="3" v-model="audioInstructions" :disabled="!editable||busy"></textarea></label><p class="hint" data-shots="audio">{{audioInstructions.trim()?t('Инструкции указаны'):t('Без дополнительных инструкций')}}</p></div></div>
 </div>
-<AssignmentMediaSummary :photo="draft.photoGoal" :video="videoEnabled?draft.videoGoal:null" :audio="audioEnabled?draft.audioGoal:null"/>
+<AssignmentMediaSummary :photo="photoEnabled?draft.photoGoal:null" :video="videoEnabled?draft.videoGoal:null" :audio="audioEnabled?draft.audioGoal:null"/>
 </section>
-<section class="tab-pane" data-pane="participants" v-show="activeTab==='people'"><AssignmentTeamPicker v-model="teamId" :disabled="!editable"/><div class="form-section"><div class="section-heading"><h2>Участники</h2><small id="people-count">{{peopleCount}}</small></div><div class="people-list" id="people-list"><div class="person-row owner"><span class="person-avatar">Вы</span><span class="person-data"><strong>#{{activeSession?.accountId}}</strong><small>Владелец</small></span><button type="button" @click="ownerSheet=true" aria-label="Действия владельца">•••</button></div><div class="person-row" v-for="person in participants" :key="person.inviteId" :data-testid="'editor-participant-'+person.recipientAccountId"><span class="person-avatar">#</span><span class="person-data"><strong>#{{person.recipientAccountId}}</strong><small>{{person.state==='accepted'?'Исполнитель':'Приглашён'}}</small></span><button type="button" :disabled="busy" @click="memberSheet=person">•••</button></div></div><button class="secondary wide" @click="inviteSheet=true" :disabled="!editable">＋ Добавить участника</button><p class="hint">Роль и доступ к материалам задаются отдельно. Предпросмотр не расширяет права участника автоматически.</p></div></section>
+<section class="tab-pane" data-pane="participants" v-show="activeTab==='people'"><AssignmentTeamPicker v-model="teamId" :disabled="!editable"/><div class="form-section"><div class="section-heading"><h2>{{ t('Участники') }}</h2><small id="people-count">{{peopleCount}}</small></div><div class="people-list" id="people-list"><div class="person-row owner"><span class="person-avatar">{{ t('Вы') }}</span><span class="person-data"><strong>#{{activeSession?.accountId}}</strong><small>{{ t('Владелец') }}</small></span><button type="button" @click="ownerSheet=true" :aria-label="t('Действия владельца')">•••</button></div><div class="person-row" v-for="person in participants" :key="person.inviteId" :data-testid="person.state==='removed'?'editor-removed-'+person.inviteId:'editor-participant-'+person.recipientAccountId"><span class="person-avatar">#</span><span class="person-data"><strong>#{{person.recipientAccountId}}</strong><small>{{person.state==='accepted'?(person.role==='curator'?t('Куратор'):person.role==='viewer'?t('Наблюдатель'):t('Исполнитель')):person.state==='removed'?t('Исключён'):t('Приглашён')}}</small></span><button type="button" :disabled="busy" @click="memberSheet=person">•••</button></div></div><button class="secondary wide" @click="inviteRole='contributor';inviteSheet=true" :disabled="!editable">{{ t('＋ Добавить участника') }}</button><p class="hint">{{ t('Роль и доступ к материалам задаются отдельно. Предпросмотр не расширяет права участника автоматически.') }}</p></div></section>
 <section class="tab-pane" data-pane="rules" v-show="activeTab==='rules'">
-<p class="rules-intro">Правила применяются к разрешённым типам файлов и участникам задания.</p>
-<div class="rule-group"><h2>Нумерация и импорт</h2><label class="rule-row"><span><strong>ID задания — часть имени файла</strong><small>Например NAME0001; общая нумерация материалов</small></span><input class="switch" type="checkbox" role="switch" name="useAssignmentPhotoId" disabled></label><label class="rule-row"><span><strong>Разрешить загрузку файлов из других источников</strong><small>С устройства, из других приложений и по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" disabled></label></div>
+<p class="rules-intro">{{ t('Правила применяются к разрешённым типам файлов и участникам задания.') }}</p>
 <AssignmentPublicCardRules v-model="publicPolicy" :disabled="!previewEditable">
   <p v-if="previewError" class="validation-error" role="alert">{{previewError}}</p>
   <p v-if="previewNotice" role="status">{{previewNotice}}</p>
 </AssignmentPublicCardRules>
-<div class="rule-group"><h2>Категории</h2><label class="rule-row"><span><strong>Категория обязательна</strong><small>Без категории файл считается незаполненным</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>Ограничить список категорий</strong><small>Разрешить только категории из списка</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">Разрешённые категории<textarea name="categories" rows="3" placeholder="По одной категории в строке" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>
-<div class="rule-group"><h2>Теги</h2><label class="rule-row"><span><strong>Теги обязательны</strong><small>Фотография должна содержать каждый тег из списка</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="tagsEnabled">Обязательные теги<textarea name="requiredTags" rows="3" placeholder="По одному тегу в строке" v-model="draft.photoTags" :disabled="!editable||busy"></textarea></label></div>
-<div class="rule-group"><h2>Описание и координаты</h2><label class="rule-row"><span><strong>Описание обязательно</strong><small>Требуется при добавлении файла</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="descriptionEnabled">Минимальная длина описания<input name="minLength" type="number" min="1" max="2000" v-model="draft.photoDescriptionMin" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>GPS координаты обязательны</strong><small>Если доступ к GPS или политика задания это позволяет</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="draft.photoGps" :disabled="!editable||busy"></label></div>
-<div class="rule-group"><h2>Редактирование и удаление</h2><label class="rule-row"><span><strong>Разрешить изменение файлов</strong><small>Для фото, видео и аудио</small></span><input class="switch" type="checkbox" role="switch" name="changesAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Сохранять оригинал</strong><small>Если формат и тариф позволяют</small></span><input class="switch" type="checkbox" role="switch" name="keepOriginal" disabled></label></div><label class="rule-row"><span><strong>Разрешить удаление оригинального файла</strong><small>Не ограничивает удаление своей личной копии</small></span><input class="switch" type="checkbox" role="switch" name="deletionAllowed" disabled></label></div>
-<div class="rule-group"><h2>Просмотр</h2><label class="rule-row"><span><strong>Разрешить просмотр файлов</strong><small>В рамках предоставленных прав</small></span><input class="switch" type="checkbox" role="switch" name="galleryAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только предпросмотр (80×80)</strong><small>Фото и видео — миниатюры; аудио — имя и метаданные без прослушивания</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" disabled></label></div></div>
-<div class="rule-group"><h2>Передача файлов</h2><label class="rule-row"><span><strong>Разрешить делиться файлами</strong><small>В пределах разрешённых прав</small></span><input class="switch" type="checkbox" role="switch" name="sharingAllowed" disabled></label><div v-show="false"><label class="rule-row"><span><strong>Только между участниками</strong><small>Кому можно передавать материалы</small></span><input class="switch" type="checkbox" role="switch" name="participantsOnly" disabled></label><label class="rule-row"><span><strong>Только кураторы могут делиться</strong><small>Кто имеет право инициировать передачу</small></span><input class="switch" type="checkbox" role="switch" name="curatorsOnly" disabled></label></div></div>
+<div class="rule-group"><h2>{{ t('Нумерация') }}</h2><label class="rule-row"><span><strong>{{ t('AssignmentID как часть имени файла') }}</strong><small>{{ t('Единый порядковый номер после принятия файла сервером. Исходное имя сохраняется зашифрованным.') }}</small></span><input class="switch" type="checkbox" role="switch" name="numberFiles" v-model="draft.numberFiles" :disabled="!editable||busy"></label></div>
+<div class="rule-group"><h2>{{ t('Импорт') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить загрузку файлов из других источников') }}</strong><small>{{ t('При запрете принимаются только материалы с подписанной привязкой съёмки к заданию.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" v-model="draft.allowImport" :disabled="!editable||busy"></label></div>
+<div class="rule-group"><h2>{{ t('Категории') }}</h2><label class="rule-row"><span><strong>{{ t('Категория обязательна') }}</strong><small>{{ t('Без категории файл считается незаполненным') }}</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Ограничить список категорий') }}</strong><small>{{ t('Разрешить только категории из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">{{ t('Разрешённые категории') }}<textarea name="categories" rows="3" :placeholder="t('По одной категории в строке')" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>
+<div class="rule-group"><h2>{{ t('Теги') }}</h2><label class="rule-row"><span><strong>{{ t('Теги обязательны') }}</strong><small>{{ t('Фотография должна содержать каждый тег из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="tagRequired" v-model="tagsEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="tagsEnabled">{{ t('Обязательные теги') }}<textarea name="requiredTags" rows="3" :placeholder="t('По одному тегу в строке')" v-model="draft.photoTags" :disabled="!editable||busy"></textarea></label></div>
+<div class="rule-group"><h2>{{ t('Описание и координаты') }}</h2><label class="rule-row"><span><strong>{{ t('Описание обязательно') }}</strong><small>{{ t('Требуется при добавлении файла') }}</small></span><input class="switch" type="checkbox" role="switch" name="descriptionRequired" v-model="descriptionEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="descriptionEnabled">{{ t('Минимальная длина описания') }}<input name="minLength" type="number" min="1" max="4000" v-model="draft.photoDescriptionMin" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('GPS координаты обязательны') }}</strong><small>{{ t('Если доступ к GPS или политика задания это позволяет') }}</small></span><input class="switch" type="checkbox" role="switch" name="gpsRequired" v-model="draft.photoGps" :disabled="!editable||busy"></label></div>
+<div class="rule-group"><h2>{{ t('Передача файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить передачу файлов') }}</strong><small>{{ t('Запрет новых разрешений на передачу файлов задания. Отправка отчётов владельцу и ранее выданные разрешения не отменяются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowShare" v-model="draft.allowShare" :disabled="!editable||busy"></label></div>
+<div class="rule-group"><h2>{{ t('Просмотр файлов участниками') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить просмотр файлов') }}</strong><small>{{ t('Доступ участников к переданным файлам владельца. Приём отчётов и собственные файлы не ограничиваются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="viewAllowed" :checked="draft.viewMode!=='none'" :disabled="!editable||busy" @change="draft.viewMode=($event.target as HTMLInputElement).checked?'full':'none'"></label><label v-if="draft.viewMode!=='none'" class="rule-row"><span><strong>{{ t('Только предпросмотр (80×80)') }}</strong><small>{{ t('Фото — миниатюра, видео — один кадр, аудио — значок типа файла без звука. Оригиналы не передаются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="thumbnailsOnly" :checked="draft.viewMode==='preview'" :disabled="!editable||busy" @change="draft.viewMode=($event.target as HTMLInputElement).checked?'preview':'full'"></label><p class="hint">{{ t('Изменения действуют на серверный доступ после подтверждения. Уже полученные копии и независимые личные разрешения не отзываются.') }}</p></div>
+<div class="rule-group"><h2>{{ t('Редактирование файлов') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить редактирование файлов задания') }}</strong><small>{{ t('Запрет блокирует изменения метаданных и создание новых версий в задании.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowEdit" v-model="draft.allowEdit" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Удалять оригинал после редактирования фото владельца') }}</strong><small>{{ t('Только после подтверждения новой зашифрованной версии. Номер и прогресс сохраняются. Файлы участников не удаляются.') }}</small></span><input class="switch" type="checkbox" role="switch" name="replaceOriginal" v-model="draft.replaceOriginal" :disabled="!editable||busy||!draft.allowEdit||!draft.photo||(!replacementAvailable&&!draft.replaceOriginal)"></label><p v-if="!replacementAvailable" class="hint">{{ t('Замена оригиналов недоступна: серверная очистка не подтверждена.') }}</p><p v-else-if="!draft.replaceOriginal" class="hint">{{ t('Оригинал сохраняется до истечения срока хранения. Личные копии вне задания не изменяются.') }}</p></div>
+<div class="rule-group" data-testid="assignment-policy-limitations">
+  <h2>{{ t('Доступ к файлам') }}</h2>
+  <p class="hint">{{ t('Просмотр регулируется подписанной политикой задания. Дополнительные правила передачи и роли кураторов пока не поддерживаются.') }}</p>
+</div>
 </section>
 </template>
-<p v-if="error" class="validation-error" id="form-error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+<p v-if="error" class="validation-error" id="form-error" role="alert">{{ t(error) }}</p><p v-if="notice" role="status">{{ t(notice) }}</p>
 </div></div>
-<footer v-if="listing" class="editor-footer"><div class="footer-caption"><small id="draft-caption">Изменения задания</small><button type="button" @click="resetForm">Отмена</button></div><button class="primary-save" type="button" @click="submitForm" :disabled="!editable">{{busy?'Сохранение…':'Сохранить изменения'}} <span aria-hidden="true">✓</span></button></footer>
-<div v-if="inviteSheet" class="dialog-overlay" @click.self="inviteSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Добавить участника"><div class="dialog-heading"><strong>Добавить участника</strong><button type="button" @click="inviteSheet=false">✕</button></div><div class="dialog-content"><label class="field">Поиск по контактам<input v-model="contactSearch" type="search"></label>
+
+<div v-if="inviteSheet" class="dialog-overlay" @click.self="inviteSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Добавить участника')"><div class="dialog-heading"><strong>{{ t('Добавить участника') }}</strong><button type="button" @click="inviteSheet=false">✕</button></div><div class="dialog-content"><label class="field">{{ t('Роль') }}<select v-model="inviteRole" data-testid="assignment-invite-role"><option value="contributor">{{ t('Исполнитель') }}</option><option value="viewer">{{ t('Наблюдатель') }}</option><option value="curator">{{ t('Куратор') }}</option></select></label><p v-if="inviteRole==='curator'" class="hint">{{t('Проверка явно переданных файлов. Съёмка, изменение задания и публикация запрещены.')}}</p><p v-if="inviteRole==='viewer'" class="hint">{{t('Только просмотр явно переданных файлов. Съёмка и отправка отчётов запрещены.')}}</p><label class="field">{{ t('Поиск по контактам') }}<input v-model="contactSearch" type="search"></label>
 <div class="search-results" v-for="group in [{title:'Участники команды',rows:teamContacts},{title:'Контакты',rows:otherContacts}]" :key="group.title">
   <template v-if="group.rows.length">
     <strong>{{group.title}}</strong>
@@ -778,7 +953,7 @@ async function submitForm():Promise<void>{if(dirty.value)await save();if(!error.
       <span class="person-data"><strong>{{person.alias||'#'+person.peerAccountId}}</strong><small v-if="person.alias">#{{person.peerAccountId}}</small></span>
     </button>
   </template>
-</div><label>ID аккаунта<input id="editor-recipient-id" v-model="peerId" @input="peerReset"></label><button type="button" :disabled="busy" @click="peerInspect">Проверить ключ исполнителя</button><template v-if="peerFingerprint"><code>{{peerFingerprint}}</code><label v-if="!peerConfirmed"><input type="checkbox" v-model="peerAgreed"> Я независимо сверил отпечаток</label><button v-if="!peerConfirmed" type="button" :disabled="!peerAgreed||busy" @click="peerApprove">Подтвердить ключ</button><button v-else type="button" :disabled="busy" @click="invite">Отправить подписанное приглашение</button></template><p v-if="error" role="alert">{{error}}</p></div></section></div><div v-if="memberSheet||ownerSheet" class="dialog-overlay" @click.self="memberSheet=null;ownerSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" aria-label="Участник задания"><div class="dialog-heading"><strong>Участник задания</strong><button type="button" @click="memberSheet=null;ownerSheet=false">✕</button></div><div class="dialog-content"><div class="person-row"><span class="person-avatar">#</span><span class="person-data"><strong>#{{memberSheet?.recipientAccountId||activeSession?.accountId}}</strong></span></div><label>Роль<select disabled><option>{{ownerSheet?'Владелец':'Исполнитель'}}</option></select></label><p>Доступ к файлам выдаётся отдельно.</p><button v-if="memberSheet" type="button" class="danger" :disabled="busy" @click="removeMember(memberSheet);memberSheet=null">Исключить участника</button></div></section></div>
+</div><label>{{ t('ID аккаунта') }}<input id="editor-recipient-id" v-model="peerId" @input="peerReset"></label><button type="button" :disabled="busy" @click="peerInspect">{{ t('Проверить ключ исполнителя') }}</button><template v-if="peerFingerprint"><code>{{peerFingerprint}}</code><label v-if="!peerConfirmed"><input type="checkbox" v-model="peerAgreed"> {{ t('Я независимо сверил отпечаток') }}</label><button v-if="!peerConfirmed" type="button" :disabled="!peerAgreed||busy" @click="peerApprove">{{ t('Подтвердить ключ') }}</button><button v-else type="button" :disabled="busy" @click="invite">{{ t('Отправить подписанное приглашение') }}</button></template><p v-if="error" role="alert">{{ t(error) }}</p></div></section></div><div v-if="memberSheet||ownerSheet" class="dialog-overlay" @click.self="memberSheet=null;ownerSheet=false"><section class="dialog-sheet" role="dialog" aria-modal="true" :aria-label="t('Участник задания')"><div class="dialog-heading"><strong>{{ t('Участник задания') }}</strong><button type="button" @click="memberSheet=null;ownerSheet=false">✕</button></div><div class="dialog-content"><div class="person-row"><span class="person-avatar">#</span><span class="person-data"><strong>#{{memberSheet?.recipientAccountId||activeSession?.accountId}}</strong></span></div><label>{{ t('Роль') }}<select v-if="ownerSheet" disabled><option>{{t('Владелец')}}</option></select><select v-else v-model="replacementRole" data-testid="assignment-member-role" :disabled="busy||!activeSession?.online||(memberSheet?.state==='removed'&&!mayReinvite)"><option value="contributor">{{t('Исполнитель')}}</option><option value="viewer">{{t('Наблюдатель')}}</option><option value="curator">{{t('Куратор')}}</option></select></label><button v-if="memberSheet&&memberSheet.role!==replacementRole&&memberSheet.state!=='removed'" type="button" :disabled="busy||!activeSession?.online" data-testid="assignment-member-role-save" @click="updateMemberRole">{{t('Сменить роль')}}</button><p v-if="error" role="alert">{{t(error)}}</p><p>{{ t('Доступ к файлам выдаётся отдельно.') }}</p><button v-if="mayReinvite" type="button" :disabled="busy||!activeSession?.online" data-testid="assignment-member-reinvite" @click="reinviteMember">{{t('Пригласить повторно')}}</button><button v-if="memberSheet&&memberSheet.state!=='removed'" type="button" class="danger" :disabled="busy" @click="removeMember(memberSheet);memberSheet=null">{{ t('Исключить участника') }}</button></div></section></div>
 </section>
 </template>
 <style scoped src="../ui/approved/assignment-editor.css"></style>

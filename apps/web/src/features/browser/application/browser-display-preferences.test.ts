@@ -3,7 +3,7 @@ import {
   BROWSER_OPEN_FIRST_KEY,BROWSER_FOLDERS_FIRST_KEY,
   readBrowserOpeningSection,readBrowserFoldersFirst,
   saveBrowserOpeningSection,saveBrowserFoldersFirst,
-  readBrowserDefaultView,saveBrowserDefaultView,
+  readBrowserDefaultView,saveBrowserDefaultView,readBrowserSort,saveBrowserSort,
 } from './browser-display-preferences'
 
 describe('Browser v3 local presentation choices',()=>{
@@ -46,6 +46,15 @@ describe('Browser v3 local presentation choices',()=>{
     }
     expect(readBrowserOpeningSection(malformed)).toBe('personal')
     expect(readBrowserFoldersFirst(malformed)).toBe(true)
+  })
+  it('persists sorting without private catalog data',()=>{
+    const data=new Map<string,string>()
+    const store={getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>{data.set(key,value)}}
+    expect(readBrowserSort(store)).toBe('newest')
+    expect(saveBrowserSort('name',store)).toBe(true)
+    expect(readBrowserSort(store)).toBe('name')
+    expect(readBrowserSort({...store,getItem:()=>'/private/path'})).toBe('newest')
+    expect(saveBrowserSort('expiry',null)).toBe(false)
   })
   it('stores each default layout and uses list when the saved value is invalid',()=>{
     const data=new Map<string,string>()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {t} from '../../../ui/fieldwork/ui-language'
 import type {PublicPolicyDraft,PublicPolicyField} from '../../media/application/public-card-policy'
 
 const policy=defineModel<PublicPolicyDraft>({required:true})
@@ -16,11 +17,11 @@ const options:ReadonlyArray<{field:PublicPolicyField;label:string;name:string}>=
 <template>
   <div class="rule-group">
     <h2>Public Card</h2>
-    <label class="rule-row"><span><strong>Разрешить Public Card</strong><small>Какие поля можно показывать в карточке по ссылке</small></span><input class="switch" type="checkbox" role="switch" name="publicEnabled" data-toggle="public" v-model="policy.enabled" :disabled="disabled"></label>
+    <label class="rule-row"><span><strong>{{ t('Разрешить Public Card') }}</strong><small>{{ t('Какие поля можно показывать в карточке по ссылке') }}</small></span><input class="switch" type="checkbox" role="switch" name="publicEnabled" data-toggle="public" v-model="policy.enabled" :disabled="disabled"></label>
     <div data-dep="public" :hidden="!policy.enabled">
-      <label v-for="{field,label,name} in options" :key="name" class="rule-row"><span><strong>{{label}}</strong></span><input class="switch" type="checkbox" role="switch" :name="name" v-model="policy.fields[field]" :disabled="disabled"></label>
+      <label v-for="{field,label,name} in options" :key="name" class="rule-row"><span><strong>{{t(label)}}</strong></span><input class="switch" type="checkbox" role="switch" :name="name" v-model="policy.fields[field]" :disabled="disabled"></label>
     </div>
-    <p class="hint public-hint">Настройки ограничивают поля карточки, но не создают публичную ссылку и не расширяют права доступа.</p>
+    <p class="hint public-hint">{{ t('Настройки ограничивают поля карточки, но не создают публичную ссылку и не расширяют права доступа.') }}</p>
     <slot/>
   </div>
 </template>

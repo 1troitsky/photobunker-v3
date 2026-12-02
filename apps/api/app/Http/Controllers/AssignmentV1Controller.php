@@ -45,6 +45,13 @@ final class AssignmentV1Controller extends Controller
     }
 
     /** Authenticated and current, never based on a browser-supplied month. */
+    public function capabilities(Request $r)
+    {
+        $this->sync->actor($r);
+        return $this->sync->json(['ownerPhotoReplacement'=>\App\Assignments\AssignmentOwnedReplacement::enabled(),
+            'ownerRetentionDeletion'=>\App\Assignments\AssignmentOwnedRetentionDeletion::enabled()]);
+    }
+
     public function usage(Request $r)
     {
         [$actor]=$this->sync->actor($r);
@@ -129,7 +136,7 @@ final class AssignmentV1Controller extends Controller
         $raw=$r->json('contract');
         $shape=is_string($raw)?json_decode($raw,true,32):null;
         $policyVersion=is_array($shape)?($shape['version']??null):null;
-        $withRequirements=in_array($policyVersion,[2,3,4,5,6],true);
+        $withRequirements=in_array($policyVersion,[2,3,4,5,6,7,8,9,10,11,12],true);
         $keys=[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousPolicyHash',
@@ -138,10 +145,22 @@ final class AssignmentV1Controller extends Controller
         if($withRequirements)$keys=array_merge($keys,[
             'requiredCategory','descriptionMinLength','requiredGps',
         ]);
-        if(in_array($policyVersion,[4,5,6],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
-        if(in_array($policyVersion,[5,6],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
-        if($policyVersion===6)$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[4,5,6,7,8,9,10,11,12],true))$keys=array_merge($keys,['videoGoal','audioGoal']);
+        if(in_array($policyVersion,[5,6,7,8,9,10,11,12],true))$keys=array_merge($keys,['videoRequirements','audioRequirements']);
+        if(in_array($policyVersion,[6,7,8,9,10,11,12],true))$keys=array_merge($keys,['photoAdvanced','videoAdvanced','audioAdvanced']);
+        if(in_array($policyVersion,[7,8,9,10,11,12],true))$keys[]='allowImport';
+        if(in_array($policyVersion,[8,9,10,11,12],true))$keys[]='numberFiles';
+        if(in_array($policyVersion,[9,10,11,12],true))$keys[]='allowEdit';
+        if(in_array($policyVersion,[10,11,12],true))$keys[]='replaceOriginal';
+        if(in_array($policyVersion,[11,12],true))$keys[]='viewMode';
+        if($policyVersion===12)$keys[]='allowShare';
         $domain=match($policyVersion){
+            12=>'pb3.assignment-policy.v12',
+            11=>'pb3.assignment-policy.v11',
+            10=>'pb3.assignment-policy.v10',
+            9=>'pb3.assignment-policy.v9',
+            8=>'pb3.assignment-policy.v8',
+            7=>'pb3.assignment-policy.v7',
             6=>'pb3.assignment-policy.v6',
             5=>'pb3.assignment-policy.v5',
             4=>'pb3.assignment-policy.v4',
@@ -203,11 +222,19 @@ final class AssignmentV1Controller extends Controller
                 &&($c['videoRequirements']!==($oldVersion>=5?$previousValues['videoRequirements']:$defaults)
                     ||$c['audioRequirements']!==($oldVersion>=5?$previousValues['audioRequirements']:$defaults));
             $emptyAdvanced=['allowedCategories'=>[],'requiredTags'=>[]];
-            $differentAdvanced=$c['version']===6 && (
+            $differentAdvanced=$c['version']>=6 && (
                 $c['photoAdvanced']!==($oldVersion>=6?$previousValues['photoAdvanced']:$emptyAdvanced)
                 ||$c['videoAdvanced']!==($oldVersion>=6?$previousValues['videoAdvanced']:$emptyAdvanced)
                 ||$c['audioAdvanced']!==($oldVersion>=6?$previousValues['audioAdvanced']:$emptyAdvanced));
-            abort_unless($differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
+            $differentImport=$c['version']>=7&&$c['allowImport']!==($previousValues['allowImport']??true);
+            $differentNumbering=$c['version']>=8&&$c['numberFiles']!==($previousValues['numberFiles']??false);
+            $differentEdit=$c['version']>=9&&$c['allowEdit']!==($previousValues['allowEdit']??true);
+            $differentReplacement=$c['version']>=10&&$c['replaceOriginal']!==($previousValues['replaceOriginal']??false);
+            if($differentReplacement&&$c['replaceOriginal'])
+                abort_unless(\App\Assignments\AssignmentOwnedReplacement::enabled(),409,'assignment.replacement_disabled');
+            $differentView=$c['version']>=11&&$c['viewMode']!==($previousValues['viewMode']??'full');
+            $differentShare=$c['version']===12&&$c['allowShare']!==($previousValues['allowShare']??true);
+            abort_unless($differentShare||$differentView||$differentReplacement||$differentEdit||$differentNumbering||$differentImport||$differentRules||$differentMedia||$differentGoals||$differentMediaRules||$differentAdvanced
                 ||($a->photo_goal===null?null:(int)$a->photo_goal)!==$c['photoGoal'],409);
             $previous=hash('sha256',$a->latest_policy_contract??$a->contract_json);
             abort_unless(hash_equals($previous,$c['previousPolicyHash']),409);
@@ -358,7 +385,9 @@ final class AssignmentV1Controller extends Controller
     {
         $this->sync->origin($r);
         [$actor]=$this->sync->actor($r);
-        $c=$this->signed($r,$actor,'pb3.assignment-retention.v1',[
+        $shape=json_decode((string)$r->json('contract'),true);
+        $version=($shape['version']??null)===2?2:1;
+        $c=$this->signed($r,$actor,'pb3.assignment-retention.v'.$version,[
             'version','operationId','assignmentId','ownerAccountId',
             'rootPolicyHash','previousRetentionHash',
             'fromRetentionRevision','toRetentionRevision',
@@ -395,9 +424,10 @@ final class AssignmentV1Controller extends Controller
             $next=[
                 'filesAccessUntil'=>$c['filesAccessUntil'],
                 'assignmentAccessUntil'=>$c['assignmentAccessUntil'],
-                'deleteOriginals'=>false,
+                'deleteOriginals'=>$c['deleteOriginals'],
             ];
             abort_unless($old!==$next,409);
+            abort_if($next['deleteOriginals']&&!\App\Assignments\AssignmentOwnedRetentionDeletion::enabled(),409,'assignment.retention_deletion_disabled');
             R::validateDeadlinesAgainstSchedule($next,S::current($a));
             $at=PhotoSync::nowMs();
             foreach(['filesAccessUntil','assignmentAccessUntil'] as $key){
@@ -482,14 +512,17 @@ final class AssignmentV1Controller extends Controller
         abort_unless($a,404);
         $t=DB::table('assignment_retention_tombstones_v1')
             ->where('assignment_id',$assignmentId)->first();
+        $counts=DB::table('assignment_owner_delete_events_v1')->where('assignment_id',$assignmentId)
+            ->where('owner_account_id',$actor->id)->groupBy('result')->selectRaw('result,count(*) as n')->pluck('n','result');
         return $this->sync->json([
             'assignmentId'=>$assignmentId,
+            'ownerDeletion'=>['marked'=>(int)($counts['marked']??0),'preservedDependencies'=>(int)($counts['preserved_dependencies']??0)],
             'filesAccessExpired'=>!R::filesOpen($a),
             'assignmentAccessExpired'=>!R::assignmentOpen($a),
             'filesCutoffRecorded'=>$t!==null&&$t->files_marked_at!==null,
             'assignmentCutoffRecorded'=>$t!==null&&$t->assignment_marked_at!==null,
             'physicalDeletionConfirmed'=>false,
-            'physicalStatus'=>'not_authorized',
+            'physicalStatus'=>($counts['marked']??0)>0?'pending_gc_verification':'not_authorized',
         ]);
     }
 
@@ -841,6 +874,25 @@ final class AssignmentV1Controller extends Controller
                     ->selectRaw('COUNT(*)');
             },'confirmed_'.$kind.'_count');
         }
+        foreach(['photo','video','audio'] as $kind){
+            $rows->selectSub(function($sub)use($now,$kind){
+                $sub->from('assignment_owned_media_v1 as own')
+                    ->join('media_files_v1 as m','m.id','=','own.media_id')
+                    ->whereColumn('own.assignment_id','a.id')
+                    ->whereColumn('own.owner_account_id','a.owner_account_id')
+                    ->whereColumn('m.account_id','own.owner_account_id')
+                    ->whereColumn('m.contract_hash','own.media_contract_hash')
+                    // Retained copies remain visible, but are not new capture evidence.
+                    ->whereNull('own.edited_from_media_id')
+                    ->where('own.media_type',$kind)->where('m.media_type',$kind)
+                    ->where('m.state','active')->where('m.expires_at','>',$now)
+                    ->whereNotExists(static function($archive){
+                        $archive->selectRaw('1')->from('browser_archive_entries_v1 as ba')
+                            ->whereColumn('ba.asset_id','m.id')->where('ba.kind','media')
+                            ->whereIn('ba.state',['archived','deleting']);
+                    })->selectRaw('COUNT(*)');
+            },'own_p2_'.$kind.'_count');
+        }
         $rows=$rows->orderBy('a.id')->limit($assignmentId===null?51:1)->get();
         if($assignmentId!==null)abort_if($rows->isEmpty(),404);
         $more=$rows->count()>50;
@@ -861,13 +913,13 @@ final class AssignmentV1Controller extends Controller
             })(),
             'confirmedPhotoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->own_photo_count+(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count,
+                ?0:(int)$x->own_photo_count+(int)$x->confirmed_photo_count+(int)$x->confirmed_p2_photo_count+(int)$x->own_p2_photo_count,
             'confirmedVideoCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->confirmed_video_count,
+                ?0:(int)$x->confirmed_video_count+(int)$x->own_p2_video_count,
             'confirmedAudioCount'=>$x->files_access_until!==null
                 &&(int)$x->files_access_until<=PhotoSync::nowMs()
-                ?0:(int)$x->confirmed_audio_count,
+                ?0:(int)$x->confirmed_audio_count+(int)$x->own_p2_audio_count,
             'startsAt'=>(int)$x->starts_at,
             'endsAt'=>$x->ends_at===null?null:(int)$x->ends_at,
             'privateEnvelope'=>json_decode($x->private_envelope_json,true,16,JSON_THROW_ON_ERROR),
@@ -957,15 +1009,16 @@ final class AssignmentV1Controller extends Controller
             abort_unless($a&&$a->owner_account_id===$actor->id,404);
             // A lost ACK must remain replayable even after finish/expiry,
             // recipient rotation or a later change to the key directory.
-            $other=DB::table('assignment_invites_v1')
+            $other=DB::table('assignment_invites_v1')->where('id',$c['inviteId'])
                 ->where('assignment_id',$assignmentId)
                 ->where('recipient_account_id',$c['recipientAccountId'])->first();
             if($other){
-                abort_unless($other->id===$c['inviteId']
-                  &&hash_equals($other->contract_hash,$hash),409);
+                abort_unless(hash_equals($other->contract_hash,$hash),409);
                 return $this->sync->json(['inviteId'=>$other->id,
                   'state'=>$other->state,'unchanged'=>true]);
             }
+            abort_if(DB::table('assignment_invites_v1')->where('assignment_id',$assignmentId)
+                ->where('recipient_account_id',$c['recipientAccountId'])->exists(),409);
             abort_unless($a->state==='active'&&R::filesOpen($a),409);
             $recipient=DB::table('identity_accounts')
               ->where('id',$c['recipientAccountId'])->where('status','ready')->first();
@@ -975,7 +1028,7 @@ final class AssignmentV1Controller extends Controller
             DB::table('assignment_invites_v1')->insert([
                 'id'=>$c['inviteId'],'assignment_id'=>$assignmentId,
                 'owner_account_id'=>$actor->id,
-                'recipient_account_id'=>$recipient->id,'role'=>'contributor',
+                'recipient_account_id'=>$recipient->id,'role'=>$c['role'],
                 'recipient_key_digest'=>$c['recipientKeyDigest'],
                 'state'=>'pending','contract_hash'=>$hash,
                 'contract_json'=>$r->json('contract'),
@@ -998,6 +1051,115 @@ final class AssignmentV1Controller extends Controller
             return $this->sync->json(['inviteId'=>$c['inviteId'],
               'state'=>'pending','unchanged'=>false],201);
         },3);
+    }
+
+    /** Minimal current membership evidence for an explicit prospective grant.
+     * Both parties must be eligible members; no arbitrary roster disclosure. */
+    public function grantMembership(Request $r,string $assignmentId)
+    {
+        [$actor]=$this->sync->actor($r);
+        $recipient=$r->query('recipientId');
+        abort_unless(is_string($recipient)&&$recipient!==$actor->id,422);P::uuid($recipient);
+        $a=$this->assignment($assignmentId);
+        abort_unless($a->state==='active'&&R::filesOpen($a),409);
+        if($actor->id!==$a->owner_account_id){
+            abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$actor->id)==='contributor',403);
+            if($recipient!==$a->owner_account_id)
+                abort_unless(\App\Assignments\AssignmentGrantScope::requireViewingMember($a->id,$a->owner_account_id,$recipient)==='curator',403);
+        }
+        $proof=\App\Assignments\AssignmentGrantScope::grantMemberships($a,$actor->id,$recipient);
+        return $this->sync->json(['ownerAccountId'=>$a->owner_account_id,'items'=>$proof['items']]);
+    }
+
+    /** New consent epoch: retain old invite/removal forever. Exact replay
+     * acknowledges only the new invitation; no restoration of old grants. */
+    public function reinvite(Request $r,string $assignmentId,string $oldInviteId)
+    {
+        $this->sync->origin($r);
+        [$actor]=$this->sync->actor($r);
+        $c=$this->signed($r,$actor,'pb3.assignment-reinvite.v1',[
+            'version','operationId','assignmentId','ownerAccountId','recipientAccountId',
+            'previousInviteId','previousRemovalHash','newInviteId','inviteContract','inviteSignature',
+        ]);
+        abort_unless($c['version']===1&&$c['assignmentId']===$assignmentId
+            &&$c['ownerAccountId']===$actor->id&&$c['previousInviteId']===$oldInviteId
+            &&$c['newInviteId']!==$oldInviteId&&is_string($c['previousRemovalHash'])
+            &&preg_match('/^[a-f0-9]{64}$/D',$c['previousRemovalHash'])===1
+            &&is_string($c['inviteContract'])&&is_string($c['inviteSignature']),422);
+        foreach(['operationId','newInviteId','recipientAccountId'] as $k)P::uuid($c[$k]);
+        $next=C::signed($c['inviteContract'],$c['inviteSignature'],$actor->account_spki,'pb3.assignment-invite.v1',[
+            'version','inviteId','assignmentId','ownerAccountId','recipientAccountId','recipientKeyDigest','role','expiresAt','envelope',
+        ]);
+        abort_unless($next['inviteId']===$c['newInviteId']&&$next['recipientAccountId']===$c['recipientAccountId'],422);
+        $hash=hash('sha256',$r->json('contract'));
+        return DB::transaction(function()use($r,$actor,$c,$next,$assignmentId,$oldInviteId,$hash){
+            $recipient=DB::table('identity_accounts')->where('id',$c['recipientAccountId'])->lockForUpdate()->first();
+            $a=DB::table('assignment_records_v1')->where('id',$assignmentId)->lockForUpdate()->first();
+            abort_unless($a&&$a->owner_account_id===$actor->id&&$recipient&&$recipient->status==='ready',404);
+            $old=DB::table('assignment_invites_v1')->where('id',$oldInviteId)
+                ->where('assignment_id',$assignmentId)->where('recipient_account_id',$recipient->id)->lockForUpdate()->first();
+            abort_unless($old&&$old->owner_account_id===$actor->id,404);
+            $prior=DB::table('assignment_member_reinvites_v1')->where('operation_id',$c['operationId'])->first();
+            if($prior){
+                abort_unless($prior->previous_invite_id===$oldInviteId&&hash_equals($prior->contract_hash,$hash),409);
+                $i=DB::table('assignment_invites_v1')->where('id',$prior->new_invite_id)->first();
+                abort_unless($i,409);
+                return $this->sync->json(['inviteId'=>$i->id,'state'=>$i->state,'unchanged'=>true]);
+            }
+            $rm=DB::table('assignment_member_removals_v1')->where('invite_id',$oldInviteId)->first();
+            abort_unless($old->state==='removed'&&$rm&&$rm->assignment_id===$a->id
+                &&$rm->recipient_account_id===$recipient->id&&$rm->owner_account_id===$actor->id
+                &&hash_equals($rm->contract_hash,$c['previousRemovalHash'])
+                &&hash_equals(hash('sha256',$rm->contract_json),$rm->contract_hash)
+                &&P::verify($actor->account_spki,"pb3.assignment-member-remove.v1\n".$rm->contract_json,$rm->owner_signature),409);
+            abort_if(DB::table('assignment_member_reinvites_v1')->where('previous_invite_id',$oldInviteId)->exists(),409);
+            abort_if(DB::table('assignment_invites_v1')->where('assignment_id',$a->id)
+                ->where('recipient_account_id',$recipient->id)->where('state','!=','removed')->exists(),409);
+            abort_unless($a->state==='active'&&R::filesOpen($a),409);
+            C::invite($next,$actor->id,$assignmentId);
+            $key=DB::table('account_exchange_keys')->where('account_id',$recipient->id)->first();
+            abort_unless($key&&hash_equals($key->descriptor_hash,$next['recipientKeyDigest']),409);
+            $previous=DB::table('assignment_member_reinvites_v1')->where('new_invite_id',$oldInviteId)->first();
+            $epoch=($previous?(int)$previous->epoch:0)+1;
+            abort_unless($epoch<=100,409);
+            // Close all already-issued scoped grants before a new membership
+            // can be accepted. Independent personal grants have NULL scope.
+            foreach(['photo_access_grants','media_recipient_grants_v1'] as $table){
+                DB::table($table)->where('assignment_id',$a->id)->where('state','active')
+                    ->where(function($q)use($recipient){$q->where('owner_account_id',$recipient->id)
+                        ->orWhere('recipient_account_id',$recipient->id);})
+                    ->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
+            }
+            DB::table('assignment_invites_v1')->insert([
+                'id'=>$next['inviteId'],'assignment_id'=>$a->id,'owner_account_id'=>$actor->id,
+                'recipient_account_id'=>$recipient->id,'role'=>$next['role'],'recipient_key_digest'=>$next['recipientKeyDigest'],
+                'state'=>'pending','contract_hash'=>hash('sha256',$c['inviteContract']),
+                'contract_json'=>$c['inviteContract'],'owner_signature'=>$c['inviteSignature'],
+                'expires_at'=>$next['expiresAt'],'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            DB::table('assignment_member_reinvites_v1')->insert([
+                'operation_id'=>$c['operationId'],'previous_invite_id'=>$oldInviteId,'new_invite_id'=>$next['inviteId'],
+                'assignment_id'=>$a->id,'recipient_account_id'=>$recipient->id,'epoch'=>$epoch,
+                'contract_hash'=>$hash,'contract_json'=>$r->json('contract'),'owner_signature'=>$r->json('signature'),'created_at'=>now(),
+            ]);
+            $notice=['schemaVersion'=>1,'eventId'=>(string)Str::uuid(),'eventType'=>'AssignmentInvitationCreated',
+                'accountId'=>$recipient->id,'subjectType'=>'assignment_invite','subjectId'=>$next['inviteId'],
+                'occurredAtMs'=>PhotoSync::nowMs(),'revision'=>1];
+            abort_unless((new EventConsumer(new DatabaseEventInboxLedger()))
+                ->ingest($notice,(string)$recipient->id)===EventAdmission::Accepted,503);
+            return $this->sync->json(['inviteId'=>$next['inviteId'],'state'=>'pending','unchanged'=>false],201);
+        },3);
+    }
+
+    /** Owner/recipient scoped signed chain for the current invitation. */
+    private static function reinviteChain(object $i):array
+    {
+        $last=DB::table('assignment_member_reinvites_v1')->where('new_invite_id',$i->id)->first();
+        if(!$last)return [];
+        return DB::table('assignment_member_reinvites_v1')->where('assignment_id',$last->assignment_id)
+            ->where('recipient_account_id',$last->recipient_account_id)->where('epoch','<=',$last->epoch)
+            ->orderBy('epoch')->limit(100)->get(['contract_json','owner_signature'])
+            ->map(static fn($e)=>['contract'=>$e->contract_json,'signature'=>$e->owner_signature])->all();
     }
 
     /**
@@ -1045,6 +1207,7 @@ final class AssignmentV1Controller extends Controller
                 'signature'=>$x->owner_signature,
                 'removalContract'=>$x->removal_contract,
                 'removalSignature'=>$x->removal_signature,
+                'reinvited'=>DB::table('assignment_member_reinvites_v1')->where('previous_invite_id',$x->id)->exists(),
             ])->all(),
             'nextCursor'=>$more?$page->last()->id:null,
             'serverNowMs'=>$now,
@@ -1098,6 +1261,7 @@ final class AssignmentV1Controller extends Controller
                 'role'=>$x->role,'state'=>$x->state,
                 'expiresAt'=>(int)$x->expires_at,
                 'contract'=>$x->contract_json,'signature'=>$x->owner_signature,
+                'reinviteChain'=>self::reinviteChain($x),
             ])->values()->all(),
             'nextCursor'=>$more?$page->last()->id:null,
         ]);
@@ -1151,13 +1315,86 @@ final class AssignmentV1Controller extends Controller
         ]);
     }
 
+    /** Owner-only compare-and-swap of a signed invitation. New consent is
+     * bound to the replacement contract; previous media read grants close. */
+    public function changeMemberRole(Request $r,string $assignmentId,string $inviteId)
+    {
+        $this->sync->origin($r);
+        [$actor]=$this->sync->actor($r);
+        $c=$this->signed($r,$actor,'pb3.assignment-member-role.v1',[
+            'version','operationId','assignmentId','inviteId','previousInviteHash','inviteContract','inviteSignature',
+        ]);
+        abort_unless($c['version']===1&&$c['assignmentId']===$assignmentId&&$c['inviteId']===$inviteId
+            &&is_string($c['previousInviteHash'])&&preg_match('/^[a-f0-9]{64}$/D',$c['previousInviteHash'])===1
+            &&is_string($c['inviteContract'])&&is_string($c['inviteSignature']),422);
+        P::uuid($c['operationId']);
+        $next=C::signed($c['inviteContract'],$c['inviteSignature'],$actor->account_spki,'pb3.assignment-invite.v1',[
+            'version','inviteId','assignmentId','ownerAccountId','recipientAccountId','recipientKeyDigest','role','expiresAt','envelope',
+        ]);
+        abort_unless($next['inviteId']===$inviteId,422);
+        $hash=hash('sha256',$r->json('contract'));
+        $nextHash=hash('sha256',$c['inviteContract']);
+        return DB::transaction(function()use($r,$actor,$c,$next,$hash,$nextHash,$assignmentId,$inviteId){
+            DB::table('identity_accounts')->where('id',$actor->id)->lockForUpdate()->first();
+            $a=DB::table('assignment_records_v1')->where('id',$assignmentId)->lockForUpdate()->first();
+            abort_unless($a&&$a->owner_account_id===$actor->id,404);
+            $i=DB::table('assignment_invites_v1')->where('id',$inviteId)->where('assignment_id',$assignmentId)
+                ->where('owner_account_id',$actor->id)->lockForUpdate()->first();
+            abort_unless($i&&$i->recipient_account_id===$next['recipientAccountId'],404);
+            abort_if(DB::table('assignment_member_removals_v1')->where('invite_id',$inviteId)->exists(),409);
+            $old=DB::table('assignment_member_role_events_v1')->where('operation_id',$c['operationId'])->first();
+            if($old){
+                abort_unless($old->invite_id===$inviteId&&hash_equals($old->contract_hash,$hash)
+                    &&hash_equals($i->contract_hash,$nextHash),409);
+                return $this->sync->json(['inviteId'=>$inviteId,'state'=>$i->state,'unchanged'=>true]);
+            }
+            C::invite($next,$actor->id,$assignmentId);
+            abort_unless($a->state==='active'&&R::filesOpen($a)
+                &&in_array($i->state,['pending','accepted'],true)&&$i->role!==$next['role']
+                &&hash_equals($i->contract_hash,$c['previousInviteHash']),409);
+            abort_if(DB::table('assignment_member_role_events_v1')->where('invite_id',$inviteId)
+                ->where(function($q)use($nextHash){$q->where('previous_invite_hash',$nextHash)->orWhere('next_invite_hash',$nextHash);})->exists(),409);
+            $key=DB::table('account_exchange_keys')->where('account_id',$i->recipient_account_id)->first();
+            abort_unless($key&&hash_equals($key->descriptor_hash,$next['recipientKeyDigest']),409);
+            DB::table('assignment_member_role_events_v1')->insert([
+                'operation_id'=>$c['operationId'],'invite_id'=>$inviteId,
+                'previous_invite_hash'=>$i->contract_hash,'next_invite_hash'=>$nextHash,
+                'previous_contract'=>$i->contract_json,'previous_signature'=>$i->owner_signature,
+                'previous_acceptance'=>$i->accepted_contract,'previous_acceptance_signature'=>$i->accepted_signature,
+                'contract_hash'=>$hash,'contract_json'=>$r->json('contract'),'owner_signature'=>$r->json('signature'),
+                'created_at'=>now(),
+            ]);
+            // Do not silently re-enable earlier owner-issued grants on reacceptance.
+            DB::table('media_recipient_grants_v1')->where('assignment_id',$assignmentId)
+                ->where('owner_account_id',$actor->id)->where('recipient_account_id',$i->recipient_account_id)
+                ->where('state','active')->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
+            // Scoped contributor-to-curator grants are also invalidated by
+            // either participant's role replacement, without revoking reports to the owner.
+            DB::table('media_recipient_grants_v1')->where('assignment_id',$assignmentId)
+                ->where('recipient_account_id','!=',$actor->id)
+                ->where(function($q)use($i){$q->where('owner_account_id',$i->recipient_account_id)
+                    ->orWhere('recipient_account_id',$i->recipient_account_id);})
+                ->where('state','active')->update(['state'=>'revoked','revoked_at'=>now(),'updated_at'=>now()]);
+            DB::table('assignment_invites_v1')->where('id',$inviteId)->update([
+                'role'=>$next['role'],'state'=>'pending','recipient_key_digest'=>$next['recipientKeyDigest'],
+                'contract_hash'=>$nextHash,'contract_json'=>$c['inviteContract'],'owner_signature'=>$c['inviteSignature'],
+                'expires_at'=>$next['expiresAt'],'accepted_operation_id'=>null,'accepted_contract'=>null,
+                'accepted_signature'=>null,'accepted_at'=>null,'updated_at'=>now(),
+            ]);
+            return $this->sync->json(['inviteId'=>$inviteId,'state'=>'pending','unchanged'=>false]);
+        },3);
+    }
+
     public function accept(Request $r,string $assignmentId,string $inviteId)
     {
         $this->sync->origin($r);
         [$actor]=$this->sync->actor($r);
-        $c=$this->signed($r,$actor,'pb3.assignment-accept.v1',[
-            'version','action','inviteId','assignmentId','recipientAccountId','operationId',
-        ]);
+        $raw=$r->json('contract');
+        $candidate=is_string($raw)?json_decode($raw,true):null;
+        $v2=($candidate['version']??null)===2;
+        $keys=['version','action','inviteId','assignmentId','recipientAccountId','operationId'];
+        if($v2)$keys[]='inviteContractHash';
+        $c=$this->signed($r,$actor,$v2?'pb3.assignment-accept.v2':'pb3.assignment-accept.v1',$keys);
         C::acceptance($c,$actor->id,$assignmentId,$inviteId);
         return DB::transaction(function()use($actor,$c,$assignmentId,$inviteId,$r){
             $a=DB::table('assignment_records_v1')
@@ -1169,6 +1406,12 @@ final class AssignmentV1Controller extends Controller
             abort_unless($invite,404);
             abort_if(DB::table('assignment_member_removals_v1')
                 ->where('invite_id',$inviteId)->exists(),409);
+            if($c['version']===2){
+                abort_unless(hash_equals($invite->contract_hash,$c['inviteContractHash']),409);
+            }else{
+                abort_if(DB::table('assignment_member_role_events_v1')->where('invite_id',$inviteId)->exists()
+                    ||DB::table('assignment_member_reinvites_v1')->where('new_invite_id',$inviteId)->exists(),409);
+            }
             // Accepted operation replay is idempotent even after the invite
             // expired or the assignment was finished; new consent is not.
             if($invite->state==='accepted'){
@@ -1287,6 +1530,7 @@ final class AssignmentV1Controller extends Controller
             abort_unless($a->state==='active'
                 &&R::filesOpen($a)
                 &&$c['policyRevision']<=(int)$a->policy_revision
+                &&\App\Assignments\AssignmentGrantScope::permitsMedia($a,'photo')
                 &&S::permitsNow($a),409);
             $joined=DB::table('assignment_invites_v1')->where('assignment_id',$a->id)
                 ->where('recipient_account_id',$actor->id)->where('role','contributor')
@@ -1302,6 +1546,8 @@ final class AssignmentV1Controller extends Controller
             abort_unless($photo&&$photo->state==='active'
                 &&$photo->expires_at>PhotoSync::nowMs(),404);
             $photoContract=json_decode($photo->contract_json,true,32,JSON_THROW_ON_ERROR);
+            abort_unless(\App\Assignments\AssignmentGrantScope::permitsImport($a)
+                ||($photoContract['version']??null)===2,409);
             if(($photoContract['version']??null)===2){
                 // An assignment-scoped capture must never be re-bound to an
                 // unrelated assignment, even with an otherwise valid grant.
@@ -1312,7 +1558,9 @@ final class AssignmentV1Controller extends Controller
                         ->where('assignment_id',$assignmentId)
                         ->where('to_revision',$c['policyRevision'])
                         ->value('contract_json');
+                $historical=is_string($signedPolicy)?json_decode($signedPolicy,true,32,JSON_THROW_ON_ERROR):null;
                 abort_unless(is_string($signedPolicy)
+                    &&in_array('photo',$historical['allowedMedia']??[],true)
                     &&($capture['assignmentId']??null)===$assignmentId
                     &&($capture['ownerAccountId']??null)===$a->owner_account_id
                     &&($capture['policyRevision']??null)===$c['policyRevision']
@@ -1336,7 +1584,7 @@ final class AssignmentV1Controller extends Controller
                 'photo_grant_id'=>$grant->id,'operation_id'=>$c['operationId'],
                 'policy_revision'=>$c['policyRevision'],'contract_hash'=>$hash,
                 'contract_json'=>$r->json('contract'),'contributor_signature'=>$r->json('signature'),
-                'created_at'=>now(),
+                'created_at'=>now(),'file_number'=>\App\Assignments\AssignmentFileNumber::allocate($a->id),
             ]);
             return $this->sync->json(['submissionId'=>$c['submissionId'],
               'unchanged'=>false],201);
@@ -1382,7 +1630,8 @@ final class AssignmentV1Controller extends Controller
             ->get(['s.id','s.photo_id','s.photo_grant_id','s.contributor_account_id',
                 // Immutable account-signed consent evidence. Never plaintext media/DEK.
                 's.policy_revision','s.contract_json','s.contract_hash',
-                's.contributor_signature']);
+                's.contributor_signature','s.file_number']);
+        $numbered=\App\Assignments\AssignmentFileNumber::enabled($assignment);
         $more=$rows->count()>50;
         $items=$rows->take(50)->map(static fn($x)=>[
             'submissionId'=>$x->id,'photoId'=>$x->photo_id,
@@ -1392,6 +1641,7 @@ final class AssignmentV1Controller extends Controller
             'contract'=>$x->contract_json,
             'contractHash'=>$x->contract_hash,
             'signature'=>$x->contributor_signature,
+            ...($numbered&&$x->file_number!==null?['assignmentFileNumber'=>(int)$x->file_number]:[]),
         ])->values()->all();
         return $this->sync->json([
             'items'=>$items,

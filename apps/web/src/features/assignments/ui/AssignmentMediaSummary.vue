@@ -2,12 +2,12 @@
 import {computed} from 'vue'
 
 const props=defineProps<{
-  photo:string|number
+  photo:string|number|null
   video:string|number|null
   audio:string|number|null
 }>()
 const items=computed(()=>[
-  {type:'Фото',target:props.photo},
+  ...(props.photo===null?[]:[{type:'Фото',target:props.photo}]),
   ...(props.video===null?[]:[{type:'Видео',target:props.video}]),
   ...(props.audio===null?[]:[{type:'Аудио',target:props.audio}]),
 ])

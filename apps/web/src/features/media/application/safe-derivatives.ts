@@ -1,6 +1,7 @@
 import Dexie,{type Table} from 'dexie'
 import {requireSession} from '../../identity/application/session'
 import {sha} from '../../local-storage/infrastructure/cipher'
+import {assignmentEditScopes,requireAssignmentEditing} from '../../assignments/application/assignment-edit-guard'
 import {listLocalMedia} from './media-outbox'
 import type {StoredMedia} from './media-outbox'
 
@@ -63,6 +64,7 @@ export async function registerSafeDerivativeCandidate(
     sourceMediaId,safeMediaId,await listLocalMedia(),false)
   if(source.accountId!==accountId)
     throw Error('safe_media.account_changed')
+  await requireAssignmentEditing(assignmentEditScopes(source,safe))
   const entry:SafeDerivativeCandidate={
     key:accountId+'/'+safeMediaId,accountId,
     sourceMediaId,safeMediaId,

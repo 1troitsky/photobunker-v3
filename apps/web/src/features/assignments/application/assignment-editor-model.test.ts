@@ -56,6 +56,25 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
       photoAdvanced:advanced,videoAdvanced:noAdvanced,audioAdvanced:advanced,
     })
   })
+  it('retains originals by default and clears replacement if photo or editing is disabled',()=>{
+    const d=blankEditorDraft()
+    expect(d.replaceOriginal).toBe(false)
+    expect(d.viewMode).toBe('full')
+    expect(d.allowShare).toBe(true)
+    expect(buildEditorPolicy({...d,allowShare:false}).allowShare).toBe(false)
+    expect(buildEditorPolicy({...d,viewMode:'none'}).viewMode).toBe('none')
+    expect(buildEditorPolicy({...d,viewMode:'preview'}).viewMode).toBe('preview')
+    expect(buildEditorPolicy({...d,replaceOriginal:true}).replaceOriginal).toBe(true)
+    expect(buildEditorPolicy({...d,replaceOriginal:true,allowEdit:false}).replaceOriginal).toBe(false)
+    expect(buildEditorPolicy({...d,replaceOriginal:true,photo:false,video:true}).replaceOriginal).toBe(false)
+  })
+  it('projects import policy without altering other signed capture settings',()=>{
+    const d=blankEditorDraft()
+    expect(d.allowImport).toBe(true)
+    expect(buildEditorPolicy({...d,allowImport:false})).toMatchObject({
+      allowImport:false,allowedMedia:['photo'],photoGoal:null,
+    })
+  })
   it('switching a kind off removes its goals and signed rules instead of resurrecting stale values',()=>{
     const d=blankEditorDraft()
     d.photoGoal='';d.videoGoal='4';d.audioGoal='1'
@@ -85,6 +104,16 @@ describe('P1-18 Fieldwork four-tab editor is a pure signed v6 policy projection'
       videoAdvanced:{allowedCategories:['Фасад']},
       audioAdvanced:{allowedCategories:['Фасад']},
     })
+  })
+  it('disables photo independently, signs only enabled kind rules, and rejects empty media',()=>{
+    const previous={...blankEditorDraft(),video:true,photoGoal:'30',photoGps:true}
+    const next={...previous,photo:false,photoCategories:'Report',photoTags:'field'}
+    expect(buildEditorPolicy(next,previous)).toMatchObject({
+      allowedMedia:['video'],photoGoal:null,requiredGps:false,
+      photoAdvanced:{allowedCategories:[],requiredTags:[]},
+      videoAdvanced:{allowedCategories:['Report'],requiredTags:['field']},
+    })
+    expect(()=>buildEditorPolicy({...next,video:false})).toThrow('assignment.invalid_allowed_media')
   })
   it('validates strict progress, description length and taxonomy prior to signing',()=>{
     const d=blankEditorDraft()

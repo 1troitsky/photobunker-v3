@@ -58,19 +58,8 @@ final class ArchiveLifecycle
                     $asset=DB::table($table)->where('id',$row->asset_id)
                         ->where('account_id',$row->account_id)
                         ->lockForUpdate()->first();
-                    if($isPhoto){
-                        if(DB::table('assignment_submissions_v1')
-                            ->where('photo_id',$row->asset_id)->exists()
-                          ||DB::table('photo_access_grants')
-                            ->where('photo_id',$row->asset_id)->exists())
-                            return false;
-                    }else{
-                        if(DB::table('assignment_media_submissions_v1')
-                            ->where('media_id',$row->asset_id)->exists()
-                          ||DB::table('media_recipient_grants_v1')
-                            ->where('media_id',$row->asset_id)->exists())
-                            return false;
-                    }
+                    if(ArchiveProtection::protects($row->account_id,$row->kind,$row->asset_id))
+                        return false;
                     if($asset){
                         if($isPhoto)$this->photos->mark($asset->id,'archived_delete');
                         else $this->media->mark($asset->id);

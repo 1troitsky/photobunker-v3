@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import {t} from '../ui/fieldwork/ui-language'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {brand} from '../config/brand'
+import {dockTabMemory,dockScrollTop,restoreDockScroll} from '../ui/fieldwork/dock-tab-memory'
 import {
   defaultDock, dockChoices, dockDefinitions,
   previewDock, restoreDock, savedDock, validateDock,
@@ -18,6 +20,10 @@ import type { Theme, Accent, TextSize, Language, VisualPreferences } from '../ui
 
 const router = useRouter()
 const route = useRoute()
+const tabLease=dockTabMemory.lease()
+const appearanceBaseline=()=>JSON.stringify([savedDock.value,savedLaunch.value,savedVisual.value])
+const suspended=dockTabMemory.take(tabLease,'appearance')
+const resumed=suspended?.route===route.fullPath&&suspended.baseline===appearanceBaseline()?suspended:undefined
 const dockSection = ref<HTMLElement | null>(null)
 const launchSection = ref<HTMLElement | null>(null)
 const themeSection = ref<HTMLElement | null>(null)
@@ -25,7 +31,7 @@ const accentSection = ref<HTMLElement | null>(null)
 const sizeSection = ref<HTMLElement | null>(null)
 const languageSection = ref<HTMLElement | null>(null)
 type VisualDraft = {-readonly [K in keyof VisualPreferences]:VisualPreferences[K]}
-const draftVisual = ref<VisualDraft>({...savedVisual.value})
+const draftVisual = ref<VisualDraft>({...(resumed?.visual??savedVisual.value)})
 const themeChoices: readonly {value:Theme;label:string}[] = [
  {value:'dark',label:'Тёмная'}, {value:'light',label:'Светлая'}, {value:'system',label:'Системная'},
 ]
@@ -37,7 +43,7 @@ const sizeChoices: readonly {value:TextSize;label:string}[] = [
  {value:'small',label:'Мелкий'}, {value:'normal',label:'Обычный'}, {value:'large',label:'Крупный'},
 ]
 const languageChoices: readonly {value:Language;label:string}[] = [
- {value:'ru',label:'Русский'}, {value:'en',label:'English'},
+ {value:'auto',label:'Автоматически'}, {value:'en',label:'English'}, {value:'ru',label:'Русский'},
 ]
 function changeVisual():void{
   notice.value='';error.value=''
@@ -56,10 +62,10 @@ async function focusRequestedField(): Promise<void> {
   target.value?.focus({preventScroll:true})
 }
 watch(() => route.query.field, () => { void focusRequestedField() })
-const draft = ref<DockId[]>([...savedDock.value])
-const draftLaunch = ref<LaunchPage>(savedLaunch.value)
+const draft = ref<DockId[]>([...(resumed?.dock??savedDock.value)])
+const draftLaunch = ref<LaunchPage>(resumed?.launch??savedLaunch.value)
 const notice = ref('')
-const error = ref('')
+const error = ref(suspended&&!resumed?t('Сохранённые настройки изменились. Черновик оформления не применён.'):'')
 const dragging = ref<DockId | null>(null)
 const dirty = computed(() =>
   JSON.stringify(draft.value) !== JSON.stringify(savedDock.value)
@@ -126,37 +132,47 @@ function cancel(): void {
 function save(): void {
   if (!dirty.value) return
   if (!saveCompleteAppearance(draft.value,draftLaunch.value,draftVisual.value)) {
-    error.value='Не удалось сохранить оформление на этом устройстве. Настройки не изменены.'
+    error.value=t('Не удалось сохранить оформление на этом устройстве. Настройки не изменены.')
     return
   }
-  notice.value='Сохранено на этом устройстве.'
+  notice.value=t('Сохранено на этом устройстве.')
   error.value=''
 }
 function updateLaunch(): void {
   notice.value=''
   error.value=''
 }
-onMounted(() => { previewDock(draft.value); previewVisual(draftVisual.value); void focusRequestedField() })
+onMounted(() => {
+  previewDock(draft.value); previewVisual(draftVisual.value)
+  if(resumed)void nextTick(()=>{if(dockTabMemory.valid(tabLease)&&route.fullPath===resumed.route)restoreDockScroll(resumed.scrollTop)})
+  else void focusRequestedField()
+})
 onUnmounted(() => { restoreDock(); restoreVisual() })
-onBeforeRouteLeave(() => {
+onBeforeRouteLeave((to,from) => {
+  if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    dockTabMemory.save(tabLease,'appearance',{route:from.fullPath,dock:[...draft.value],launch:draftLaunch.value,
+      visual:{...draftVisual.value},baseline:appearanceBaseline(),scrollTop:dockScrollTop()})
+    return true
+  }
+  dockTabMemory.take(tabLease,'appearance')
   if (!dirty.value) return true
-  return window.confirm('Изменения оформления не сохранены. Выйти без сохранения?')
+  return window.confirm(t('Изменения оформления не сохранены. Выйти без сохранения?'))
 })
 </script>
 
 <template>
   <section class="appearance-page" data-testid="appearance-page">
     <header class="appearance-heading">
-      <h1>Оформление</h1>
-      <p>Внешний вид и поведение интерфейса</p>
+      <h1>{{ t('Оформление') }}</h1>
+      <p>{{ t('Внешний вид и поведение интерфейса') }}</p>
     </header>
 
     <div class="appearance-body">
       <section id="setting-field-theme" ref="themeSection" tabindex="-1"
         class="appearance-section" aria-labelledby="theme-title" data-testid="appearance-theme-field">
-        <h2 id="theme-title">Тема</h2>
+        <h2 id="theme-title">{{ t('Тема') }}</h2>
         <div class="option-panel">
-          <div class="theme-grid" role="group" aria-label="Тема">
+          <div class="theme-grid" role="group" :aria-label="t('Тема')">
             <button v-for="option in themeChoices" :key="option.value" type="button"
               class="theme-card" :aria-pressed="draftVisual.theme===option.value"
               :data-testid="'appearance-theme-'+option.value"
@@ -165,19 +181,19 @@ onBeforeRouteLeave(() => {
                 <span class="mini-bar"></span><span class="mini-line"></span>
                 <span class="mini-line short"></span><span class="mini-hl"></span>
               </span>
-              <span class="theme-label"><span>{{ option.label }}</span>
+              <span class="theme-label"><span>{{ t(option.label) }}</span>
                 <span v-if="draftVisual.theme===option.value" class="picked" aria-hidden="true">✓</span>
               </span>
             </button>
           </div>
-          <p class="option-help">Системная тема следует настройкам устройства.</p>
+          <p class="option-help">{{ t('Системная тема следует настройкам устройства.') }}</p>
         </div>
       </section>
       <section id="setting-field-accent" ref="accentSection" tabindex="-1"
         class="appearance-section" aria-labelledby="accent-title" data-testid="appearance-accent-field">
-        <h2 id="accent-title">Основной цвет</h2>
+        <h2 id="accent-title">{{ t('Основной цвет') }}</h2>
         <div class="option-panel">
-          <div class="color-grid" role="group" aria-label="Основной цвет">
+          <div class="color-grid" role="group" :aria-label="t('Основной цвет')">
             <button v-for="option in accentChoices" :key="option.value" type="button"
               class="color-button" :aria-pressed="draftVisual.accent===option.value"
               :data-testid="'appearance-accent-'+option.value"
@@ -188,56 +204,56 @@ onBeforeRouteLeave(() => {
                   <path d="m4 12 5 5L20 6"/>
                 </svg>
               </span>
-              <span>{{option.label}}</span>
+              <span>{{t(option.label)}}</span>
             </button>
           </div>
-          <p class="option-help">Меняется только цветовой акцент интерфейса.</p>
+          <p class="option-help">{{ t('Меняется только цветовой акцент интерфейса.') }}</p>
         </div>
       </section>
       <section id="setting-field-size" ref="sizeSection" tabindex="-1"
         class="appearance-section" aria-labelledby="size-title" data-testid="appearance-size-field">
-        <h2 id="size-title">Размер текста</h2>
+        <h2 id="size-title">{{ t('Размер текста') }}</h2>
         <div class="option-panel">
-          <div class="segment" role="group" aria-label="Размер текста">
+          <div class="segment" role="group" :aria-label="t('Размер текста')">
             <button v-for="option in sizeChoices" :key="option.value" type="button"
               class="seg-button" :aria-pressed="draftVisual.size===option.value"
               :data-testid="'appearance-size-'+option.value"
-              @click="draftVisual.size=option.value;changeVisual()">{{option.label}}</button>
+              @click="draftVisual.size=option.value;changeVisual()">{{t(option.label)}}</button>
           </div>
-          <div class="example-text">Это пример текста в выбранном размере.</div>
+          <div class="example-text">{{ t('Это пример текста в выбранном размере.') }}</div>
         </div>
       </section>
       <section id="setting-field-language" ref="languageSection" tabindex="-1"
         class="appearance-section" aria-labelledby="language-title" data-testid="appearance-language-field">
-        <h2 id="language-title">Язык</h2>
-        <div class="option-list" role="group" aria-label="Язык">
+        <h2 id="language-title">{{ t('Язык') }}</h2>
+        <div class="option-list" role="group" :aria-label="t('Язык')">
           <button v-for="option in languageChoices" :key="option.value" type="button"
             class="option-row" :aria-pressed="draftVisual.language===option.value"
             :data-testid="'appearance-language-'+option.value"
             @click="draftVisual.language=option.value;changeVisual()">
             <span class="option-icon" aria-hidden="true">◎</span>
-            <span class="option-copy"><strong>{{option.label}}</strong>
+            <span class="option-copy"><strong>{{t(option.label)}}</strong>
               <small>{{option.value==='ru'?'RU':'EN'}}</small>
             </span>
             <span v-if="draftVisual.language===option.value" class="option-mark" aria-hidden="true">✓</span>
           </button>
         </div>
-        <p class="option-help">Настройка языка интерфейса на устройстве. Полный перевод всех экранов ещё не завершён.</p>
+        <p class="option-help">{{ t('Настройка языка интерфейса на устройстве. Полный перевод всех экранов ещё не завершён.') }}</p>
       </section>
       <section id="setting-field-launch" ref="launchSection" tabindex="-1"
         class="appearance-section" aria-labelledby="launch-title" data-testid="appearance-launch-field">
-        <h2 id="launch-title">Стартовая страница</h2>
+        <h2 id="launch-title">{{ t('Стартовая страница') }}</h2>
         <div class="appearance-panel">
-          <p class="launch-hint">Какой раздел открывать при запуске {{brand.name}}. Прямые ссылки на файлы и задания сохраняются.</p>
-          <div class="launch-options" role="radiogroup" aria-label="Стартовая страница">
+          <p class="launch-hint">{{ t('Какой раздел открывать при запуске') }} {{brand.name}}. {{ t('Прямые ссылки на файлы и задания сохраняются.') }}</p>
+          <div class="launch-options" role="radiogroup" :aria-label="t('Стартовая страница')">
             <label v-for="option in launchChoices" :key="option.id" class="launch-option"
               :class="{chosen:draftLaunch===option.id}">
               <input v-model="draftLaunch" type="radio" name="launch-page"
                 :value="option.id" :data-testid="'launch-page-'+option.id"
                 @change="updateLaunch">
               <span class="launch-option-content">
-                <strong>{{ option.label }}</strong>
-                <small>{{ option.description }}</small>
+                <strong>{{ t(option.label) }}</strong>
+                <small>{{ t(option.description) }}</small>
               </span>
             </label>
           </div>
@@ -248,58 +264,58 @@ onBeforeRouteLeave(() => {
         class="appearance-section" aria-labelledby="dock-title" data-testid="appearance-dock-field">
         <div class="dock-heading">
           <div>
-            <h2 id="dock-title">Настройка нижней панели</h2>
-            <p>Выбери разделы и их порядок. Профиль и настройки всегда остаются в панели.</p>
+            <h2 id="dock-title">{{ t('Настройка нижней панели') }}</h2>
+            <p>{{ t('Выбери разделы и их порядок. Профиль и настройки всегда остаются в панели.') }}</p>
           </div>
           <span class="dock-count" data-testid="dock-count">{{ draft.length }} / 6</span>
         </div>
 
         <div class="appearance-panel">
-          <h3>В панели</h3>
+          <h3>{{ t('В панели') }}</h3>
           <div class="dock-list">
             <div v-for="(entry,index) in chosen" :key="entry.id"
               class="dock-line" :data-testid="'dock-row-'+entry.id"
               draggable="true" @dragstart="onDragStart($event,entry.id)"
               @dragover.prevent @drop="onDrop($event,entry.id)"
               @dragend="dragging=null">
-              <span class="dock-grip" title="Переместить строку" aria-hidden="true">⋮⋮</span>
-              <span class="dock-label">{{ entry.name }}</span>
-              <span v-if="entry.id==='settings'" class="required-label">Обязательно</span>
+              <span class="dock-grip" :title="t('Переместить строку')" aria-hidden="true">⋮⋮</span>
+              <span class="dock-label">{{ t(entry.name) }}</span>
+              <span v-if="entry.id==='settings'" class="required-label">{{ t('Обязательно') }}</span>
               <div class="dock-actions">
                 <button type="button" :disabled="index===0"
                   :data-testid="'dock-up-'+entry.id"
-                  :aria-label="'Поднять: '+entry.name"
+                  :aria-label="t('Поднять:')+' '+t(entry.name)"
                   @click="move(entry.id,-1)">↑</button>
                 <button type="button" :disabled="index===draft.length-1"
                   :data-testid="'dock-down-'+entry.id"
-                  :aria-label="'Опустить: '+entry.name"
+                  :aria-label="t('Опустить:')+' '+t(entry.name)"
                   @click="move(entry.id,1)">↓</button>
                 <button v-if="entry.id!=='settings'" type="button"
                   :disabled="draft.length<=3"
                   :data-testid="'dock-remove-'+entry.id"
-                  :aria-label="'Убрать: '+entry.name"
+                  :aria-label="t('Убрать:')+' '+t(entry.name)"
                   @click="remove(entry.id)">×</button>
               </div>
             </div>
           </div>
 
-          <h3 class="available-heading">Добавить раздел</h3>
+          <h3 class="available-heading">{{ t('Добавить раздел') }}</h3>
           <div class="available-list">
             <button v-for="entry in otherChoices" :key="entry.id" type="button"
               class="dock-add" :disabled="entry.to===null||draft.length>=6"
               :data-testid="'dock-add-'+entry.id"
               @click="add(entry.id)">
-              <span>{{ entry.name }}<small v-if="entry.to===null">Ещё не подключено</small></span>
+              <span>{{ t(entry.name) }}<small v-if="entry.to===null">{{ t('Ещё не подключено') }}</small></span>
               <span class="dock-plus" aria-hidden="true">{{ entry.to===null ? '—' : '+' }}</span>
             </button>
-            <p v-if="otherChoices.length===0" class="empty-state">Все доступные разделы добавлены.</p>
+            <p v-if="otherChoices.length===0" class="empty-state">{{ t('Все доступные разделы добавлены.') }}</p>
           </div>
 
           <div class="appearance-meta">
             <button type="button" class="reset-action" @click="resetToDefault">
-              Вернуть стандартный порядок
+              {{ t('Вернуть стандартный порядок') }}
             </button>
-            <span>От 3 до 6 разделов</span>
+            <span>{{ t('От 3 до 6 разделов') }}</span>
           </div>
         </div>
       </section>
@@ -307,19 +323,19 @@ onBeforeRouteLeave(() => {
     </div>
 
     <div class="appearance-actions">
-      <button type="button" class="cancel" @click="cancel">Отмена</button>
-      <button type="button" class="save" :disabled="!dirty" @click="save">Сохранить</button>
+      <button type="button" class="cancel" @click="cancel">{{ t('Отмена') }}</button>
+      <button type="button" class="save" :disabled="!dirty" @click="save">{{ t('Сохранить') }}</button>
     </div>
     <p v-if="notice" role="status" class="save-notice">{{ notice }}</p>
     <p v-if="error" role="alert" class="save-error">{{ error }}</p>
-    <p class="storage-notice">Dock, стартовая страница и оформление сохраняются одним действием на этом устройстве. Перенос между устройствами пока не подключён.</p>
+    <p class="storage-notice">{{ t('Dock, стартовая страница и оформление сохраняются одним действием на этом устройстве. Перенос между устройствами пока не подключён.') }}</p>
   </section>
 </template>
 
 <style scoped>
 .appearance-page{max-width:780px;margin:0 auto;padding:26px 16px 46px;min-height:100%;display:flex;flex-direction:column;gap:0}
 .appearance-heading h1{font-size:28px;font-weight:800;letter-spacing:-.045em;margin:0}
-.appearance-heading p{color:#a4ada6;font-size:12px;margin:6px 0 0}
+.appearance-heading p{color:var(--ui-muted);font-size:12px;margin:6px 0 0}
 .appearance-body{margin-top:34px;display:grid;gap:22px}
 .appearance-section h2{font-size:15px;font-weight:720;margin:0 0 8px}
 #setting-field-dock,#setting-field-launch,#setting-field-theme,#setting-field-accent,#setting-field-size,#setting-field-language{scroll-margin-top:16px}
@@ -327,58 +343,58 @@ onBeforeRouteLeave(() => {
 #setting-field-dock:focus-visible,#setting-field-launch:focus-visible,#setting-field-theme:focus-visible,#setting-field-accent:focus-visible,#setting-field-size:focus-visible,#setting-field-language:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .visual-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
 .visual-options.accents{grid-template-columns:repeat(4,minmax(0,1fr))}
-.visual-choice{display:flex;justify-content:center;align-items:center;gap:8px;padding:12px 9px;border:1px solid #494e49;border-radius:8px;background:#2a2a2a;color:#e9e9e9;font-size:12px;cursor:pointer;min-height:46px}
-.visual-choice[aria-pressed="true"]{border-color:var(--accent);background:#273b2e}
+.visual-choice{display:flex;justify-content:center;align-items:center;gap:8px;padding:12px 9px;border:1px solid var(--ui-border-strong);border-radius:8px;background:var(--ui-control);color:var(--ui-text);font-size:12px;cursor:pointer;min-height:46px}
+.visual-choice[aria-pressed="true"]{border-color:var(--accent);background:var(--ui-accent-soft)}
 .visual-choice:focus-visible{outline:2px solid var(--accent)}
-.visual-hint{font-size:11px;color:#adb5ae;margin:11px 0 0}
+.visual-hint{font-size:11px;color:var(--ui-muted);margin:11px 0 0}
 .color-mark{display:block;width:18px;height:18px;flex:none;border:1px solid #ffffff54;border-radius:50%}
 @media(max-width:560px){.visual-options.accents{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.launch-hint{font-size:12px;line-height:1.55;color:#aeb5ae;margin:0 0 12px}
+.launch-hint{font-size:12px;line-height:1.55;color:var(--ui-muted);margin:0 0 12px}
 .launch-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .launch-option{display:flex;align-items:center;gap:9px;padding:13px 11px;
-  border:1px solid #404940;border-radius:8px;cursor:pointer;background:#282b28;min-height:72px}
-.launch-option.chosen{border-color:#1ed760;background:#293a2d}
-.launch-option input{width:17px;height:17px;flex:0 0 17px;accent-color:#1ed760}
+  border:1px solid var(--ui-border-strong);border-radius:8px;cursor:pointer;background:var(--ui-control);min-height:72px}
+.launch-option.chosen{border-color:var(--ui-accent-fill);background:var(--ui-accent-soft)}
+.launch-option input{width:17px;height:17px;flex:0 0 17px;accent-color:var(--ui-accent-fill)}
 .launch-option-content{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
 .launch-option-content strong{font-size:13px}
-.launch-option-content small{font-size:11px;color:#aab4ab;line-height:1.4}
+.launch-option-content small{font-size:11px;color:var(--ui-muted);line-height:1.4}
 @media(max-width:600px){.launch-options{grid-template-columns:1fr}}
 .dock-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:11px}
-.dock-heading h2{margin:0 0 4px}.dock-heading p{font-size:12px;color:#9da9a0;margin:0;max-width:520px}
-.dock-count{flex-shrink:0;font-size:12px;padding:7px 10px;color:#e9f5ec;background:#304036;border-radius:8px;font-weight:730}
-.appearance-panel{background:#202020;border:1px solid #303030;padding:15px;border-radius:10px}
-.appearance-panel h3{font-size:12px;color:#afb8b0;margin:0 0 9px;font-weight:650}
+.dock-heading h2{margin:0 0 4px}.dock-heading p{font-size:12px;color:var(--ui-accent-text);margin:0;max-width:520px}
+.dock-count{flex-shrink:0;font-size:12px;padding:7px 10px;color:var(--ui-accent-text);background:var(--ui-accent-soft);border-radius:8px;font-weight:730}
+.appearance-panel{background:var(--ui-surface);border:1px solid var(--ui-border);padding:15px;border-radius:10px}
+.appearance-panel h3{font-size:12px;color:var(--ui-muted);margin:0 0 9px;font-weight:650}
 .dock-list{display:grid;gap:7px}
-.dock-line{display:flex;align-items:center;gap:8px;min-height:49px;padding:6px 9px;background:#292c29;border:1px solid #3c443e;border-radius:8px}
-.dock-line:focus-within{border-color:#67ae77}
-.dock-grip{font-size:20px;letter-spacing:-3px;color:#849188;user-select:none;cursor:grab;padding:0 8px 0 1px}
+.dock-line{display:flex;align-items:center;gap:8px;min-height:49px;padding:6px 9px;background:var(--ui-control);border:1px solid var(--ui-border-strong);border-radius:8px}
+.dock-line:focus-within{border-color:var(--ui-accent-border)}
+.dock-grip{font-size:20px;letter-spacing:-3px;color:var(--ui-accent-text);user-select:none;cursor:grab;padding:0 8px 0 1px}
 .dock-label{font-size:13px;font-weight:650;flex:1;min-width:0}
-.required-label{font-size:10px;color:#acc9b3}
+.required-label{font-size:10px;color:var(--ui-accent-text)}
 .dock-actions{display:flex;gap:3px;flex-shrink:0}
-.dock-actions button{width:30px;height:31px;background:transparent;border:0;border-radius:5px;color:#c6d1c9;font-size:16px;cursor:pointer}
-.dock-actions button:hover:not(:disabled){background:#3b443d}
+.dock-actions button{width:30px;height:31px;background:transparent;border:0;border-radius:5px;color:var(--ui-accent-text);font-size:16px;cursor:pointer}
+.dock-actions button:hover:not(:disabled){background:var(--ui-hover)}
 .dock-actions button:disabled{opacity:.28;cursor:not-allowed}
 .available-heading{margin-top:20px!important}
 .available-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.dock-add{display:flex;gap:12px;align-items:center;justify-content:space-between;text-align:left;padding:9px 11px;min-height:43px;border:1px solid #444b46;border-radius:8px;background:#292c29;color:#eee;font:inherit;font-weight:600;font-size:12px;cursor:pointer}
-.dock-add:hover:not(:disabled){background:#34463a}
+.dock-add{display:flex;gap:12px;align-items:center;justify-content:space-between;text-align:left;padding:9px 11px;min-height:43px;border:1px solid var(--ui-border-strong);border-radius:8px;background:var(--ui-control);color:var(--ui-text);font:inherit;font-weight:600;font-size:12px;cursor:pointer}
+.dock-add:hover:not(:disabled){background:var(--ui-accent-soft)}
 .dock-add:disabled{opacity:.58;cursor:not-allowed}
 .dock-add span:first-child{min-width:0;overflow-wrap:anywhere}
-.dock-add small{display:block;font-weight:400;font-size:10px;color:#a6b0a9;margin-top:2px}
-.dock-plus{margin-left:auto;flex-shrink:0;font-size:18px;color:#b2cfb8}
-.empty-state{color:#aeb8b1;font-size:12px}
-.appearance-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:14px;color:#9da9a0;font-size:11px}
-.reset-action{background:transparent;border:1px solid #505850;padding:7px 10px;border-radius:7px;color:#c7d1c9;cursor:pointer;font-size:11px}
-.pending-appearance{color:#aab4ac;font-size:12px;line-height:1.7}
+.dock-add small{display:block;font-weight:400;font-size:10px;color:var(--ui-muted);margin-top:2px}
+.dock-plus{margin-left:auto;flex-shrink:0;font-size:18px;color:var(--ui-accent-text)}
+.empty-state{color:var(--ui-muted);font-size:12px}
+.appearance-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:14px;color:var(--ui-accent-text);font-size:11px}
+.reset-action{background:transparent;border:1px solid var(--ui-border-strong);padding:7px 10px;border-radius:7px;color:var(--ui-secondary);cursor:pointer;font-size:11px}
+.pending-appearance{color:var(--ui-muted);font-size:12px;line-height:1.7}
 .pending-appearance p{margin:0}
-.appearance-actions{position:sticky;bottom:0;z-index:4;display:flex;gap:9px;padding:12px 0;margin-top:22px;background:linear-gradient(180deg,transparent,#121212 24%)}
-.appearance-actions button{flex:1;padding:12px 15px;border-radius:9px;border:1px solid #555;min-height:44px;background:#303030;color:#fff;cursor:pointer;font-size:13px;font-weight:700}
-.appearance-actions button.save{background:#1ed760;color:#111d14;border-color:#1ed760}
+.appearance-actions{position:sticky;bottom:0;z-index:4;display:flex;gap:9px;padding:12px 0;margin-top:22px;background:linear-gradient(180deg,transparent,var(--ui-bg) 24%)}
+.appearance-actions button{flex:1;padding:12px 15px;border-radius:9px;border:1px solid var(--ui-border-strong);min-height:44px;background:var(--ui-raised);color:var(--ui-text);cursor:pointer;font-size:13px;font-weight:700}
+.appearance-actions button.save{background:var(--ui-accent-fill);color:var(--ui-accent-on);border-color:var(--ui-accent-fill)}
 .appearance-actions button:disabled{opacity:.42;cursor:not-allowed}
 .save-notice{font-size:12px;color:#91edac;margin:8px 0}
 .save-error{font-size:12px;color:#ff9e9e;margin:8px 0}
-.storage-notice{font-size:11px;color:#a1aba3;line-height:1.5;margin:10px 0 0}
-.appearance-page button:focus-visible{outline:2px solid #a6f3b9;outline-offset:2px}
+.storage-notice{font-size:11px;color:var(--ui-muted);line-height:1.5;margin:10px 0 0}
+.appearance-page button:focus-visible{outline:2px solid var(--ui-accent-border);outline-offset:2px}
 @media(max-width:470px){.appearance-page{padding:20px 12px 38px}.available-list{grid-template-columns:1fr}.dock-line{gap:5px}.required-label{font-size:9px}.dock-actions button{width:27px}.appearance-panel{padding:11px}.dock-grip{padding-right:3px}}
 @media(prefers-reduced-motion:reduce){.appearance-page *{scroll-behavior:auto!important}}
 
@@ -420,9 +436,25 @@ onBeforeRouteLeave(() => {
 .option-copy small{font-size:.81em;color:var(--muted);line-height:1.35}
 .option-mark{width:20px;height:20px;flex:none;display:grid;place-items:center;color:var(--ui-accent)}
 .option-mark svg{width:19px;height:19px}
-.appearance-page{--ui-accent:var(--accent);--text-scale:var(--ui-text-scale);--line:#373737;--soft-bg:#292929;--text:#f3f3f3;--muted:#aaa;--raised:#333;--ui-accent-ink:#102719}
+.appearance-page{--ui-accent:var(--ui-accent-fill);--text-scale:var(--ui-text-scale);--line:var(--ui-border);--soft-bg:var(--ui-control);--text:var(--ui-text);--muted:var(--ui-muted);--raised:var(--ui-raised);--ui-accent-ink:var(--ui-accent-on)}
 .appearance-page .theme-card,.appearance-page .color-button,.appearance-page .seg-button,.appearance-page .option-row{cursor:pointer}
 .appearance-page .theme-card:focus-visible,.appearance-page .color-button:focus-visible,.appearance-page .seg-button:focus-visible,.appearance-page .option-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-:global(:root[data-ui-scheme="light"]) .appearance-page{--soft-bg:#ededed;--text:#262d27;--muted:#68746a;--line:#cbd4cc}
+
 :global(:root[data-ui-scheme="light"]) .appearance-page .option-panel,:global(:root[data-ui-scheme="light"]) .appearance-page .option-list{background:#fff}
+/* Native appearance controls preserve existing preview/commit boundaries. */
+.appearance-page{padding:12px 16px 26px}
+.appearance-heading h1{font-size:24px}
+.appearance-heading p,.visual-hint,.launch-hint,.dock-heading p,.option-help{font-size:15px;line-height:1.45}
+.appearance-body{margin-top:22px;gap:25px}
+.appearance-section h2{font-size:20px}
+.visual-choice,.launch-option,.dock-add{border-radius:16px;font-size:16px;min-height:50px}
+.launch-option-content strong,.dock-label{font-size:17px}
+.launch-option-content small,.dock-add small{font-size:13px}
+.appearance-panel{padding:0;border:0;background:transparent}
+.appearance-panel h3{font-size:15px}
+.dock-line{border:0;border-bottom:1px solid var(--ui-border);border-radius:0;background:transparent;min-height:58px;padding:6px 0}
+.dock-actions button{width:44px;height:44px;border-radius:50%;font-size:20px}
+.appearance-actions button{min-height:50px;border-radius:25px;font-size:17px}
+.appearance-meta,.storage-notice{font-size:14px}
+@media(max-width:375px){.dock-actions{gap:0}.dock-actions button{width:40px;height:44px}.dock-label{font-size:15px}}
 </style>
