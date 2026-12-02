@@ -225,6 +225,30 @@ final class PhotoGrantTest extends TestCase
         $this->assertDatabaseCount('photo_access_grants',2);
     }
 
+    public function test_p1_personal_sharing_cannot_bypass_current_assignment_view_ceiling():void
+    {
+        $digest=$this->publishRecipientKey();$assignmentId=$this->acceptedAssignment();
+        $this->become('owner');
+        $existing=$this->contract($digest);$this->postJson('/shares/v1/grants',$existing)->assertCreated();
+        $scoped=$this->scopePhotoGrant($this->contract($digest),$assignmentId);
+        $this->postJson('/shares/v1/grants',$scoped)->assertCreated();
+        $a=DB::table('assignment_records_v1')->where('id',$assignmentId)->first();
+        // Projection of an owner-signed policy amendment; admission of its
+        // full transport shape is covered by AssignmentV1Test.
+        $policy=json_encode(['version'=>12,'assignmentId'=>$a->id,'ownerAccountId'=>$a->owner_account_id,
+            'rootPolicyHash'=>hash('sha256',$a->contract_json),'toPolicyRevision'=>2,
+            'viewMode'=>'preview','allowShare'=>true],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        DB::table('assignment_records_v1')->where('id',$a->id)->update([
+            'policy_revision'=>2,'latest_policy_contract'=>$policy,
+            'latest_policy_signature'=>$this->signature('recipient',"pb3.assignment-policy.v12\n".$policy),
+        ]);
+        $this->postJson('/shares/v1/grants',$this->contract($digest))->assertConflict();
+        $this->postJson('/shares/v1/grants',$existing)->assertOk()->assertJsonPath('unchanged',true);
+        $this->become('recipient');
+        $this->getJson('/shares/v1/grants/'.json_decode($existing['contract'],true)['grantId'])->assertOk();
+        $this->assertDatabaseCount('photo_access_grants',2);
+    }
+
     public function test_scoped_photo_grant_blocks_migration_rollback_even_if_revoked():void
     {
         $digest=$this->publishRecipientKey();

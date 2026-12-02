@@ -322,6 +322,10 @@ final class AssignmentV1Test extends TestCase
         $g=json_decode($oldGrant->contract_json,true);$g['grantId']=(string)Str::uuid();
         $grant=$this->signed('recipient','pb3.media-grant.v2',$g);
         $grantUrl='/media-shares/v1/grants';
+        DB::table('account_exchange_keys')->insertOrIgnore([
+            'account_id'=>$old->owner_account_id,'descriptor'=>'fixture','account_signature'=>'fixture',
+            'sealed_private'=>'{}','descriptor_hash'=>$g['recipientKeyDigest'],'created_at'=>now(),'updated_at'=>now(),
+        ]);
         $this->postJson($grantUrl,$grant)->assertConflict();
         $bind=['version'=>1,'assignmentId'=>$this->assignmentId,'grantId'=>$g['grantId'],
             'grantHash'=>hash('sha256',$grant['contract']),'ownerAccountId'=>$g['ownerAccountId'],

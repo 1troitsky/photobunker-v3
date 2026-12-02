@@ -118,6 +118,22 @@ final class AssignmentFileAccess
         return array_values(array_unique(array_merge($owned,$submitted)));
     }
 
+    /** Legacy P1 photos that have an accepted assignment association
+     * must not bypass the discretionary sharing ceiling via personal v1.
+     * Existing independent grants are not recalled. No plaintext inspection. */
+    public static function requireUnscopedPhotoSharing(string $accountId,string $photoId):void
+    {
+        $submitted=DB::table('assignment_submissions_v1')->where('contributor_account_id',$accountId)
+            ->where('photo_id',$photoId)->pluck('assignment_id')->all();
+        $scoped=DB::table('photo_access_grants')->where('owner_account_id',$accountId)
+            ->where('photo_id',$photoId)->whereNotNull('assignment_id')->pluck('assignment_id')->all();
+        $ids=array_values(array_unique(array_merge($submitted,$scoped)));
+        if(!$ids)return;
+        $rows=DB::table('assignment_records_v1')->whereIn('id',$ids)->orderBy('id')->lockForUpdate()->get();
+        abort_unless($rows->count()===count($ids),409);
+        foreach($rows as $a)abort_unless(self::viewMode($a)==='full'&&self::permitsShare($a),409,'assignment.view_restricted');
+    }
+
     /** The authenticated mutator holds its account/asset locks; re-check
      * each live assignment's policy before editing a linked version. */
     public static function requireMediaEdit(string $accountId,array $mediaIds):void

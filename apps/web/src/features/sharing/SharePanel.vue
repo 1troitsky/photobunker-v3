@@ -119,7 +119,12 @@ function send(photoId:string):void {
     status.value='Конверт сохранён в локальной очереди: '+grantId.slice(0,8)
     await flushRecipientGrants()
     const settled=await listOutgoingGrants()
-    if(stillCurrent(session,epoch))outgoing.value=settled
+    if(stillCurrent(session,epoch)){
+      outgoing.value=settled
+      const result=settled.find(row=>row.id===grantId)
+      if(result?.state==='conflict'){status.value='';throw Error(result.lastError??'share.operation_failed')}
+      if(result?.state==='sent')status.value='Доступ подтверждён сервером.'
+    }
   })
 }
 function refreshGrants():void {

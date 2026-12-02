@@ -113,6 +113,7 @@ final class PhotoGrantController extends Controller
                     $recipient->id,$grant['expiresAt'],'photo');
                 AScope::requirePhotoCapture($assignment,$photo);
             }
+            if($grant['version']===1)\App\Assignments\AssignmentFileAccess::requireUnscopedPhotoSharing($owner->id,$photo->id);
             AScope::requireGrantEpoch($grant,$body,$owner);
             DB::table('photo_access_grants')->insert([
                 'id'=>$grant['grantId'],'photo_id'=>$photo->id,'owner_account_id'=>$owner->id,
