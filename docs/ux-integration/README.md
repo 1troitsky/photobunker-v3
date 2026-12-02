@@ -50,3 +50,5 @@ A future implementation PR must cite at least one edge ID (e.g. N-07) and journe
 ## Owner-approved visual revision — 2026-12-01
 
 [Native UI](NATIVE-UI-20261201.md) supersedes the historical visual rules for the six approved screens. The exact PB2 source tree remains immutable; functional, security and local-first contracts are retained.
+
+Результаты проверки кода, ограничения по ролям и актуальные снимки экранов собраны в [приёмке Native UX от 02.12.2026](../audits/PB3-FINAL-INTEGRATION-ACCEPTANCE-20261202.md).
