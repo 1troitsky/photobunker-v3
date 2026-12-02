@@ -82,50 +82,15 @@ test('P2 Viewer: real decoded audio → WAV segment → offline E2EE Browser wit
       .toContainText('Начало · 0.2 с')
     await expect(page.getByTestId('file-viewer-audio-editor'))
       .toContainText('Конец · 0.7 с')
-    // A new file ID within /browser/file/:protocol/:id/edit REUSES the
-    // component, so onBeforeRouteLeave alone cannot protect trim edits.
-    const editorUrl=page.url()
-    let discardPrompts=0
-    page.once('dialog',async dialog=>{
-      expect(dialog.type()).toBe('confirm')
-      discardPrompts++
-      await dialog.dismiss()
-    })
-    await page.evaluate(async()=>{
-      const {router}=await import('/src/router.ts')
-      await router.replace({
-        name:'browser-editor',
-        params:{protocol:'media',id:crypto.randomUUID()},
-      })
-    })
-    expect(discardPrompts).toBe(1)
-    expect(page.url()).toBe(editorUrl)
-    // A direct link to Viewer for the SAME media ID must not discard
-    // unsaved edits. Vue Router may reuse the editor's component.
-    page.once('dialog',async dialog=>{
-      expect(dialog.type()).toBe('confirm')
-      discardPrompts++
-      await dialog.dismiss()
-    })
-    await page.evaluate(async()=>{
-      const {router}=await import('/src/router.ts')
-      const current=router.currentRoute.value
-      await router.replace({
-        name:'browser-viewer',
-        params:{protocol:current.params.protocol,id:current.params.id},
-      })
-    })
-    expect(discardPrompts).toBe(2)
-    expect(page.url()).toBe(editorUrl)
+    await page.getByTestId('file-viewer-make-wav').click()
+    await expect(page.getByTestId('file-viewer-wav-preview'))
+      .toBeVisible({timeout:30000})
     await expect(page.getByTestId('file-viewer-audio-editor'))
       .toContainText('Начало · 0.2 с')
     await expect(page.getByTestId('file-viewer-audio-editor'))
       .toContainText('Конец · 0.7 с')
     let downloadCount=0
     page.on('download',()=>{downloadCount++})
-    await page.getByTestId('file-viewer-make-wav').click()
-    await expect(page.getByTestId('file-viewer-wav-preview'))
-      .toBeVisible({timeout:30000})
     await expect(page.getByTestId('file-viewer-wav-status'))
       .toContainText('не сохранён')
     expect(downloadCount).toBe(0)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {t} from '../ui/fieldwork/ui-language'
 import {computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, watch} from 'vue'
-import {onBeforeRouteLeave,useRoute} from 'vue-router'
+import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import {dockTabMemory,dockScrollTop,beginDockScrollRestore} from '../ui/fieldwork/dock-tab-memory'
 import {activeSession} from '../features/identity/application/session'
 import {
@@ -20,6 +20,7 @@ import type {MessageDraft} from '../features/messages/application/message-drafts
 type Filter='all'|'unread'|'teams'
 defineOptions({name:'MessagesView'})
 const route=useRoute()
+const router=useRouter()
 const lease=dockTabMemory.lease()
 const tabActive=ref(true)
 const isActive=()=>tabActive.value&&route.path==='/messages'
@@ -51,9 +52,12 @@ let run=0
 let saveTimer:ReturnType<typeof setTimeout>|null=null
 let lastDurableBody=''
 let inFlightSaves=0
+let queuedSave:{peer:ConfirmedContact;body:string;owner:string;token:number;allowInactive:boolean}|null=null
+let inputSaveLoop:Promise<void>|null=null
 let returnFocus:HTMLElement|null=null
 let modalBackground:HTMLElement|null=null
 let previousBackgroundInert=false
+let removeNavigationGuard:(()=>void)|undefined
 
 // Messages 1.1 is a fullscreen modal, not merely an overlaid panel.
 // While it is open, the shared Shell (including its header and Dock) must
@@ -80,7 +84,10 @@ function identity():string{
   ].join('|'):''
 }
 function matches(owner:string,token:number):boolean{
-  return isActive()&&owner===identity()&&run===token
+  return isActive()&&owned(owner,token)
+}
+function owned(owner:string,token:number):boolean{
+  return owner===identity()&&run===token
 }
 const draftRows=computed(()=>{
   const query=search.value.trim().toLocaleLowerCase()
@@ -161,21 +168,32 @@ function rememberInput():void{
   if(saveTimer!==null)clearTimeout(saveTimer)
   const peer=selected.value,owner=identity(),token=run
   if(!peer||!owner)return
-  const body=editor.value
-  saveTimer=setTimeout(()=>{
-    saveTimer=null
-    void persist(peer,body,owner,token)
-  },350)
+  queueInputSave(peer,editor.value,owner,token,false)
+}
+function queueInputSave(
+  peer:ConfirmedContact,body:string,owner:string,token:number,allowInactive:boolean,
+):Promise<void>{
+  queuedSave={peer,body,owner,token,allowInactive}
+  if(!inputSaveLoop)inputSaveLoop=(async()=>{
+    while(queuedSave){
+      const job=queuedSave
+      queuedSave=null
+      await persist(job.peer,job.body,job.owner,job.token,job.allowInactive)
+    }
+  })().finally(()=>{inputSaveLoop=null})
+  return inputSaveLoop
 }
 async function persist(
   peer:ConfirmedContact,body:string,owner:string,token:number,
+  allowInactive=false,
 ):Promise<boolean>{
-  if(!matches(owner,token))return false
+  const valid=()=>allowInactive?owned(owner,token):matches(owner,token)
+  if(!valid())return false
   inFlightSaves++
   draftSaving.value=true
   try{
     await saveMessageDraft(peer,body)
-    if(!matches(owner,token)||editor.value!==body)return false
+    if(!valid()||editor.value!==body)return false
     lastDurableBody=body
     if(!body.trim()){
       drafts.value=drafts.value.filter(x=>x.peerAccountId!==peer.peerAccountId)
@@ -190,7 +208,7 @@ async function persist(
     error.value=''
     return true
   }catch(e){
-    if(matches(owner,token)){
+    if(valid()){
       // A failed local encrypted write is NOT a saved draft. Keep the editor
       // mounted and plaintext available ONLY inside the active session.
       error.value='Не удалось сохранить зашифрованный черновик. Текст остался в редакторе — повторите попытку.'
@@ -198,7 +216,7 @@ async function persist(
     return false
   }
   finally{
-    if(matches(owner,token)){
+    if(valid()){
       inFlightSaves=Math.max(0,inFlightSaves-1)
       draftSaving.value=inFlightSaves>0
     }
@@ -291,7 +309,15 @@ function newConversation():void{
 // if newer editor content supersedes the in-flight write. Browser hard
 // reload/OS process kill cannot be protected by a Vue Router guard.
 onBeforeRouteLeave(async(to,from)=>{
-  if(threadOpen.value){await close();if(threadOpen.value)return false}
+  if(threadOpen.value){
+    if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null}
+    const owner=identity(),token=run,peer=selected.value
+    const body=editor.value
+    if(!peer)return false
+    await queueInputSave(peer,body,owner,token,true)
+    if(lastDurableBody!==body)return false
+    dismissWithoutSave()
+  }
   if(dockTabMemory.valid(lease)&&dockTabMemory.isSwitch(from,to))
     savedControls={route:from.fullPath,filter:filter.value,searchOpen:searchOpen.value,search:search.value,pickerOpen:pickerOpen.value,scrollTop:dockScrollTop()}
   else savedControls=null
@@ -337,17 +363,33 @@ function suspendMessages():void{
     clearTimeout(saveTimer)
     void saveMessageDraft(selected.value,editor.value).catch(()=>{})
   }
-  ++run;dismissWithoutSave();contacts.value=[];drafts.value=[]
+  ++run;queuedSave=null;dismissWithoutSave();contacts.value=[];drafts.value=[]
   filter.value='all';searchOpen.value=false;search.value='';loading.value=false;error.value=''
   if(!dockTabMemory.valid(lease))savedControls=null
   setModalBackground(false)
   window.removeEventListener('keydown',keyboard)
   window.removeEventListener('beforeunload',warnBeforeHardExit)
 }
-onMounted(resumeMessages)
+onMounted(()=>{
+  removeNavigationGuard=router.beforeEach(async(to,from)=>{
+    if(from.path!=='/messages'||to.path==='/messages'||!threadOpen.value)return true
+    if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null}
+    const owner=identity(),token=run,peer=selected.value
+    const body=editor.value
+    if(!peer)return false
+    await queueInputSave(peer,body,owner,token,true)
+    if(lastDurableBody!==body)return false
+    dismissWithoutSave()
+    return true
+  })
+  resumeMessages()
+})
 onActivated(()=>{if(!tabActive.value)resumeMessages()})
 onDeactivated(suspendMessages)
-onBeforeUnmount(suspendMessages)
+onBeforeUnmount(()=>{
+  removeNavigationGuard?.();removeNavigationGuard=undefined
+  suspendMessages()
+})
 </script>
 
 <template>

@@ -19,7 +19,7 @@ test('UX: settings hub provides real Contacts route without breaking Key-Only Id
     await expect(page.getByRole('heading',{name:'Настройки',exact:true})).toBeVisible()
     const contacts = page.getByTestId('settings-nav-contacts-teams')
     await expect(contacts).toHaveAttribute('href','/contacts')
-    await expect(page.getByTestId('settings-nav-profile-card')).toHaveAttribute('href','/settings/profile')
+    await expect(page.getByTestId('settings-own-profile')).toHaveAttribute('href','/settings/profile')
     await expect(page.getByTestId('settings-nav-appearance'))
       .toHaveAttribute('href','/settings/appearance')
     await expect(page.getByTestId('settings-nav-security-privacy')).toHaveAttribute('href','/settings/security')
@@ -32,6 +32,7 @@ test('UX: settings hub provides real Contacts route without breaking Key-Only Id
     await page.getByRole('navigation',{name:'Главная навигация'})
       .getByRole('link',{name:'Профиль / Настройки',exact:true}).click()
     await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
+    await page.goto('/settings?section=access')
     await expect(page.getByRole('button',{name:'Проверить сессию'})).toBeVisible()
     await expect(page.getByRole('button',{name:'Выйти'})).toBeEnabled()
 

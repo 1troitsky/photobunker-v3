@@ -1,4 +1,4 @@
-import {browserControl,exchangeReady} from './support/browser-ui'
+import {exchangeReady} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
 
 // Hard route navigation mounts Vue before the asynchronous verified login proof.
@@ -81,43 +81,61 @@ test('P2 contributor: signed imported Photo MediaFile receipt requires scoped E2
 
     await owner.goto('/assignments')
     await awaitVerifiedSubmissionSession(owner,ownerIdentity)
-    await owner.getByRole('button',{name:'Создать задание'}).click()
+    await owner.getByRole('button',{name:'Новое задание',exact:true}).click()
     await owner.locator('#assignment-title')
       .fill('Signed P2 imported photo assignment')
     await owner.locator('#assignment-instructions')
       .fill('Explicit participant consent, not verified camera capture')
-    await owner.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-    await browserControl(owner,'Синхронизировать')
-    await expect(owner.locator('.assignment-detail code').first())
-      .toBeVisible({timeout:30000})
-    const assignmentId=(await owner.locator('.assignment-detail code').first()
-      .textContent())?.trim()??''
+    await owner.getByTestId('assignment-editor-save').click()
+    const assignmentId=await owner.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      const row=(await a.listLocalAssignmentDrafts()).at(-1)
+      if(!row)throw Error('qa408.assignment_not_durable')
+      return row.id
+    })
+    await owner.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+    })
     expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
 
     // A↔B is established by an independently confirmed key fingerprint.
-    await owner.getByTestId('open-fieldwork-editor').click()
+    await owner.goto('/assignments/'+assignmentId+'/edit')
+    await awaitVerifiedSubmissionSession(owner,ownerIdentity)
+    await expect(owner.getByTestId('fieldwork-assignment-editor')).toBeVisible()
     await owner.getByRole('tab',{name:'Участники'}).click()
-    await owner.locator('#editor-recipient-id').fill(contributorId)
-    await owner.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
-    await owner.getByLabel('Я независимо сверил отпечаток').check()
-    await owner.getByRole('button',{name:'Подтвердить ключ'}).click()
-    await owner.getByRole('button',{name:'Отправить подписанное приглашение'})
+    await owner.getByRole('button',{name:/Добавить участника/}).click()
+    const inviteSheet=owner.getByRole('dialog',{name:'Добавить участника'})
+    await inviteSheet.locator('#editor-recipient-id').fill(contributorId)
+    await inviteSheet.getByRole('button',{name:'Проверить ключ исполнителя'}).click()
+    await inviteSheet.getByLabel('Я независимо сверил отпечаток').check()
+    await inviteSheet.getByRole('button',{name:'Подтвердить ключ'}).click()
+    await inviteSheet.getByRole('button',{name:'Отправить подписанное приглашение'})
       .click()
     await expect(owner.getByText(/Подписанное приглашение в очереди:/))
       .toBeVisible({timeout:20000})
-    await owner.getByRole('link',{name:'Назад к заданиям'}).click()
-    await owner.getByRole('button',{name:'Открыть',exact:true}).first().click()
-    await browserControl(owner,'Синхронизировать')
+    await owner.evaluate(async()=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+    })
 
     await contributor.goto('/assignments')
     await awaitVerifiedSubmissionSession(contributor,contributorIdentity)
-    await browserControl(contributor,'Обновить')
     await expect(contributor.getByText('Приглашения',{exact:true})).toBeVisible()
     await contributor.getByRole('button',{name:'Ключ владельца'}).click()
     await contributor.getByLabel('Я сверил отпечаток владельца').check()
     await contributor.getByRole('button',{name:'Подтвердить владельца'}).click()
     await contributor.getByRole('button',{name:'Принять задание'}).click()
-    await contributor.getByRole('button',{name:'Открыть',exact:true}).first().click()
+    await expect.poll(()=>contributor.evaluate(async id=>{
+      const a=await import('/src/features/assignments/application/assignment-outbox.ts')
+      await a.flushAssignmentOutbox()
+      return (await a.listAssignmentOperations()).filter(x=>x.kind==='accept'
+        &&JSON.parse(x.contract).assignmentId===id).at(-1)?.state
+    },assignmentId),{timeout:45000}).toBe('sent')
+    await contributor.getByTestId('assignment-card-'+assignmentId)
+      .locator('.task-title').click()
+    await contributor.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await contributor.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     await contributor.getByRole('button',{name:'Проверить ключ владельца'}).click()
     await expect(contributor.getByText('Владелец подтверждён')).toBeVisible()
 
@@ -168,8 +186,10 @@ test('P2 contributor: signed imported Photo MediaFile receipt requires scoped E2
       return {status:response.status,count:data.items.length}
     },assignmentId)
     expect(serverReceipt).toEqual({status:200,count:1})
-    await browserControl(owner,'Обновить')
-    await owner.getByRole('button',{name:'Открыть',exact:true}).first().click()
+    await owner.getByTestId('assignment-card-'+assignmentId)
+      .locator('.task-title').click()
+    await owner.getByRole('button',{name:'Открыть задание',exact:true}).click()
+    await owner.getByRole('button',{name:'Участники и материалы',exact:true}).click()
     // A silently skipped refresh is now an explicit failure: unlike a toast,
     // an actual authenticated endpoint response proves the request ran.
     const [mediaListResponse]=await Promise.all([
@@ -207,7 +227,6 @@ test('P2 contributor: signed imported Photo MediaFile receipt requires scoped E2
       const g=await import('/src/features/media/application/media-grants.ts')
       await g.revokeMediaGrant(grantId)
     },signed.receipt.mediaGrantId)
-    await browserControl(owner,'Обновить')
     await owner.getByRole('button',{name:'Обновить материалы'}).click()
     await expect(owner.getByTestId('assignment-media-submission')).toHaveCount(0)
     const after=await owner.evaluate(async id=>{

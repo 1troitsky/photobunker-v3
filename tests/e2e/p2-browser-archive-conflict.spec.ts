@@ -6,7 +6,7 @@ import {expect,test} from '@playwright/test'
 import type {Locator} from '@playwright/test'
 
 async function ensureFileMenu(row:Locator):Promise<void>{
-  if(await row.getByTestId('browser-file-menu-panel').count()===0)
+  if(!await row.page().getByTestId('browser-file-menu-panel').isVisible())
     await row.getByTestId('browser-file-menu-toggle').click()
 }
 
@@ -42,16 +42,17 @@ test('P2 Archive: unresolved signed delete/archival command cannot be discarded;
     await browserControl(page,'Обновить')
     const row=page.locator('[data-testid^="browser-row-media:"]')
     await ensureFileMenu(row)
-    await expect(row.getByRole('button',{name:/Архивировать файл/})).toBeVisible()
+    await expect(page.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Архивировать файл/})).toBeVisible()
     const id=(await row.getAttribute('data-testid'))!
       .slice('browser-row-media:'.length)
 
     // The first signed request is never delivered. The mere absence of a
     // server operation is NOT sufficient reason to drop its encrypted outbox.
     await page.route('**/browser/v1/archive/actions',route=>route.abort('failed'))
-    page.once('dialog',dialog=>dialog.accept())
     await ensureFileMenu(row)
-    await row.getByRole('button',{name:/Архивировать файл/}).click()
+    await page.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Архивировать файл/}).click()
+    await page.getByTestId('browser-archive-confirmation')
+      .getByRole('button',{name:'В архив',exact:true}).click()
     await expect(page.getByTestId('browser-archive-pending')).toBeVisible()
     await page.unroute('**/browser/v1/archive/actions')
     await page.getByTestId('browser-archive-inspect').click()

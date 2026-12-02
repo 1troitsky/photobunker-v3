@@ -110,9 +110,7 @@ test('P1/P2 integration: Camera encrypted audio queue → Storage visibility →
       size: plainSize, first: 11, middle: 19, last: 29,
     })
 
-    await page.getByRole('navigation', { name: 'Главная навигация' })
-      .getByRole('link', { name: 'Настройки' }).click()
-    await page.getByTestId('settings-nav-data-storage').click()
+    await page.goto('/settings/storage')
     await expect(page.getByTestId('storage-local-ready')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('storage-local-pending-count')).toHaveText('0')
     await page.getByTestId('storage-open-queue').click()

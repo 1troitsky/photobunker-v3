@@ -33,7 +33,7 @@ test('P2 V-46: real encrypted 2-second VP8 → Video Editor range preview/apply/
     await page.goto('/browser/file/media/'+sourceId)
     await expect(page.getByTestId('file-viewer-video')).toBeVisible()
     await page.getByTestId('viewer-action-edit').click()
-    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+sourceId+'/edit$'))
+    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+sourceId+'/edit(?:\\?.*)?$'))
     const video=page.getByTestId('file-viewer-video')
     await expect(video).toBeVisible()
     await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>
@@ -81,9 +81,8 @@ test('P2 V-46: real encrypted 2-second VP8 → Video Editor range preview/apply/
     // warning. This synthetic event checks the guard, not an OS prompt.
     expect(await hardExitBlocked()).toBe(true)
 
-    page.once('dialog',dialog=>dialog.dismiss())
-    await page.getByTestId('editor-shell-cancel').click()
-    await expect(page).toHaveURL(/\/edit$/)
+    // Reset is the explicit in-editor discard action. The shell Cancel
+    // returns to the viewer after the draft is clean.
     await page.getByTestId('file-editor-video-reset').click()
     await expect(page.getByTestId('file-editor-video-applied')).toHaveCount(0)
     await expect(page.getByTestId('file-editor-video-selected'))

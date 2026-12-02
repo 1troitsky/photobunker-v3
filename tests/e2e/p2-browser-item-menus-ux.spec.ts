@@ -27,10 +27,10 @@ test('Browser v3: file and encrypted-folder three-dot actions use original local
   const mediaId=(await row.getAttribute('data-testid'))!.split(':')[1]!
   const trigger=row.getByTestId('browser-file-menu-toggle')
   await expect(trigger).toHaveAttribute('aria-expanded','false')
-  await expect(row.getByTestId('browser-file-menu-panel')).toHaveCount(0)
+  await expect(page.getByTestId('browser-file-menu-panel')).toHaveCount(0)
   await trigger.click()
   await expect(trigger).toHaveAttribute('aria-expanded','true')
-  const panel=row.getByTestId('browser-file-menu-panel')
+  const panel=page.getByTestId('browser-file-menu-panel')
   await expect(panel).toHaveAttribute('role','dialog')
   const bounds=await panel.boundingBox()
   expect(bounds).not.toBeNull()
@@ -39,9 +39,7 @@ test('Browser v3: file and encrypted-folder three-dot actions use original local
   await expect(panel.getByRole('link',{
     name:'Полный просмотр файла '+mediaId,
   })).toBeVisible()
-  await expect(panel.getByRole('combobox',{
-    name:'Папка файла '+mediaId,
-  })).toBeVisible()
+  await expect(panel.getByRole('button',{name:'Переместить',exact:true})).toBeVisible()
   await panel.getByRole('link',{
     name:'Полный просмотр файла '+mediaId,
   }).press('Escape')
@@ -50,21 +48,24 @@ test('Browser v3: file and encrypted-folder three-dot actions use original local
 
   await trigger.click()
   await panel.getByRole('button',{name:'Закрыть меню файла'}).click()
-  await page.getByTestId('browser-tab-personal').click()
   await expect(panel).toHaveCount(0)
-  await page.getByTestId('browser-tab-active').click()
   await trigger.click()
-  await panel.getByRole('combobox',{name:'Папка файла '+mediaId})
-    .selectOption({label:'Private Actions'})
-  await expect(row).toHaveCount(0)
+  await panel.getByRole('button',{name:'Переместить',exact:true}).click()
+  const move=page.getByRole('dialog',{name:'Переместить'})
+  await move.locator('#browser-move-destination').selectOption({label:'Private Actions'})
+  await move.getByRole('button',{name:'Переместить',exact:true}).click()
+  await expect.poll(()=>page.evaluate(async id=>{
+    const folders=await import('/src/features/browser/application/folder-workspace.ts')
+    return (await folders.loadFolderWorkspace()).placements['media:'+id]??null
+  },mediaId)).not.toBeNull()
+  await context.setOffline(false);await page.reload();await context.setOffline(true)
+  await page.getByTestId('browser-tab-active').click()
   await page.getByRole('button',{name:'Private Actions',exact:true}).click()
   await expect(row).toHaveCount(1)
   await page.getByTestId('browser-folder-up').click()
   await expect(row).toHaveCount(0)
 
-  const folderTrigger=page.getByRole('button',{
-    name:'Действия с папкой Private Actions',
-  })
+  const folderTrigger=page.getByRole('button',{name:'Действия: Private Actions'})
   await expect(folderTrigger).toHaveAttribute('aria-expanded','false')
   await folderTrigger.click()
   const folderPanel=page.getByTestId('browser-folder-menu-panel')
@@ -72,9 +73,7 @@ test('Browser v3: file and encrypted-folder three-dot actions use original local
   await expect(folderPanel.getByRole('button',{
     name:'Переименовать Private Actions',
   })).toBeVisible()
-  await expect(folderPanel.getByRole('combobox',{
-    name:'Переместить папку Private Actions',
-  })).toBeVisible()
+  await expect(folderPanel.getByRole('button',{name:'Переместить',exact:true})).toBeVisible()
   await folderPanel.getByRole('button',{
     name:'Переименовать Private Actions',
   }).press('Escape')

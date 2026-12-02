@@ -59,14 +59,14 @@ test('P2 Viewer: decoded video frame → volatile JPEG → offline E2EE Browser 
     // then take and encrypt the frame on an offline, already loaded page.
     await context.setOffline(false)
     await page.goto('/browser/file/media/'+source.id)
+    await expect(page.getByTestId('file-viewer-summary'))
+      .toContainText('PRIVATE-SOURCE-VIDEO.webm')
     // Accepted File Viewer opens media in a fixed scene; editor is a sheet.
     await page.getByTestId('viewer-action-edit').click()
     const video=page.getByTestId('file-viewer-video')
     await expect(video).toBeVisible()
     await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState),
       {timeout:30000}).toBeGreaterThanOrEqual(2)
-    await expect(page.getByTestId('file-viewer-info'))
-      .toContainText('PRIVATE-SOURCE-VIDEO.webm')
     await context.setOffline(true)
     let unconfirmedDownloads=0
     page.on('download',()=>{unconfirmedDownloads++})

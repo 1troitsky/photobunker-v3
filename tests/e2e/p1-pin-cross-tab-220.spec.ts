@@ -14,7 +14,7 @@ test('P3-220: live tab blocks PIN seal; cooperative closure allows guarded PIN +
   const first=await ctx.newPage()
   const second=await ctx.newPage()
   try{
-    await first.goto('/settings')
+    await first.goto('/settings?section=access')
     await expect(first.getByRole('button',{name:'Создать ключ'})).toBeVisible()
     const accountId=await first.evaluate(async()=>{
       const protocol=await import('/src/features/identity/infrastructure/crypto.ts')
@@ -38,7 +38,7 @@ test('P3-220: live tab blocks PIN seal; cooperative closure allows guarded PIN +
 
     // Another tab has a separate JS heap/activeSession but the same saved
     // nonextractable browser keys in IndexedDB.
-    await second.goto('/settings')
+    await second.goto('/settings?section=access')
     await expect(second.getByText('Локальный режим; сервер недоступен'))
       .toBeVisible()
     const blocked=await second.evaluate(async(expectedId)=>{

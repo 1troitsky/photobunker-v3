@@ -474,6 +474,7 @@ const english:Readonly<Record<string,string>>=Object.freeze({
   "Не удалось открыть системное сохранение Recovery Key.": "Could not open the system Recovery Key save dialog.",
   "Подтверждённая сессия": "Verified session",
   "Локальный режим; сервер недоступен": "Local mode; server unavailable",
+  "Локальный режим. Показаны сохранённые зашифрованные уведомления.": "Local mode. Showing saved encrypted notifications.",
   "Профиль хранится локально в зашифрованном виде. PIN настраивается в разделе «Безопасность и приватность». Экстренное удаление пока недоступно.": "Your profile is stored locally in encrypted form. Set a PIN in Security and privacy. Emergency deletion is not available yet.",
   "Синхронизированная E2EE-коллекция Избранное ещё не реализована": "The synchronized E2EE Favorites collection is not implemented yet.",
   "Скачать исходный расшифрованный файл после подтверждения": "Download the original decrypted file after confirmation",

@@ -116,7 +116,7 @@ function refreshPosition() {
       refreshingPosition = false
       handlePositionError(error)
     },
-    { enableHighAccuracy: false, maximumAge: 0, timeout: 15_000 },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
   )
 }
 

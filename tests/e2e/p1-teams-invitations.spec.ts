@@ -23,9 +23,10 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await exchangeReady(page)
   }
   async function confirmContact(page:typeof A,id:string,alias:string):Promise<void>{
-    await page.goto('/contacts')
+    await page.goto('/contacts?tab=contacts')
     await page.getByTestId('contacts-lookup-id').fill(id)
-    await page.getByRole('button',{name:'Проверить ключ'}).click()
+    await page.getByRole('button',{name:'Найти контакт'}).click()
+    await page.getByRole('button',{name:'Добавить в контакты'}).click()
     await expect(page.getByTestId('contacts-fingerprint')).toBeVisible()
     await page.getByTestId('contacts-fingerprint-ack').check()
     await page.getByRole('button',{name:'Подтвердить отпечаток'}).click()
@@ -49,14 +50,17 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await confirmContact(A,accountD,'Peer D')
     await confirmContact(B,accountA,'Peer A')
     await confirmContact(C,accountA,'Peer A')
-    await A.getByRole('button',{name:/^Команды \(/}).click()
+    await A.getByRole('tab',{name:/^Команды \(/}).click()
     await A.getByRole('button',{name:'Создать команду'}).click()
     await A.getByTestId('team-name').fill('TEAM SECRET PROOF')
     await A.getByLabel('Описание').first().fill('E2EE profile visible only to accepted users')
     await A.getByTestId('team-create-submit').click()
     const team=A.getByTestId(/^team-row-/).filter({hasText:'TEAM SECRET PROOF'})
-    const openTeam=()=>team.getByTestId(/^team-open-/).click()
-    await openTeam()
+    const openTeam=async()=>{
+      if(await A.getByTestId('team-profile').isVisible())return
+      await team.getByTestId(/^team-open-/).click()
+    }
+    await expect(A.getByTestId('team-profile')).toBeVisible()
     const panel=A.getByTestId('team-profile').getByTestId('team-membership-panel')
     await panel.getByRole('button',{name:'Добавить участника'}).click()
     await A.getByTestId('team-invite-contact-'+accountB).click()
@@ -65,16 +69,16 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await expect(panel.getByText('Приглашение отправлено',{exact:false}))
       .toBeVisible({timeout:30000})
     await expect(panel.getByTestId('team-member-'+accountB))
-      .toContainText('Ожидает согласия')
+      .toContainText('Приглашён')
 
-    await B.getByRole('button',{name:/^Команды \(/}).click()
+    await B.getByRole('tab',{name:/^Команды \(/}).click()
     const inbox=B.getByTestId('team-membership-panel')
     await expect(inbox.getByTestId('team-incoming-invites')).toBeVisible({timeout:30000})
     await expect(inbox.getByText('Наблюдатель')).toBeVisible()
     await inbox.getByRole('button',{name:'Принять'}).click()
-    await expect(inbox.getByTestId('team-joined-list')).toBeVisible({timeout:30000})
-    await expect(inbox.getByText('TEAM SECRET PROOF')).toBeVisible()
-    await expect(inbox.getByText('E2EE profile visible only to accepted users'))
+    await expect(B.getByTestId('team-joined-list')).toBeVisible({timeout:30000})
+    await expect(B.getByText('TEAM SECRET PROOF')).toBeVisible()
+    await expect(B.getByText('E2EE profile visible only to accepted users'))
       .toBeVisible()
 
     // Add a second verified recipient before excluding B. C must survive
@@ -84,13 +88,13 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-invite-role').selectOption('viewer')
     await A.getByTestId('team-invite-submit').click()
     await expect(panel.getByTestId('team-member-'+accountC))
-      .toContainText('Ожидает согласия',{timeout:30000})
-    await C.getByRole('button',{name:/^Команды \(/}).click()
+      .toContainText('Приглашён',{timeout:30000})
+    await C.getByRole('tab',{name:/^Команды \(/}).click()
     const survivor=C.getByTestId('team-membership-panel')
     await expect(survivor.getByTestId('team-incoming-invites'))
       .toBeVisible({timeout:30000})
     await survivor.getByRole('button',{name:'Принять'}).click()
-    await expect(survivor.getByTestId('team-joined-list'))
+    await expect(C.getByTestId('team-joined-list'))
       .toContainText('TEAM SECRET PROOF',{timeout:30000})
     // Preserve only in this test's memory: a GENUINE historical v1
     // invitation and signed member payload for hostile-origin rollback test.
@@ -114,7 +118,7 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-invite-role').selectOption('viewer')
     await A.getByTestId('team-invite-submit').click()
     await expect(panel.getByTestId('team-member-'+accountD))
-      .toContainText('Ожидает согласия',{timeout:30000})
+      .toContainText('Приглашён',{timeout:30000})
     // Durable local member state is encrypted: neither team name nor
     // owner identity, plaintext consent, or Team DEK is indexed on disk.
     const encrypted=await B.evaluate(async()=>{
@@ -143,11 +147,10 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-profile-back').click()
     await openTeam()
     await expect(panel.getByTestId('team-member-'+accountB))
-      .toContainText('Принято',{timeout:20000})
+      .toContainText('Наблюдатель',{timeout:20000})
     await ctxB.setOffline(true)
-    await inbox.getByRole('button',{name:'Обновить'}).click()
-    await expect(inbox.getByText('TEAM SECRET PROOF')).toBeVisible()
-    await expect(inbox.getByText('Локальная копия',{exact:false})).toBeVisible()
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(B.getByText('TEAM SECRET PROOF')).toBeVisible()
     await ctxB.setOffline(false)
     const member=panel.getByTestId('team-member-'+accountB)
     await member.getByTestId('team-member-actions').click()
@@ -159,8 +162,8 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await expect(member).toContainText('Исполнитель',{timeout:30000})
     await expect(panel.getByText('Роль изменена и подтверждена сервером.'))
       .toBeVisible()
-    await inbox.getByRole('button',{name:'Обновить'}).click()
-    await expect(inbox.getByTestId('team-joined-list'))
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(B.getByTestId('team-joined-list'))
       .toContainText('Исполнитель',{timeout:30000})
 
     // Revoking A->B must immediately stop new server-issued team DEK reads,
@@ -173,14 +176,12 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await expect(panel.getByTestId('team-rotation-required'))
       .toBeVisible({timeout:30000})
     await expect(member).toContainText('Исключён')
-    await inbox.getByRole('button',{name:'Обновить'}).click()
-    await expect(inbox.getByTestId('team-revoked-notice'))
-      .toBeVisible({timeout:30000})
-    await expect(inbox.getByTestId('team-joined-list')).toHaveCount(0)
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(B.getByTestId('team-joined-list')).toHaveCount(0,{timeout:30000})
 
     // While the Team is quarantined, C receives a key-free suspension notice,
     // never an old signed ECDH envelope.
-    await survivor.getByRole('button',{name:'Обновить'}).click()
+    await C.evaluate(()=>window.dispatchEvent(new Event('online')))
     await expect(survivor.getByTestId('team-suspended-notice'))
       .toBeVisible({timeout:30000})
     A.once('dialog',dialog=>{void dialog.accept()})
@@ -193,7 +194,7 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await expect(panel.getByTestId('team-member-'+accountD))
       .toContainText('Исключён',{timeout:30000})
     await expect(panel.getByTestId('team-member-'+accountC))
-      .toContainText('Принято',{timeout:30000})
+      .toContainText('Наблюдатель',{timeout:30000})
 
     // Owner outbox persists ONLY locally sealed ciphertext, no new DEK,
     // profile data, owner ID or recipient identities in browser storage.
@@ -216,8 +217,8 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
       accountA,accountB,accountC,'recipientAccountId','privateEnvelope',
     ])expect(encryptedEpoch).not.toContain(forbidden)
 
-    await survivor.getByRole('button',{name:'Обновить'}).click()
-    await expect(survivor.getByTestId('team-joined-list'))
+    await C.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(C.getByTestId('team-joined-list'))
       .toContainText('TEAM SECRET PROOF',{timeout:30000})
     await expect(survivor.getByTestId('team-key-epoch')).toHaveCount(0)
 
@@ -335,13 +336,13 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-invite-submit').click()
     await expect(panel.getByText('Приглашение отправлено',{exact:false}))
       .toBeVisible({timeout:30000})
-    await inbox.getByRole('button',{name:'Обновить'}).click()
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
     await expect(inbox.getByTestId('team-incoming-invites'))
       .toContainText('Наблюдатель',{timeout:30000})
     await inbox.getByRole('button',{name:'Принять'}).click()
-    await expect(inbox.getByTestId('team-joined-list'))
+    await expect(B.getByTestId('team-joined-list'))
       .toContainText('TEAM SECRET PROOF',{timeout:30000})
-    await expect(inbox.getByTestId('team-joined-list'))
+    await expect(B.getByTestId('team-joined-list'))
       .toContainText('E2EE profile visible only to accepted users')
     const v2Outbox=await A.evaluate(async()=>{
       return new Promise<string>((resolve,reject)=>{
@@ -366,7 +367,7 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-profile-back').click()
     await openTeam()
     const memberB2=panel.getByTestId('team-member-'+accountB)
-    await expect(memberB2).toContainText('Принято',{timeout:30000})
+    await expect(memberB2).toContainText('Наблюдатель',{timeout:30000})
     await memberB2.getByTestId('team-member-actions').click()
     await A.getByTestId('team-member-sheet-role')
       .selectOption('contributor')
@@ -374,8 +375,8 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-member-sheet-apply').click()
     await A.getByTestId('team-member-sheet-close').click()
     await expect(memberB2).toContainText('Исполнитель',{timeout:30000})
-    await inbox.getByRole('button',{name:'Обновить'}).click()
-    await expect(inbox.getByTestId('team-joined-list'))
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(B.getByTestId('team-joined-list'))
       .toContainText('Исполнитель',{timeout:30000})
 
     // D's v2 invitation remains pending when B is removed. Epoch 4 must
@@ -386,7 +387,7 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     await A.getByTestId('team-invite-role').selectOption('viewer')
     await A.getByTestId('team-invite-submit').click()
     await expect(panel.getByTestId('team-member-'+accountD))
-      .toContainText('Ожидает согласия',{timeout:30000})
+      .toContainText('Приглашён',{timeout:30000})
     A.once('dialog',dialog=>{void dialog.accept()})
     await memberB2.getByTestId('team-member-actions').click()
     await A.getByTestId('team-member-sheet-remove').click()
@@ -414,9 +415,8 @@ test('P1-28: independently confirmed A→B Teams invite → recipient consent �
     expect(dV2Notices.items.some(x=>
       x.state==='revoked'&&('envelope' in x||'contract' in x),
     )).toBe(false)
-    await inbox.getByRole('button',{name:'Обновить'}).click()
-    await expect(inbox.getByTestId('team-revoked-notice'))
-      .toBeVisible({timeout:30000})
+    await B.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(B.getByTestId('team-joined-list')).toHaveCount(0,{timeout:30000})
 
     // Explicit server authorization of a removed recipient fails even
     // after key rotation has re-enabled access to remaining members.

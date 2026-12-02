@@ -7,18 +7,18 @@ import AssignmentsView from './views/AssignmentsView.vue'
 import CaptureView from './views/CaptureView.vue'
 import PhotoBrowserView from './views/PhotoBrowserView.vue'
 import FileViewerView from './views/FileViewerView.vue'
+import NotificationsView from './views/NotificationsView.vue'
+import NotificationSettingsView from './views/NotificationSettingsView.vue'
+import AccountView from './views/AccountView.vue'
+import ContactsTeamsView from './views/ContactsTeamsView.vue'
+import DataStorageView from './views/DataStorageView.vue'
 
 const AuthorizationErrorView=()=>import('./views/AuthorizationErrorView.vue')
 const AssignmentCreateView=()=>import('./views/AssignmentCreateView.vue')
 const AssignmentEditorView=()=>import('./views/AssignmentEditorView.vue')
-const AccountView=()=>import('./views/AccountView.vue')
 const AppearanceView=()=>import('./views/AppearanceView.vue')
-const DataStorageView=()=>import('./views/DataStorageView.vue')
 const SettingsSearchView=()=>import('./views/SettingsSearchView.vue')
 const HelpView=()=>import('./views/HelpView.vue')
-const ContactsTeamsView=()=>import('./views/ContactsTeamsView.vue')
-const NotificationsView=()=>import('./views/NotificationsView.vue')
-const NotificationSettingsView=()=>import('./views/NotificationSettingsView.vue')
 const MessagesView=()=>import('./views/MessagesView.vue')
 const ProfileView=()=>import('./views/ProfileView.vue')
 const ProfileEditView=()=>import('./views/ProfileEditView.vue')

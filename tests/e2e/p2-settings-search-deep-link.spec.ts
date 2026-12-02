@@ -63,7 +63,7 @@ test('UX Settings search: Header, RU/EN synonym, exact Dock and Language fields 
     await expect(page).toHaveURL(/\/settings\/search\?q=/)
     await input.fill('панель')
     await expect(page.getByTestId('settings-search-result-dock')).toBeVisible()
-    await shellHeader.getByRole('button',{name:'Закрыть поиск'}).click()
+    await page.getByRole('button',{name:'Отмена',exact:true}).click()
     await expect(page).toHaveURL(/\/settings$/)
     await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
   } finally {

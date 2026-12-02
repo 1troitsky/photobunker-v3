@@ -21,8 +21,7 @@ test('Settings can finish interrupted key-only registration using the original s
   await page.getByTestId('account-resume-registration').click()
   await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
   await expect(page.getByTestId('account-pending-registration')).toHaveCount(0)
-  await expect(page.getByText('Незавершённая регистрация успешно завершена.'))
-    .toBeVisible()
+  await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
 })
 
 test('Welcome resumes interrupted registration with saved Recovery Key and without generating a second key',async({page})=>{

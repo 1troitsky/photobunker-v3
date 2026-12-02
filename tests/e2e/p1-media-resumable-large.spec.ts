@@ -1,4 +1,5 @@
 import {expect,test} from '@playwright/test'
+import {openImportSheet} from './helpers/browser-import'
 
 /**
  * #200: real browser AES-GCM 65MiB, genuine Garage PUT and deliberate lost
@@ -24,6 +25,7 @@ test('P1 #200 >64MiB ciphertext survives offline, lost ACK, reload and independe
     await A.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(A.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await A.goto('/browser')
+    await openImportSheet(A)
     await expect(A.getByTestId('media-import-file')).toBeEnabled({timeout:30000})
 
     // Durable ciphertext must be created before any network is available.

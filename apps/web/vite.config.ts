@@ -7,6 +7,7 @@ import { renderBrandHtml, resolveBrand } from './src/config/brand-build.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const apiProxyTarget = env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8000'
   const configuredBrand = resolveBrand({
     VITE_APP_NAME: env.VITE_APP_NAME,
     VITE_APP_SHORT_NAME: env.VITE_APP_SHORT_NAME,
@@ -55,26 +56,26 @@ export default defineConfig(({ mode }) => {
     server: {
       host: '127.0.0.1', port: 5173,
       proxy: {
-        '/notifications/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/public-cards/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
+        '/notifications/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/public-cards/v1': { target:apiProxyTarget, changeOrigin:false },
         // Backend exposes the verified own-account entitlement under this
         // path. Without this proxy the PWA silently got Vite 404 and kept
         // Free13 forever, even for verified Go/Pro subscribers.
         // Backup rate status is owner-authenticated and read-only. The
         // actual worker/restore API is intentionally not enabled yet.
-        '/backup/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/billing/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/identity/v2': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/photos/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/media/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/media-shares/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/media-file-preview/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/shares/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/assignments/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/teams/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/teams/v2': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/folders/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
-        '/browser/v1': { target:'http://127.0.0.1:8000', changeOrigin:false },
+        '/backup/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/billing/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/identity/v2': { target:apiProxyTarget, changeOrigin:false },
+        '/photos/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/media/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/media-shares/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/media-file-preview/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/shares/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/assignments/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/teams/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/teams/v2': { target:apiProxyTarget, changeOrigin:false },
+        '/folders/v1': { target:apiProxyTarget, changeOrigin:false },
+        '/browser/v1': { target:apiProxyTarget, changeOrigin:false },
       },
     },
     preview: { host: '127.0.0.1', port: 4173, strictPort: true },

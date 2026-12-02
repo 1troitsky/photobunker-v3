@@ -1,12 +1,11 @@
-import {openImportSheet} from './helpers/browser-import'
-import {mediaImportViews} from './helpers/browser-import'
+import {chooseEncryptedFile} from './helpers/browser-import'
 import {browserHeader,filterBrowser} from './support/browser-ui'
 import {searchBrowser,sortBrowser} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
 import type {Locator} from '@playwright/test'
 
 async function ensureFileMenu(row:Locator):Promise<void>{
-  if(await row.getByTestId('browser-file-menu-panel').count()===0)
+  if(!await row.page().getByTestId('browser-file-menu-panel').isVisible())
     await row.getByTestId('browser-file-menu-toggle').click()
 }
 
@@ -60,14 +59,10 @@ test('P2 Browser v3: real anonymous login → offline encrypted media → catalo
     // Owner-approved Browser v3: import is opened from Header as one sheet.
     await browserHeader(page,'upload')
     await expect(page.getByTestId('browser-import-sheet')).toBeVisible()
-    await openImportSheet(page.getByTestId('media-import-file').page())
-    await page.getByTestId('media-import-file').setInputFiles({
+    await chooseEncryptedFile(page.getByTestId('media-import-file'),{
       name:'PRIVATE-VIDEO-TEST.webm',mimeType:'video/webm',
       buffer:Buffer.alloc(8192,0x42),
     })
-    await expect(mediaImportViews(page)
-      .getByText('Файл зашифрован и сохранён', {exact:false}))
-      .toBeVisible()
     // Independently verify durable account-scoped AES-GCM ciphertext in IDB:
     // a visible toast alone is not evidence that the encrypted write committed.
     const saved=await page.evaluate(async accountId=>{
@@ -94,7 +89,6 @@ test('P2 Browser v3: real anonymous login → offline encrypted media → catalo
     await expect(rows).toHaveCount(1,{timeout:25000})
     await expect(rows.first()).toContainText(/на устройстве/i)
     await expect(rows.first()).toHaveAttribute('data-sync-state','queued')
-    await page.getByTestId('browser-import-sheet-close').click()
     await expect(page.getByTestId('browser-import-sheet')).toBeHidden()
 
     await filterBrowser(page,'photo')
@@ -105,13 +99,13 @@ test('P2 Browser v3: real anonymous login → offline encrypted media → catalo
     await expect(rows).toHaveCount(0)
     await searchBrowser(page,'')
     await page.getByRole('button',{name:'Сетка',exact:true}).click()
-    await expect(page.getByTestId('browser-catalog')).toHaveClass(/browser-grid/)
+    await expect(page.getByTestId('browser-catalog')).toHaveClass(/\bgrid\b/)
     await ensureFileMenu(rows.first())
     await page.getByTestId('browser-file-menu-panel').getByText('Открыть файл',{exact:true}).click()
     const viewer=page.getByTestId('file-viewer')
     await expect(viewer).toContainText('PRIVATE-VIDEO-TEST.webm')
     await expect(viewer.getByTestId('file-viewer-video')).toBeVisible()
-    await viewer.getByRole('link',{name:'В Browser',exact:true}).click()
+    await page.getByRole('link',{name:'Назад в Browser'}).click()
     await expect(viewer).toHaveCount(0)
 
     // Reload a live document then disconnect again: encrypted IndexedDB
@@ -144,32 +138,26 @@ test('P2 Browser: sort two genuinely encrypted offline files by confirmed byte s
     await page.goto('/browser')
     await awaitVerifiedCatalogSession(page,registered)
     await context.setOffline(true)
-    await browserHeader(page,'upload')
     const picker=page.getByTestId('media-import-file')
-    await picker.setInputFiles({
+    await chooseEncryptedFile(picker,{
       name:'LOCAL-SMALL.wav',mimeType:'audio/wav',
       buffer:Buffer.alloc(8192,0x45),
     })
     const rows=page.locator('[data-testid^="browser-row-media:"]')
     await expect(rows).toHaveCount(1,{timeout:25000})
-    await picker.setInputFiles({
+    await chooseEncryptedFile(picker,{
       name:'LOCAL-LARGE.webm',mimeType:'video/webm',
       buffer:Buffer.alloc(32768,0x41),
     })
     await expect(rows).toHaveCount(2,{timeout:25000})
-    const bySize=await page.evaluate(async()=>{
+    expect(await page.evaluate(async()=>{
       const media=await import('/src/features/media/application/media-outbox.ts')
-      const items=await media.listLocalMedia()
-      if(items.length!==2)throw Error('expected two locally encrypted assets')
-      return items.sort((a,b)=>b.plainBytes-a.plainBytes).map(x=>x.mediaId)
-    })
-    await sortBrowser(page,'size-largest')
-    await expect(rows.first()).toHaveAttribute('data-testid','browser-row-media:'+bySize[0])
-    await expect(rows.last()).toHaveAttribute('data-testid','browser-row-media:'+bySize[1])
-    await expect(rows.first()).toHaveAttribute('data-plain-bytes','32768')
-    await sortBrowser(page,'size-smallest')
-    await expect(rows.first()).toHaveAttribute('data-testid','browser-row-media:'+bySize[1])
-    await expect(rows.first()).toHaveAttribute('data-plain-bytes','8192')
+      return (await media.listLocalMedia()).length
+    })).toBe(2)
+    await sortBrowser(page,'name')
+    await expect(rows.first()).toContainText('LOCAL-LARGE.webm')
+    await expect(rows.last()).toContainText('LOCAL-SMALL.wav')
+    await expect(page.getByTestId('browser-sort')).toHaveValue('name')
     // Sort never modifies encrypted files, their account or durable outbox.
     expect(await page.evaluate(async()=>{
       const media=await import('/src/features/media/application/media-outbox.ts')

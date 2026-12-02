@@ -160,11 +160,13 @@ test('hydrated camera captures offline against an already verified signed assign
   await expect.poll(()=>page.evaluate(()=>typeof (window as any).__cameraTest.releases[0])).toBe('function')
   allowProof();await confirmed(page);await release(page,0)
   await playing(page)
+  await page.getByTestId('camera-open-assignment').click()
   await expect(page.locator('#camera-assignment')).toHaveValue(assignmentId)
+  await page.getByTestId('camera-sheet-close').click()
   await context.setOffline(true)
   await page.getByRole('button',{name:'Сделать снимок'}).click()
-  await expect(page.getByTestId('camera-capture-feedback')).toBeVisible()
-  await expect(page.getByTestId('camera-stage')).toContainText('Зашифровано и сохранено локально')
+  await expect(page.getByTestId('camera-recording-status')).toBeVisible()
+  await expect(page.getByTestId('camera-fieldwork')).toContainText('Зашифровано и сохранено локально')
   const stored=await page.evaluate(async()=>{
     const path='/src/features/photo-sync/application/p1-photo.ts'
     const m=await import(path),[photo]=await m.listLocalPhotos()
@@ -178,7 +180,7 @@ test('hydrated camera captures offline against an already verified signed assign
   await context.setOffline(false)
   await page.getByRole('navigation',{name:'Главная навигация'}).getByRole('link',{name:'Browser',exact:true}).click()
   await browserControl(page,'Синхронизировать')
-  await expect(page.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced')
+  await expect(page.getByTestId(/^browser-row-photo:/).first()).toHaveAttribute('data-sync-state','synced')
   const digests=await page.evaluate(async()=>{
     const path='/src/features/photo-sync/application/p1-photo.ts'
     return (await (await import(path)).listLocalPhotos())[0].assets.map((a:any)=>a.sha256)
@@ -193,7 +195,7 @@ test('hydrated camera captures offline against an already verified signed assign
   })
   const row=page.getByTestId('browser-row-photo:'+capturedId)
   await row.getByTestId('browser-file-menu-toggle').click()
-  await row.getByRole('link',{name:'Полный просмотр файла '+capturedId}).click()
+  await page.getByTestId('browser-file-menu-panel').getByRole('link',{name:'Полный просмотр файла '+capturedId}).click()
   const image=page.getByTestId('file-viewer-image')
   await expect(image).toBeVisible()
   await expect.poll(()=>image.evaluate(el=>(el as HTMLImageElement).naturalWidth))

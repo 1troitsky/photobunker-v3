@@ -66,6 +66,9 @@ function back():void{
       <p v-else class="install-tip">Для установки требуется работающая веб-версия {{brand.name}}, поддерживающая PWA.</p>
     </section>
     <button v-if="returnToCard" type="button" class="back-to-file" @click="back">Вернуться к файлу</button>
+    <footer class="bottom-brand">
+      <span class="copyright">© 2026 {{brand.name}}</span>
+    </footer>
   </main>
 </div>
 </template>

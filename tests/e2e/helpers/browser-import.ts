@@ -14,7 +14,13 @@ export async function openImportSheet(page:Page):Promise<Locator>{
 }
 export async function closeImportSheet(page:Page):Promise<void>{
   const sheet=page.getByTestId('browser-import-sheet')
-  if(await sheet.isVisible())await sheet.getByTestId('browser-import-sheet-close').click()
+  if(await sheet.isVisible()){
+    const close=sheet.getByTestId('browser-import-sheet-close')
+    if(await close.isVisible()){
+      try{await close.click()}
+      catch(error){if(await sheet.isVisible())throw error}
+    }
+  }
   await expect(sheet).toBeHidden()
 }
 export async function chooseEncryptedFile(input:Locator,files:Parameters<Locator['setInputFiles']>[0]):Promise<void>{
@@ -45,11 +51,18 @@ export async function openImportTools(page:Page):Promise<Locator>{
   return tools
 }
 export async function openBrowserMaintenance(page:Page):Promise<void>{
+  if(await page.getByTestId('browser-import-sheet').isVisible())
+    await closeImportSheet(page)
   const maintenance=page.getByTestId('browser-maintenance')
   if(!await maintenance.isVisible()){
-    const url=new URL(page.url())
-    url.searchParams.set('panel','sync')
-    await page.goto(url.href)
+    const settings=page.getByTestId('browser-archive-preferences')
+    if(!await settings.isVisible()){
+      if(!await page.getByTestId('browser-header-settings').isVisible())
+        await page.getByTestId('browser-header-more').click()
+      await page.getByTestId('browser-header-settings').click()
+    }
+    await expect(settings).toBeVisible()
+    await page.getByTestId('browser-settings-maintenance').click()
   }
   await expect(maintenance).toBeVisible()
 }

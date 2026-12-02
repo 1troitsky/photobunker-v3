@@ -22,7 +22,7 @@ test('P2 Browser: explicit CORS HTTPS fetch -> local AES-GCM -> chosen folder ->
     await expect(a.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
     await a.goto('/browser')
     await expect(a.getByTestId('browser-v3')).toBeVisible()
-    await a.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(a,'folder')
     await a.getByTestId('browser-folder-name').fill('HTTPS Evidence')
     await a.getByRole('button',{name:'Создать папку',exact:true}).click()
     // Browser v3 has a single Header-triggered upload sheet. Its embedded
@@ -54,7 +54,7 @@ test('P2 Browser: explicit CORS HTTPS fetch -> local AES-GCM -> chosen folder ->
     expect(sourceHits).toBe(0)
     await a.getByTestId('media-import-https-submit').click()
     const panel=mediaImportViews(a)
-    await expect(panel.getByText(/Файл зашифрован и сохранён на устройстве/))
+    await expect(a.getByRole('status').filter({hasText:/Файл зашифрован и сохранён на устройстве/}))
       .toBeVisible({timeout:30000})
     expect(sourceHits).toBe(1)
     expect(externalHeaders).toBeTruthy()
@@ -166,7 +166,10 @@ test('P2 Browser: rejects private/HTTP address locally and never contacts the so
       &&new URL(response.url()).pathname==='/media/v1'
       &&response.status()===200,
     )
-    await browserControl(panel,'Обновить')
+    await page.evaluate(async()=>{
+      const media=await import('/src/features/media/application/media-outbox.ts')
+      await media.listCloudMedia()
+    })
     const catalogResponse=await catalogGet
     await catalogResponse.finished()
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(null))))

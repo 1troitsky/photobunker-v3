@@ -5,7 +5,7 @@ import {expect,test} from '@playwright/test'
 import type {Locator} from '@playwright/test'
 
 async function ensureFileMenu(row:Locator):Promise<void>{
-  if(await row.getByTestId('browser-file-menu-panel').count()===0)
+  if(!await row.page().getByTestId('browser-file-menu-panel').isVisible())
     await row.getByTestId('browser-file-menu-toggle').click()
 }
 
@@ -71,12 +71,13 @@ test('P2 Browser: Local-First signed archive settings, independent-device recove
     await browserControl(a,'Обновить')
     const row=a.locator('[data-testid^="browser-row-media:"]')
     await ensureFileMenu(row)
-    await expect(row.getByRole('button',{name:/Архивировать файл/})).toBeVisible()
+    await expect(a.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Архивировать файл/})).toBeVisible()
     const assetId=(await row.getAttribute('data-testid'))!
       .slice('browser-row-media:'.length)
-    a.once('dialog',d=>d.accept())
     await ensureFileMenu(row)
-    await row.getByRole('button',{name:/Архивировать файл/}).click()
+    await a.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Архивировать файл/}).click()
+    await a.getByTestId('browser-archive-confirmation')
+      .getByRole('button',{name:'В архив',exact:true}).click()
     await expect(a.getByTestId('browser-archive-status'))
       .toContainText('помещён в архив',{timeout:20000})
     const archive=await a.evaluate(async id=>{
@@ -91,10 +92,10 @@ test('P2 Browser: Local-First signed archive settings, independent-device recove
     })
     await a.getByTestId('browser-tab-archive').click()
     await ensureFileMenu(row)
-    await row.getByRole('button',{name:/Восстановить файл/}).click()
+    await a.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Восстановить файл/}).click()
     await expect(a.getByTestId('browser-archive-status'))
       .toContainText('восстановлен из архива',{timeout:20000})
-    await a.getByTestId('browser-tab-active').click()
+    await a.getByTestId('browser-tab-personal').click()
     await expect(row).toHaveCount(1)
 
     // Signed policy opts out of archive; direct owner-confirmed deletion
@@ -105,12 +106,13 @@ test('P2 Browser: Local-First signed archive settings, independent-device recove
       .toContainText('подтверждены сервером',{timeout:20000})
     await a.getByTestId('browser-settings-close').click()
     await ensureFileMenu(row)
-    await expect(row.getByRole('button',{name:/Запросить прямое удаление файла/}))
+    await expect(a.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Удалить файл/}))
       .toBeVisible()
-    a.once('dialog',d=>d.accept())
-    await row.getByRole('button',{name:/Запросить прямое удаление файла/}).click()
+    await a.getByTestId('browser-file-menu-panel').getByRole('button',{name:/Удалить файл/}).click()
+    await a.getByTestId('browser-archive-confirmation')
+      .getByRole('button',{name:'Удалить',exact:true}).click()
     await expect(a.getByTestId('browser-archive-status'))
-      .toContainText('физическая очистка S3 ещё НЕ подтверждена',{timeout:20000})
+      .toContainText('Хранилище не завершило удаление',{timeout:20000})
     // Accepted Browser v3 hides the Archive tab when the owner disables it.
     // UI hiding NEVER constitutes deletion proof or extends any signed TTL.
     await expect(a.getByTestId('browser-tab-archive')).toHaveCount(0)
@@ -130,9 +132,10 @@ test('P2 Browser: Local-First signed archive settings, independent-device recove
     await aContext.setOffline(true)
     await browserHeader(a,'settings')
     await a.getByTestId('browser-pref-use-archive').check()
-    await expect(a.getByTestId('browser-pref-unconfirmed')).toBeVisible()
-    await expect(a.getByTestId('browser-pref-status'))
-      .toContainText('Ожидает подтверждения сервера.')
+    await expect(a.getByTestId('browser-archive-preferences')
+      .getByText('Настройки архива ожидают подтверждения сервера.')).toBeVisible()
+    await expect(a.getByTestId('browser-archive-preferences').getByRole('status'))
+      .toContainText('Настройки архива ожидают подтверждения сервера.')
     await a.getByTestId('browser-settings-close').click()
     // Vite's dev server is deliberately not an offline Service Worker
     // acceptance environment. Restore the network but fail preference
@@ -142,12 +145,14 @@ test('P2 Browser: Local-First signed archive settings, independent-device recove
     await a.reload()
     await browserHeader(a,'settings')
     await expect(a.getByTestId('browser-pref-use-archive')).toBeChecked()
-    await expect(a.getByTestId('browser-pref-unconfirmed')).toBeVisible()
+    await expect(a.getByTestId('browser-archive-preferences')
+      .getByText('Настройки архива ожидают подтверждения сервера.')).toBeVisible()
     await a.unroute('**/browser/v1/archive/preferences')
+    await a.getByTestId('browser-settings-maintenance').click()
     await a.getByTestId('browser-pref-sync').click()
     await expect(a.getByTestId('browser-pref-unconfirmed'))
       .toHaveCount(0,{timeout:20000})
-    await a.getByTestId('browser-settings-close').click()
+    await a.getByTestId('browser-maintenance-close').click()
     const after=await a.evaluate(async()=>{
       const r=await fetch('/browser/v1/archive/preferences')
       return r.json() as Promise<{useArchive:boolean;autoDeleteAfter7Days:boolean}>

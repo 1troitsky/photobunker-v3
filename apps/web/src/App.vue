@@ -575,10 +575,13 @@ const dock = computed(() => displayedDock.value
       'shell-main-camera':route.path==='/camera',
     }"
       :id="route.path==='/browser'?'browser-content':'main'">
-      <RouterView v-slot="{Component}">
+      <RouterView v-slot="{Component,route:viewRoute}">
         <KeepAlive :key="tabCacheEpoch" :include="tabMemoryAllowed?retainedTabViews:[]" :max="6">
-          <component :is="Component" />
+          <component v-if="viewRoute.path!=='/camera'" :is="Component" :key="viewRoute.path" />
         </KeepAlive>
+        <!-- CaptureView owns the media permission request and stream across
+             renewed session proofs. It tears them down on a device change. -->
+        <component v-if="viewRoute.path==='/camera'" :is="Component" :key="viewRoute.path" />
       </RouterView>
     </main>
 

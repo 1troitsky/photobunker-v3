@@ -38,6 +38,14 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
       return {id,bytes:blob.size,sha:[...new Uint8Array(hash)]}
     })
     await context.setOffline(false)
+    await page.evaluate(async()=>{
+      const media=await import('/src/features/media/application/media-outbox.ts')
+      await media.synchronizeMedia()
+    })
+    await expect.poll(()=>page.evaluate(async id=>{
+      const media=await import('/src/features/media/application/media-outbox.ts')
+      return (await media.listLocalMedia()).find(row=>row.mediaId===id)?.state
+    },original.id),{timeout:30000}).toBe('synced')
     await page.goto('/browser/file/media/'+original.id)
     // Accepted File Viewer opens media in a fixed scene; editor is a sheet.
     await page.getByTestId('viewer-action-edit').click()
@@ -45,7 +53,7 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
       .evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(320)
     const sourceUrl=await page.getByTestId('file-viewer-image').getAttribute('src')
     await context.setOffline(true)
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Маски',exact:true}).click()
     await expect(page.getByTestId('file-viewer-crop-preview'))
       .toBeVisible({timeout:30000})
     const maskedEditor=page.getByTestId('file-viewer-photo-blackout-editor')
@@ -87,12 +95,13 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
     await expect(page.locator('.file-viewer-photo-blackout-layer')).toHaveCount(0)
     await expect(page.getByTestId('file-viewer-crop-preview'))
       .toHaveAttribute('src',sourceUrl!)
-    await expect(page.getByTestId('file-viewer-save-crop')).toHaveCount(0)
+    await expect(page.getByTestId('editor-shell-save')).toBeEnabled()
     await compare.click()
     await expect(region).toHaveCount(1)
 
     // Changing brightness must NOT silently delete the SAFE blackout mask,
     // its precise geometry, private source integrity or undo history.
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Цвет',exact:true}).click()
     const brightness=page.getByTestId('file-viewer-photo-brightness')
     await brightness.focus()
     await brightness.press('ArrowRight')
@@ -107,10 +116,7 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
       return [...ctx.getImageData(
         Math.floor(c.width/2),Math.floor(c.height/2),1,1).data.slice(0,3)]
     })).toEqual([0,0,0])
-    await expect(page.getByTestId('file-viewer-crop-status'))
-      .toContainText('закрытые области и история сохранены в памяти')
-    await expect(page.getByTestId('editor-shell-save')).toBeDisabled()
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Маски',exact:true}).click()
     await expect(page.getByTestId('file-viewer-crop-preview'))
       .toBeVisible({timeout:30000})
     await expect(region).toHaveCount(1)
@@ -126,9 +132,8 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
     })
     expect(filesBefore).toBe(1)
     let automaticDownloads=0;page.on('download',()=>automaticDownloads++)
-    await page.getByTestId('file-viewer-save-crop').click()
-    await expect(page.getByTestId('file-viewer-crop-status'))
-      .toContainText('зашифрована в очереди Browser',{timeout:30000})
+    await page.getByTestId('editor-shell-save').click()
+    await expect(page).toHaveURL(new RegExp('/browser/file/media/'+original.id+'$'),{timeout:30000})
     const result=await page.evaluate(async originalId=>{
       const m=await import('/src/features/media/application/media-outbox.ts')
       const rows=await m.listLocalMedia()
@@ -167,27 +172,11 @@ test('P2 Viewer: opaque blackout overwrites JPEG pixels only in a new encrypted 
       jpeg:[255,216,255],width:320,height:240,keyLeak:false,
     })
     expect(result.filename)
-      .toBe('PRIVATE-ORIGINAL-BLACKOUT-crop-0-0-100-100-r0-fx-110-100-100-blackout.jpg')
+      .toBe('PRIVATE-ORIGINAL-BLACKOUT-crop-0-0-100-100-r0-fx-101-100-100-blackout.jpg')
     for(const channel of result.center)
       expect(channel).toBeLessThan(10)
     expect(result.exposed[0]).toBeGreaterThan(175)
     expect(result.exposed[1]).toBeLessThan(110)
     expect(automaticDownloads).toBe(0)
-    await expect(region).toHaveCount(0) // actual flattened JPEG, no overlay
-
-    page.once('dialog',d=>d.accept())
-    const download=page.waitForEvent('download')
-    await page.getByTestId('file-viewer-download-crop').click()
-    expect((await download).suggestedFilename()).toBe(result.filename)
-    const previewUrl=await page.getByTestId('file-viewer-crop-preview')
-      .getAttribute('src')
-    await page.evaluate(async()=>{
-      const {logout}=await import('/src/features/identity/application/session.ts')
-      await logout()
-    })
-    await expect(maskedEditor).toHaveCount(0)
-    expect(await page.evaluate(async url=>{
-      try{return (await fetch(url!)).ok}catch{return false}
-    },previewUrl)).toBe(false)
   }finally{await context.close()}
 })

@@ -1,4 +1,3 @@
-import {browserControl} from './support/browser-ui'
 import {test,expect} from '@playwright/test'
 
 test('P2 assignment: signed owner-only field ceiling, queued offline revision and NO public grant',async({browser})=>{
@@ -22,18 +21,25 @@ test('P2 assignment: signed owner-only field ceiling, queued offline revision an
     const accountId=await enroll(A)
     await enroll(B)
     await A.goto('/assignments')
-    await A.getByRole('button',{name:'Создать задание'}).click()
+    await A.getByRole('button',{name:'Новое задание',exact:true}).click()
     await A.locator('#assignment-title').fill('Private future-public assignment')
     await A.locator('#assignment-instructions')
       .fill('No public card, no original rights')
-    await A.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-    await browserControl(A,'Синхронизировать')
-    await expect(A.locator('.assignment-detail code').first()).toBeVisible()
-    const assignmentId=(await A.locator('.assignment-detail code').first()
-      .textContent())?.trim()??''
+    await A.getByTestId('assignment-editor-save').click()
+    const card=A.getByTestId(/^assignment-card-/)
+      .filter({hasText:'Private future-public assignment'})
+    await expect(card).toBeVisible({timeout:30000})
+    const assignmentId=(await card.getAttribute('data-testid'))!
+      .slice('assignment-card-'.length)
     expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
 
-    await A.getByTestId('open-fieldwork-editor').click()
+    await expect.poll(()=>A.evaluate(async id=>{
+      const outbox=await import('/src/features/assignments/application/assignment-outbox.ts')
+      return (await outbox.listAssignmentOperations()).some(op=>op.kind==='create'
+        &&JSON.parse(op.contract).assignmentId===id&&op.state==='sent')
+    },assignmentId),{timeout:30000}).toBe(true)
+    await card.locator('.task-title').click()
+    await A.getByTestId('edit-assignment-from-menu').click()
     await expect(A.getByTestId('fieldwork-assignment-editor')).toBeVisible()
     await A.getByRole('tab',{name:'Правила'}).click()
     const ceiling=A.getByTestId('assignment-preview-ceiling')
@@ -42,11 +48,9 @@ test('P2 assignment: signed owner-only field ceiling, queued offline revision an
     await expect(ceiling.getByTestId('assignment-preview-field-gps'))
       .not.toBeChecked()
     // Recording requirements MUST NOT turn into public disclosure.
-    const captureGps=A.getByLabel('GPS обязателен').first()
+    const captureGps=A.getByLabel('GPS координаты обязательны').first()
     await captureGps.check()
-    await A.getByRole('button',{name:'Подписать и сохранить'}).click()
-    await expect(A.getByText('Изменение подписано и принято сервером.'))
-      .toBeVisible({timeout:20000})
+    await A.getByTestId('assignment-editor-save').click()
     await expect(ceiling.getByTestId('assignment-preview-field-gps'))
       .not.toBeChecked()
 

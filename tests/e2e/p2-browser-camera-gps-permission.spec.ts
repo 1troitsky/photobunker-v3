@@ -1,10 +1,9 @@
-import {browserControl} from './support/browser-ui'
 import {revokeGeolocation} from './helpers/native-permissions'
 import {expect,test,type Browser,type Page} from '@playwright/test'
 
 async function requestGpsFromApprovedSheet(page:Page):Promise<void>{
-  await page.getByTestId('camera-open-assignment').click()
-  await page.getByRole('button',{name:'Получить GPS'}).click()
+  await page.getByTestId('camera-gps-pill').click()
+  await page.getByTestId('camera-gps-locate').click()
   await page.getByTestId('camera-sheet-close').click()
 }
 type GeoOptions=Readonly<{enableHighAccuracy?:boolean;maximumAge?:number;timeout?:number}>
@@ -21,8 +20,11 @@ async function register(page:Page):Promise<void>{
 
 async function cameraReady(page:Page,assignmentId?:string):Promise<void>{
   await page.goto(assignmentId?'/camera?assignmentId='+assignmentId:'/camera')
-  if(assignmentId)await expect(page.locator('#camera-assignment'))
-    .toHaveValue(assignmentId,{timeout:30000})
+  if(assignmentId){
+    await page.getByTestId('camera-open-assignment').click()
+    await expect(page.locator('#camera-assignment')).toHaveValue(assignmentId,{timeout:30000})
+    await page.getByTestId('camera-sheet-close').click()
+  }
   await expect.poll(()=>page.locator('video')
     .evaluate(el=>(el as HTMLVideoElement).videoWidth),{timeout:30000})
     .toBeGreaterThan(0)
@@ -40,20 +42,22 @@ async function localPhotos(page:Page){
 }
 
 async function makeSignedGpsRequiredAssignment(page:Page):Promise<string>{
+  const title='Synthetic QA GPS consent assignment'
   await page.goto('/assignments')
-  await page.getByRole('button',{name:'Создать задание'}).click()
-  await page.locator('#assignment-title').fill('Synthetic QA GPS consent assignment')
-  await page.locator('#assignment-instructions').fill('GPS consent must be requested and checked')
-  await page.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-  await browserControl(page,'Синхронизировать')
-  const code=page.locator('.assignment-detail code').first()
-  await expect(code).toBeVisible({timeout:30000})
-  const assignmentId=(await code.textContent())?.trim()??''
-  expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
-  await page.locator('#assignment-gps-required').check()
-  await page.getByRole('button',{name:'Подписать новые правила'}).click()
-  await expect(page.getByText('Версия правил: 2')).toBeVisible({timeout:30000})
-  return assignmentId
+  await page.getByRole('button',{name:'Новое задание',exact:true}).click()
+  await page.locator('#assignment-title').fill(title)
+  await page.getByRole('tab',{name:'Правила',exact:true}).click()
+  await page.locator('[name="gpsRequired"]').check()
+  await page.getByTestId('assignment-editor-save').click()
+  const card=page.getByTestId(/^assignment-card-/).filter({hasText:title})
+  await expect(card.getByText('В работе',{exact:true})).toBeVisible()
+  const id=(await card.getAttribute('data-testid'))!.slice('assignment-card-'.length)
+  await expect.poll(()=>page.evaluate(async id=>{
+    const {listAllServerAssignments}=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const row=(await listAllServerAssignments()).find(row=>row.assignmentId===id)
+    return row?.policyRevision===2&&JSON.parse(row.policyAmendmentContract??'{}').requiredGps
+  },id)).toBe(true)
+  return id
 }
 
 test('P2 #208 explicit high-accuracy GPS request, private AES-GCM capture and no plaintext network leak',async({browser})=>{
@@ -91,7 +95,7 @@ test('P2 #208 explicit high-accuracy GPS request, private AES-GCM capture and no
     expect(await page.evaluate(()=>(window as any).__p2gpsOptions?.length)).toBe(0)
     await expect(page.getByText(/GPS получен/)).toHaveCount(0)
     await requestGpsFromApprovedSheet(page)
-    await expect(page.getByTestId('camera-gps-indicator')).toContainText('GPS · ±',{timeout:20000})
+    await expect(page.getByTestId('camera-gps-pill')).toContainText('GPS ±',{timeout:20000})
     expect(await page.evaluate(()=>(window as any).__p2gpsOptions)).toEqual([{
       enableHighAccuracy:true,maximumAge:0,timeout:12000,
     }])
@@ -140,10 +144,10 @@ test('P2 #208 signed required-GPS policy rejects denied capture offline, then ac
     await page.getByTestId('camera-sheet-close').click()
     // A denied geolocation result belongs to the currently open assignment
     // sheet. Check it while the user can actually read it, then close it.
-    await page.getByTestId('camera-open-assignment').click()
-    await page.getByRole('button',{name:'Получить GPS'}).click()
-    await expect(page.getByRole('alert').first())
-      .toContainText('camera.gps_permission_required',{timeout:18000})
+    await page.getByTestId('camera-gps-pill').click()
+    await page.getByTestId('camera-gps-locate').click()
+    await expect(page.getByTestId('camera-gps-settings-status'))
+      .toContainText('GPS недоступен',{timeout:18000})
     await page.getByTestId('camera-sheet-close').click()
     await expect(page.getByText(/GPS получен/)).toHaveCount(0)
     await context.setOffline(true)
@@ -159,7 +163,7 @@ test('P2 #208 signed required-GPS policy rejects denied capture offline, then ac
     await context.grantPermissions(['camera','geolocation'])
     await context.setGeolocation(validFix)
     await requestGpsFromApprovedSheet(page)
-    await expect(page.getByTestId('camera-gps-indicator')).toContainText('GPS · ±',{timeout:15000})
+    await expect(page.getByTestId('camera-gps-pill')).toContainText('GPS ±',{timeout:15000})
     await page.getByRole('button',{name:'Сделать снимок'}).click()
     await expect(page.getByText(/Зашифровано и сохранено локально/))
       .toBeVisible({timeout:30000})
@@ -198,12 +202,18 @@ test('P2 #208 3-minute-old GPS provider fix fails closed even with earlier conse
     })
     await cameraReady(page)
     await requestGpsFromApprovedSheet(page)
-    await expect(page.getByTestId('camera-gps-indicator')).toContainText('GPS · ±')
+    await expect(page.getByTestId('camera-gps-pill')).toContainText('GPS недоступен')
     await context.setOffline(true)
     await page.getByRole('button',{name:'Сделать снимок'}).click()
-    await expect(page.getByText('capture.invalid_or_stale_gps'))
+    await expect(page.getByText(/Зашифровано и сохранено локально/))
       .toBeVisible({timeout:25000})
-    expect(await localPhotos(page)).toHaveLength(0)
+    const photos=await localPhotos(page)
+    expect(photos).toHaveLength(1)
+    const data=await page.evaluate(async photoId=>{
+      const m=await import('/src/features/photo-sync/application/p1-photo.ts')
+      return m.readLocalPhotoMetadata(photoId)
+    },photos[0]!.photoId)
+    expect(data.gps).toBeUndefined()
   }finally{await context.close()}
 })
 
@@ -217,7 +227,7 @@ test('P2 #208 revoking geolocation must invalidate old fix before another captur
     await register(page)
     await cameraReady(page)
     await requestGpsFromApprovedSheet(page)
-    await expect(page.getByTestId('camera-gps-indicator')).toContainText('GPS · ±')
+    await expect(page.getByTestId('camera-gps-pill')).toContainText('GPS ±')
     // Revoke geolocation while keeping camera. The old fix is recent,
     // so the 2-minute timestamp cutoff alone cannot protect consent.
     // Chromium can retain a prior per-origin geolocation grant across

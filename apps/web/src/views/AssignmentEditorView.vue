@@ -38,6 +38,15 @@ import AssignmentMediaSummary from '../features/assignments/ui/AssignmentMediaSu
 import {defaultAssignmentPublicPolicy,ZERO_POLICY_HASH} from '../features/media/application/public-card-policy'
 import type {PublicPolicyDraft} from '../features/media/application/public-card-policy'
 import AssignmentPublicCardRules from '../features/assignments/ui/AssignmentPublicCardRules.vue'
+import {
+  loadAssignmentPreviewCeiling,queueAssignmentPreviewCeiling,
+  flushAssignmentPreviewCeilings,assignmentPreviewCeilingState,
+} from '../features/assignments/application/assignment-preview-ceiling'
+import type {CeilingDraftState} from '../features/assignments/application/assignment-preview-ceiling'
+import {
+  emptyPreviewFields,PREVIEW_FIELD_KEYS,
+} from '../features/media/application/media-file-preview-policy'
+import type {PreviewFields,PreviewField} from '../features/media/application/media-file-preview-policy'
 
 type Tab='main'|'files'|'people'|'rules'
 const tabs:ReadonlyArray<{id:Tab;label:string}>=[
@@ -83,6 +92,19 @@ const previewPending=ref(false)
 const previewLoading=ref(false)
 const previewError=ref('')
 const previewNotice=ref('')
+const ceilingFields=ref<PreviewFields>(emptyPreviewFields())
+const ceilingBaseline=ref('')
+const ceilingRevision=ref(0)
+const ceilingState=ref<CeilingDraftState>('none')
+const ceilingLoading=ref(false)
+const ceilingError=ref('')
+const ceilingNotice=ref('')
+const ceilingFieldLabels:Record<PreviewField,string>={
+  description:'Описание',capturedAt:'Дата съёмки',
+  updatedAt:'Дата изменения',tags:'Теги',
+  authorTeam:'Автор / команда',gps:'GPS',
+  metadata:'Технические метаданные',
+}
 const listing=ref<AssignmentListing|null>(null)
 const title=ref('')
 const instructions=ref('')
@@ -154,6 +176,8 @@ function clearPrivate():void{
 }
 const dirtyPreview=computed(()=>!!previewBaseline.value
   &&JSON.stringify(publicPolicy.value)!==previewBaseline.value)
+const dirtyCeiling=computed(()=>!!ceilingBaseline.value
+  &&JSON.stringify(ceilingFields.value)!==ceilingBaseline.value)
 const previewEditable=computed(()=>editable.value&&!!previewBaseline.value
   &&!previewLoading.value&&!previewPending.value)
 const dirtyPolicy=computed(()=>!!baseline.value&&(JSON.stringify(draft)!==baseline.value
@@ -191,6 +215,13 @@ function resetPreview():void{
   previewHash.value=ZERO_POLICY_HASH
   previewPending.value=false
   previewError.value='';previewNotice.value=''
+}
+function resetCeiling():void{
+  ceilingFields.value=emptyPreviewFields()
+  ceilingBaseline.value=''
+  ceilingRevision.value=0
+  ceilingState.value='none'
+  ceilingError.value='';ceilingNotice.value=''
 }
 async function loadPreview():Promise<void>{
   const item=listing.value,session=activeSession.value
@@ -234,6 +265,51 @@ async function savePreview():Promise<void>{
     previewError.value='Не удалось сохранить правила Public Card.'}
   finally{previewLoading.value=false}
   await loadPreview()
+}
+async function loadCeiling():Promise<void>{
+  const item=listing.value,session=activeSession.value
+  if(!item||!session||item.ownerAccountId!==session.accountId
+    ||ceilingLoading.value||dirtyCeiling.value)return
+  ceilingLoading.value=true
+  ceilingError.value=''
+  try{
+    if(session.online&&navigator.onLine)await flushAssignmentPreviewCeilings()
+    const next=await loadAssignmentPreviewCeiling(item)
+    if(!sameIdentity(activeSession.value,session)
+      ||listing.value?.assignmentId!==item.assignmentId)return
+    ceilingFields.value=next.contract
+      ?{...next.contract.fields}:emptyPreviewFields()
+    ceilingBaseline.value=JSON.stringify(ceilingFields.value)
+    ceilingRevision.value=next.contract?.toRevision??0
+    ceilingState.value=next.state
+  }catch(e){
+    if(sameIdentity(activeSession.value,session))ceilingError.value=fail(e)
+  }finally{ceilingLoading.value=false}
+}
+async function saveCeiling():Promise<void>{
+  const item=listing.value,session=activeSession.value
+  if(!item||!session||ceilingLoading.value||!editable.value
+    ||ceilingState.value==='queued'||ceilingState.value==='retry'
+    ||ceilingState.value==='conflict')return
+  ceilingLoading.value=true;ceilingError.value='';ceilingNotice.value=''
+  try{
+    const revision=await queueAssignmentPreviewCeiling(item,ceilingFields.value)
+    await flushAssignmentPreviewCeilings()
+    if(!sameIdentity(activeSession.value,session)
+      ||listing.value?.assignmentId!==item.assignmentId)return
+    ceilingRevision.value=revision
+    ceilingState.value=await assignmentPreviewCeilingState(item.assignmentId)
+    ceilingBaseline.value=JSON.stringify(ceilingFields.value)
+    ceilingNotice.value=ceilingState.value==='sent'
+      ?'Подписанный черновик потолка задания сохранён. Публичный доступ выключен.'
+      :'Подписанный черновик ожидает синхронизации. Публичный доступ выключен.'
+  }catch(e){if(sameIdentity(activeSession.value,session))ceilingError.value=fail(e)}
+  finally{ceilingLoading.value=false}
+}
+function updateCeilingField(field:PreviewField,event:Event):void{
+  ceilingFields.value={
+    ...ceilingFields.value,[field]:(event.target as HTMLInputElement).checked,
+  }
 }
 function apply(row:AssignmentListing):void{
   const values=editorDraftFromListing(row)
@@ -407,7 +483,9 @@ async function refresh():Promise<void>{
   if(!session.online||!navigator.onLine){
     // Restored warm-offline accounts cannot authenticate live roster states.
     rosterStatus.value='offline'
-    if(cached&&activeTab.value==='rules')void loadPreview()
+    if(cached&&activeTab.value==='rules'){
+      void loadPreview();void loadCeiling()
+    }
     if(!cached)loadState.value='missing'
     await restoreDraft(generation,session)
     return
@@ -420,7 +498,9 @@ async function refresh():Promise<void>{
       loadState.value='fresh'
       await restoreDraft(generation,session)
       if(run!==generation)return
-      if(activeTab.value==='rules')void loadPreview()
+      if(activeTab.value==='rules'){
+        void loadPreview();void loadCeiling()
+      }
       if(activeTab.value==='people'){
         void refreshRoster(id,session,generation)
         void refreshConfirmedContacts(id,session,generation)
@@ -674,15 +754,17 @@ function keyTab(e:KeyboardEvent):void{
   buttons[next]?.focus()
 }
 onBeforeRouteLeave((to,from)=>{
-  if(busy.value||previewLoading.value&&dirtyPreview.value)return false
+  if(busy.value||previewLoading.value&&dirtyPreview.value
+    ||ceilingLoading.value&&dirtyCeiling.value)return false
   if(dockTabMemory.valid(tabLease)&&dockTabMemory.isSwitch(from,to)){
+    if(dirtyCeiling.value)return false
     if(suspendedEdit)dockTabMemory.save(tabLease,'assignmentEdit',suspendedEdit)
     else if(listing.value&&!pending.value)dockTabMemory.save(tabLease,'assignmentEdit',captureDraft())
     return true
   }
   dockTabMemory.take(tabLease,'assignmentEdit')
   if(suspendedEdit)return window.confirm(t('Отменить несохранённые изменения задания?'))
-  if((dirty.value||dirtyPreview.value)&&!pending.value)
+  if((dirty.value||dirtyPreview.value||dirtyCeiling.value)&&!pending.value)
     return window.confirm(t('Отменить несохранённые изменения задания?'))
 })
 watch(activeSession,(next,previous)=>{
@@ -704,6 +786,7 @@ watch(activeSession,(next,previous)=>{
     })
     peerReset()
     resetPreview()
+    resetCeiling()
     confirmedContacts.value=[];contactsError.value=''
     loadState.value='loading'
     void refresh()
@@ -732,6 +815,7 @@ watch(assignmentId,()=>{
   })
   peerReset()
   resetPreview()
+  resetCeiling()
   confirmedContacts.value=[];contactsError.value=''
   activeTab.value=requestedTab();loadState.value='loading'
   void refresh()
@@ -755,6 +839,9 @@ const retryPendingOnReconnect=()=>{
   if(!navigator.onLine||document.visibilityState==='hidden')return
   if(pending.value)void syncEditor()
   if(previewPending.value)void flushAssignmentOutbox().then(loadPreview).catch(e=>{previewError.value=fail(e)})
+  if(ceilingState.value==='queued'||ceilingState.value==='retry')
+    void flushAssignmentPreviewCeilings().then(loadCeiling)
+      .catch(e=>{ceilingError.value=fail(e)})
 }
 onMounted(()=>{
   window.addEventListener('online',retryPendingOnReconnect)
@@ -766,7 +853,10 @@ watch(activeTab,(next)=>{
     void refreshRoster()
     void refreshConfirmedContacts()
   }
-  if(next==='rules'&&owner.value&&!previewBaseline.value)void loadPreview()
+  if(next==='rules'&&owner.value){
+    if(!previewBaseline.value)void loadPreview()
+    if(!ceilingBaseline.value)void loadCeiling()
+  }
 })
 watch(()=>scheduleDraft.endsAt,(value)=>{
   if(!value)scheduleDraft.blockAfterEnd=false
@@ -776,6 +866,7 @@ onUnmounted(()=>{
   baseline.value='';baselineText.value=''
   baselineSchedule.value='';baselineRetention.value=''
   resetPreview()
+  resetCeiling()
   window.removeEventListener('online',retryPendingOnReconnect)
   document.removeEventListener('visibilitychange',retryPendingOnReconnect)
 })
@@ -887,7 +978,7 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
 <template>
 <section class="approved-assignment-editor app" data-testid="fieldwork-assignment-editor">
 <div class="app-main" id="editor-content"><div class="content-inner">
-<div v-if="busy||dirty||dirtyPreview" class="editor-heading native-draft-state"><span id="draft-state">{{busy?t('Сохранение…'):t('Есть изменения')}}</span></div>
+<div v-if="busy||dirty||dirtyPreview||dirtyCeiling" class="editor-heading native-draft-state"><span id="draft-state">{{busy?t('Сохранение…'):t('Есть изменения')}}</span></div>
 <div v-if="editorStatus" class="form-section" role="status">
   <p>{{ t(editorStatus) }}</p>
   <button v-if="restoringDraft||pending||(!listing&&loadState!=='loading')" type="button" class="secondary" @click="syncEditor">{{ t('Обновить задание') }}</button>
@@ -931,6 +1022,32 @@ onUnmounted(()=>clearAssignmentEditorShellActions(editorShellOwner))
   <p v-if="previewError" class="validation-error" role="alert">{{previewError}}</p>
   <p v-if="previewNotice" role="status">{{previewNotice}}</p>
 </AssignmentPublicCardRules>
+<section class="rule-group" data-testid="assignment-preview-ceiling">
+  <h2>{{t('Public Card · потолок видимости задания')}}</h2>
+  <p class="hint">{{t('Отдельный подписанный предел будущей карточки. Он не выдаёт публичный доступ и не превращает обязательный GPS съёмки в разрешение показывать координаты.')}}</p>
+  <p class="hint">{{t('Ревизия')}} {{ceilingRevision}} · {{ceilingState}} · {{t('только приватный черновик')}}</p>
+  <fieldset :disabled="!editable||ceilingLoading||ceilingState==='queued'
+      ||ceilingState==='retry'||ceilingState==='conflict'">
+    <legend>{{t('Максимально допустимые поля')}}</legend>
+    <label v-for="field in PREVIEW_FIELD_KEYS" :key="field" class="rule-row">
+      <span><strong>{{t(ceilingFieldLabels[field])}}</strong></span>
+      <input class="switch" type="checkbox" role="switch"
+        :checked="ceilingFields[field]"
+        :data-testid="'assignment-preview-field-'+field"
+        @change="updateCeilingField(field,$event)">
+    </label>
+  </fieldset>
+  <div class="action-row">
+    <button type="button" :disabled="ceilingLoading"
+      data-testid="assignment-preview-refresh" @click="loadCeiling">{{t('Обновить черновик')}}</button>
+    <button type="button" :disabled="!editable||ceilingLoading||!ceilingBaseline
+        ||!dirtyCeiling||ceilingState==='queued'||ceilingState==='retry'
+        ||ceilingState==='conflict'" data-testid="assignment-preview-save"
+      @click="saveCeiling">{{t('Сохранить подписанный потолок')}}</button>
+  </div>
+  <p v-if="ceilingNotice" role="status">{{t(ceilingNotice)}}</p>
+  <p v-if="ceilingError" role="alert" class="validation-error">{{t(ceilingError)}}</p>
+</section>
 <div class="rule-group"><h2>{{ t('Нумерация') }}</h2><label class="rule-row"><span><strong>{{ t('AssignmentID как часть имени файла') }}</strong><small>{{ t('Единый порядковый номер после принятия файла сервером. Исходное имя сохраняется зашифрованным.') }}</small></span><input class="switch" type="checkbox" role="switch" name="numberFiles" v-model="draft.numberFiles" :disabled="!editable||busy"></label></div>
 <div class="rule-group"><h2>{{ t('Импорт') }}</h2><label class="rule-row"><span><strong>{{ t('Разрешить загрузку файлов из других источников') }}</strong><small>{{ t('При запрете принимаются только материалы с подписанной привязкой съёмки к заданию.') }}</small></span><input class="switch" type="checkbox" role="switch" name="allowExternalUpload" v-model="draft.allowImport" :disabled="!editable||busy"></label></div>
 <div class="rule-group"><h2>{{ t('Категории') }}</h2><label class="rule-row"><span><strong>{{ t('Категория обязательна') }}</strong><small>{{ t('Без категории файл считается незаполненным') }}</small></span><input class="switch" type="checkbox" role="switch" name="categoryRequired" v-model="draft.photoRequiredCategory" :disabled="!editable||busy"></label><label class="rule-row"><span><strong>{{ t('Ограничить список категорий') }}</strong><small>{{ t('Разрешить только категории из списка') }}</small></span><input class="switch" type="checkbox" role="switch" name="particularCategory" v-model="categoriesEnabled" :disabled="!editable||busy"></label><label class="field nested" v-show="categoriesEnabled">{{ t('Разрешённые категории') }}<textarea name="categories" rows="3" :placeholder="t('По одной категории в строке')" v-model="draft.photoCategories" :disabled="!editable||busy"></textarea></label></div>

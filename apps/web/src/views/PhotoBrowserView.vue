@@ -2297,6 +2297,12 @@ function openBrowserSettings():void{
       '[data-testid="browser-settings-close"]')?.focus()
   })
 }
+function openBrowserMaintenance():void{
+  if(!activeSession.value||settingsApplying.value)return
+  browserSettingsOpen.value=false
+  const query={...route.query,panel:'sync'}
+  void router.replace({path:'/browser',query})
+}
 function closeBrowserSettings():void{
   if(settingsApplying.value)return
   browserSettingsOpen.value=false
@@ -2726,6 +2732,8 @@ watch([activeSession,()=>visible.value],()=>{void warmCatalogMetadata()})
         <p v-if="archivePrefsNotice" role="status">{{ t(archivePrefsNotice) }}</p>
         <button v-if="archivePrefsConflict" type="button" :disabled="archivePrefsBusy||!activeSession.online"
           @click="acceptServerArchivePrefs">{{ t('Принять настройки сервера') }}</button>
+        <button type="button" class="primary-action" data-testid="browser-settings-maintenance"
+          @click="openBrowserMaintenance">{{ t('Синхронизация') }}</button>
         <p v-if="settingsError" role="alert">{{ t(settingsError) }}</p>
         </div>
       </section></div></Teleport>

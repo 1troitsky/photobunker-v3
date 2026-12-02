@@ -1,5 +1,4 @@
 import {exchangeReady} from './support/browser-ui'
-import {browserControl} from './support/browser-ui'
 import { test, expect } from '@playwright/test'
 
 // Each hard navigation starts asynchronous device unseal + signed reproof.
@@ -54,10 +53,11 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
 
     // Independently fingerprint-confirm a real recipient in the local
     // account-scoped encrypted Contacts book before using the picker.
-    await A.goto('/contacts')
+    await A.goto('/contacts?tab=contacts')
     await awaitVerifiedPickerSession(A,ownerSession)
     await A.getByTestId('contacts-lookup-id').fill(recipientId)
-    await A.getByRole('button',{name:'Проверить ключ'}).click()
+    await A.getByRole('button',{name:'Найти контакт'}).click()
+    await A.getByRole('button',{name:'Добавить в контакты'}).click()
     await expect(A.getByTestId('contacts-fingerprint')).toBeVisible()
     await A.getByTestId('contacts-fingerprint-ack').check()
     await A.getByRole('button',{name:'Подтвердить отпечаток'}).click()
@@ -68,10 +68,10 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
 
     await A.goto('/assignments')
     await awaitVerifiedPickerSession(A,ownerSession)
-    await A.getByRole('button',{name:'Создать задание'}).click()
+    await A.getByRole('button',{name:'Новое задание'}).click()
     await A.locator('#assignment-title').fill('CONTACT PICKER E2EE ASSIGNMENT')
     await A.locator('#assignment-instructions').fill('Photo assignment')
-    await A.getByRole('button',{name:'Создать зашифрованное задание'}).click()
+    await A.getByRole('button',{name:'Создать задание'}).click()
     // First prove the encrypted draft is durable on the correct owner.
     // Never infer a successful save from the modal closing.
     await expect.poll(()=>A.evaluate(async owner=>{
@@ -88,7 +88,11 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
       if(drafts.length!==1)throw Error('qa385.owner_draft_not_unique')
       return drafts[0]!.id
     },ownerSession.accountId)
-    await browserControl(A,'Синхронизировать')
+    await A.evaluate(async()=>{
+      const outbox=await import(
+        '/src/features/assignments/application/assignment-outbox.ts')
+      await outbox.flushAssignmentOutbox()
+    })
     // The real signed ACK is distinct from the optimistic local E2EE row.
     await expect.poll(()=>A.evaluate(async id=>{
       const outbox=await import(
@@ -96,16 +100,15 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
       const verified=await outbox.listAllServerAssignments()
       return verified.some(row=>row.assignmentId===id)
     },localAssignmentId),{timeout:45_000}).toBe(true)
-    // A persisted ACK is not sufficient if Vue loses the selected detail.
-    await expect(A.locator('.assignment-detail code').first()).toBeVisible()
-    const assignmentId=(await A.locator('.assignment-detail code').first()
-      .textContent())?.trim()??''
-    expect(assignmentId).toBe(localAssignmentId)
+    const assignmentId=localAssignmentId
     expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
-    await A.getByTestId('open-fieldwork-editor').click()
+    await A.goto('/assignments/'+assignmentId+'/edit')
+    await awaitVerifiedPickerSession(A,ownerSession)
     await expect(A.getByTestId('fieldwork-assignment-editor')).toBeVisible()
     await A.getByRole('tab',{name:'Участники'}).click()
-    const chosen=A.getByTestId('editor-confirmed-contact-'+recipientId)
+    await A.getByRole('button',{name:/Добавить участника/}).click()
+    const inviteSheet=A.getByRole('dialog',{name:'Добавить участника'})
+    const chosen=inviteSheet.getByRole('button',{name:/Trusted photographer/})
     await expect(chosen).toContainText('Trusted photographer',{timeout:20000})
 
     // Contact selection is a local UI action, not a signed invite/grant.
@@ -115,7 +118,7 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
       return {http:res.status,count:data.items?.length}
     },assignmentId)
     expect(before).toEqual({http:200,count:0})
-    await chosen.getByRole('button',{name:'Выбрать'}).click()
+    await chosen.click()
     await expect(A.locator('#editor-recipient-id')).toHaveValue(recipientId)
     await expect(A.getByText('Контакт выбран, ключ подтверждён. Приглашение ещё не отправлено.'))
       .toBeVisible({timeout:15000})
@@ -127,17 +130,21 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
     expect(stillBefore).toBe(0)
     await A.getByRole('button',{name:'Отправить подписанное приглашение'}).click()
     await expect(A.getByTestId('editor-participant-'+recipientId))
-      .toContainText('Ожидает принятия',{timeout:20000})
+      .toContainText('Приглашён',{timeout:20000})
+    await A.evaluate(async()=>{
+      const outbox=await import(
+        '/src/features/assignments/application/assignment-outbox.ts')
+      await outbox.flushAssignmentOutbox()
+    })
 
     await B.goto('/assignments')
     await awaitVerifiedPickerSession(B,recipientSession)
-    await B.getByRole('button',{name:'Обновить',exact:true}).click()
     await expect(B.getByText('Приглашения',{exact:true})).toBeVisible({timeout:20000})
     await B.getByRole('button',{name:'Ключ владельца'}).click()
     await B.getByLabel('Я сверил отпечаток владельца').check()
     await B.getByRole('button',{name:'Подтвердить владельца'}).click()
     await B.getByRole('button',{name:'Принять задание'}).click()
-    await expect(B.locator('.assignment-card-name'))
+    await expect(B.getByTestId('assignment-card-'+assignmentId).locator('.task-title'))
       .toContainText('CONTACT PICKER E2EE ASSIGNMENT',{timeout:20000})
     // The mere contact selection did not provide a media DEK.
     const mediaGrants=await B.evaluate(async()=>{
@@ -156,12 +163,17 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
 
     // V-24: owner revokes the same accepted invitation using an immutable
     // owner-account-signed operation, not a local UI-only roster flag.
-    await A.getByRole('button',{name:'Обновить список'}).click()
+    await A.reload()
+    await awaitVerifiedPickerSession(A,ownerSession)
+    await A.getByRole('tab',{name:'Участники'}).click()
     const participant=A.getByTestId('editor-participant-'+recipientId)
-    await expect(participant).toContainText('Принято сервером',{timeout:20000})
+    await expect(participant).toContainText('Исполнитель',{timeout:20000})
     A.on('dialog',dialog=>dialog.accept())
-    await participant.getByRole('button',{name:'Исключить'}).click()
-    await expect(participant).toContainText('Исключён владельцем',{timeout:25000})
+    await participant.locator('button').click()
+    await A.getByRole('dialog',{name:'Участник задания'})
+      .getByRole('button',{name:'Исключить участника'}).click()
+    await expect(A.getByText('Исключение подписано и принято сервером.'))
+      .toBeVisible({timeout:25000})
     const signedRemoval=await A.evaluate(async id=>{
       const membership=await import('/src/features/assignments/application/assignment-outbox.ts')
       const roster=await membership.listAssignmentParticipants(id)
@@ -186,7 +198,6 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
     // independently verified signed revocation, never a plaintext title,
     // a server-only removed flag or a resurrected invitation grant.
     await B.goto('/assignments')
-    await B.getByRole('button',{name:'Обновить',exact:true}).click()
     const notices=B.getByTestId('assignment-removal-notices')
     await expect(notices.getByText('Исключён владельцем'))
       .toBeVisible({timeout:25000})
@@ -275,13 +286,16 @@ test('P1-26: confirmed contact → explicit owner-signed assignment invitation, 
     // Offline reload retains the REASON this user's assignment vanished,
     // by re-verifying the saved owner's original removal signature using
     // only the fingerprint-confirmed local owner pin, without fetching media.
-    await B.getByRole('button',{name:'Обновить',exact:true}).click()
+    await B.getByRole('navigation',{name:'Главная навигация'})
+      .getByRole('link',{name:'Профиль / Настройки'}).click()
+    await B.getByRole('navigation',{name:'Главная навигация'})
+      .getByRole('link',{name:'Задания',exact:true}).click()
     const offlineHistory=B.locator('[data-testid^="assignment-offline-removal-"]')
     await expect(offlineHistory).toHaveCount(1)
     await expect(offlineHistory).toContainText('Исключён владельцем')
     await expect(offlineHistory).toContainText(
       'Подпись исключения повторно проверена по ранее подтверждённому ключу')
-    await expect(B.locator('.assignment-card-name')).toHaveCount(0)
+    await expect(B.locator('[data-testid^="assignment-card-"]')).toHaveCount(0)
     await B.context().setOffline(false)
   }finally{await ctxA.close();await ctxB.close()}
 })

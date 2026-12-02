@@ -42,7 +42,7 @@ test('P2 V-48: authenticated JPEG ratio presets and +90° rotate are real raster
     await page.getByTestId('file-viewer-aspect-four-three').click()
     await expect(page.getByTestId('file-viewer-aspect-four-three'))
       .toHaveAttribute('aria-pressed','true')
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Рисовать',exact:true}).click()
     const preview=page.getByTestId('file-viewer-crop-preview')
     await expect(preview).toBeVisible({timeout:30000})
     const first=await preview.evaluate((image:HTMLImageElement)=>({
@@ -51,15 +51,15 @@ test('P2 V-48: authenticated JPEG ratio presets and +90° rotate are real raster
     expect(first.width/first.height).toBeLessThan(1.35)
 
     // Recompose after the next preset, not just visually restyle the old blob.
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Кадр',exact:true}).click()
     await page.getByTestId('file-viewer-aspect-square').click()
     await expect(preview).toHaveCount(0)
     await expect(page.getByTestId('file-viewer-aspect-square'))
       .toHaveAttribute('aria-pressed','true')
     await page.getByTestId('file-viewer-rotate-right').click()
-    await expect(page.getByTestId('file-viewer-crop-turn')).toHaveValue('1')
     await expect(page.getByTestId('file-viewer-aspect-square'))
       .toHaveAttribute('aria-pressed','true')
-    await page.getByTestId('file-viewer-create-crop').click()
+    await page.locator('.native-photo-tools').getByRole('button',{name:'Рисовать',exact:true}).click()
     await expect(preview).toBeVisible({timeout:30000})
     const square=await preview.evaluate((image:HTMLImageElement)=>({
       width:image.naturalWidth,height:image.naturalHeight}))

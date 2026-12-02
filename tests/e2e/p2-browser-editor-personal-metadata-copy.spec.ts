@@ -40,7 +40,7 @@ test('P2 V-47: private Info edits create only a separate AES-GCM personal copy w
     const personalRow=page.getByTestId('browser-row-media:'+source.id)
     await expect(personalRow).toBeVisible()
     await personalRow.getByTestId('browser-file-menu-toggle').click()
-    await personalRow.getByRole('link',{
+    await page.getByTestId('browser-file-menu-panel').getByRole('link',{
       name:'Редактировать личные метаданные файла '+source.id+' (новая копия)',
     }).click()
     await expect(page).toHaveURL(
@@ -48,8 +48,6 @@ test('P2 V-47: private Info edits create only a separate AES-GCM personal copy w
     const name=page.getByTestId('private-copy-name')
     await expect(name).toBeVisible({timeout:30000})
     await expect(name).toHaveValue('PRIVATE-METADATA-SOURCE.jpg')
-    await expect(page.getByTestId('file-viewer-info'))
-      .toContainText('PRIVATE-METADATA-SOURCE.jpg')
     await expect(page.getByTestId('editor-shell-save')).toBeDisabled()
     await name.fill('MISLEADING-MIME.mp4')
     await expect(page.getByTestId('private-copy-invalid')).toBeVisible()
@@ -57,22 +55,22 @@ test('P2 V-47: private Info edits create only a separate AES-GCM personal copy w
     await name.fill('PRIVATE-METADATA-EDITED.jpg')
     await page.getByTestId('private-copy-description')
       .fill('Новое описание, зашифрованное на устройстве')
-    await page.getByTestId('private-copy-category').fill('Фасад')
+    await page.getByTestId('private-copy-category').selectOption({label:'Фасад'})
     await page.getByRole('button',{name:'Изменить тег source-tag'}).click()
     await page.getByTestId('private-copy-tag-text').fill('visible-private')
     await page.getByTestId('private-copy-tag-editor')
-      .getByRole('button',{name:'Готово'}).click()
+      .getByRole('button',{name:'Сохранить'}).click()
     await page.getByTestId('private-copy-add-tag').click()
     await page.getByTestId('private-copy-tag-text').fill('field-notes')
     await page.getByTestId('private-copy-tag-editor')
-      .getByRole('button',{name:'Готово'}).click()
+      .getByRole('button',{name:'Добавить'}).click()
     await expect(page.getByTestId('private-copy-tags'))
       .toContainText('visible-private')
     await expect(page.getByTestId('editor-shell-save')).toBeEnabled()
 
     // A refused Cancel preserves ALL unsaved private fields and file identity.
-    page.once('dialog',d=>d.dismiss())
     await page.getByTestId('editor-shell-cancel').click()
+    await page.getByRole('dialog').getByRole('button',{name:'Продолжить'}).click()
     await expect(page).toHaveURL(/\/edit\?tab=info$/)
     await expect(name).toHaveValue('PRIVATE-METADATA-EDITED.jpg')
     await expect(page.getByTestId('private-copy-tags'))
@@ -81,12 +79,10 @@ test('P2 V-47: private Info edits create only a separate AES-GCM personal copy w
     // Continue entirely offline: E2EE media and metadata must be durable
     // locally without a synthetic Garage ACK or public plaintext metadata.
     await context.setOffline(true)
-    page.once('dialog',d=>d.accept())
     await page.getByTestId('editor-shell-save').click()
+    await page.getByRole('dialog').getByRole('button',{name:'Сохранить',exact:true}).click()
     await expect(page).toHaveURL(
       new RegExp('/browser/file/media/'+source.id+'$'),{timeout:30000})
-    await expect(page.getByText(/Личная копия зашифрована в локальной очереди Browser/))
-      .toBeVisible()
     const saved=await page.evaluate(async originalId=>{
       const m=await import('/src/features/media/application/media-outbox.ts')
       const rows=await m.listLocalMedia()

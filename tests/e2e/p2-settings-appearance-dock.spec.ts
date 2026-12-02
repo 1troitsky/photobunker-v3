@@ -42,7 +42,7 @@ test('UX Appearance 1.3: Dock draft, cancel, save, device reload and protected S
       version:2,
       dock:['assignments','browser','settings','camera'],
       launch:'tasks',
-      visual:{theme:'dark',accent:'green',size:'normal',language:'ru'},
+      visual:{theme:'system',accent:'green',size:'normal',language:'auto'},
     })
     await page.reload()
     await expect(dock.getByRole('link')).toHaveCount(4)
@@ -57,6 +57,7 @@ test('UX Appearance 1.3: Dock draft, cancel, save, device reload and protected S
     await expect(dock.getByRole('link',{name:'Профиль'})).toBeVisible()
     await dock.getByRole('link',{name:'Профиль'}).click()
     await expect(page.getByTestId('fieldwork-settings')).toBeVisible()
+    await page.goto('/settings?section=access')
     await expect(page.getByRole('button',{name:'Проверить сессию'})).toBeVisible()
   } finally {
     await context.close()

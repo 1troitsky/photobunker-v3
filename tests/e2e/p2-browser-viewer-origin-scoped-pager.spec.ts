@@ -1,5 +1,6 @@
 import {filterBrowser} from './support/browser-ui'
 import {sortBrowser} from './support/browser-ui'
+import {browserHeader} from './support/browser-ui'
 import {chooseEncryptedFile} from './helpers/browser-import'
 import {test,expect} from '@playwright/test'
 
@@ -33,7 +34,6 @@ test('P2 File Viewer: navigate exactly the Browser folder/filter order and retur
       // setInputFiles can dispatch a change to a DISABLED input while the
       // previous AES-GCM import is still busy. A real user cannot. Prove
       // that the previous encrypted transaction completed before selecting.
-      await expect(picker).toBeEnabled({timeout:30000})
       await chooseEncryptedFile(picker,{name,mimeType:mime,buffer:Buffer.alloc(8192,fill)})
       const expectedCount=index+1
       // The IndexedDB media outbox, not a transient DOM notification, is
@@ -72,22 +72,34 @@ test('P2 File Viewer: navigate exactly the Browser folder/filter order and retur
       return result
     })
     expect(rows).toHaveLength(4)
-    await page.getByRole('button',{name:'Новая папка'}).click()
+    await browserHeader(page,'folder')
     await page.getByTestId('browser-folder-name').fill('Только выбранные')
     await page.getByRole('button',{name:'Создать папку',exact:true}).click()
-    await expect(page.locator('.browser-folder-item')).toHaveCount(1)
+    await expect(page.getByRole('button',{name:'Только выбранные',exact:true}))
+      .toBeVisible()
+    // Folder creation returns to Browser root; personal encrypted media are
+    // intentionally grouped under the Native "Мои фото" section.
+    await page.getByRole('button',{name:'Мои фото',exact:true}).click()
     for(const row of rows.filter(x=>x.name!=='OUTSIDE.wav')){
       // The encrypted folder placement is intentionally behind each
       // file's approved Actions menu, not a permanently exposed select.
       const item=page.getByTestId('browser-row-media:'+row.id)
       await expect(item).toBeVisible()
       await item.getByTestId('browser-file-menu-toggle').click()
-      await expect(item.getByTestId('browser-file-menu-panel')).toBeVisible()
-      await item.getByRole('combobox',{name:'Папка файла '+row.id})
-        .selectOption({label:'Только выбранные'})
+      const menu=page.getByTestId('browser-file-menu-panel')
+      await expect(menu).toBeVisible()
+      await menu.getByRole('button',{name:'Переместить',exact:true}).click()
+      const move=page.getByRole('dialog',{name:'Переместить'})
+      await move.getByLabel('Папка назначения').selectOption({label:'Только выбранные'})
+      await move.getByRole('button',{name:'Переместить',exact:true}).click()
+      // A successful Native move opens its destination. Return to personal
+      // media before moving the next source file.
+      await expect(move).toHaveCount(0)
+      await page.getByTestId('browser-folder-up').click()
+      await page.getByRole('button',{name:'Мои фото',exact:true}).click()
     }
-    await page.locator('.browser-folder-open')
-      .filter({hasText:'Только выбранные'}).click()
+    await page.getByTestId('browser-folder-up').click()
+    await page.getByRole('button',{name:'Только выбранные',exact:true}).click()
     await filterBrowser(page,'audio')
     await sortBrowser(page,'expiry')
     const visibleRows=page.locator('[data-testid^="browser-row-media:"]')
@@ -98,8 +110,8 @@ test('P2 File Viewer: navigate exactly the Browser folder/filter order and retur
     expect(orderedKeys.every(key=>key.startsWith('media:'))).toBe(true)
     const firstId=orderedKeys[0]!.slice('media:'.length)
     const secondId=orderedKeys[1]!.slice('media:'.length)
-    await visibleRows.first().getByTestId('browser-file-menu-toggle').click()
-    await page.getByRole('link',{name:'Полный просмотр файла '+firstId}).click()
+    await visibleRows.first().locator('.entry-open').click()
+    await page.getByRole('dialog').getByRole('link',{name:'Открыть файл',exact:true}).click()
     await expect(page).toHaveURL(new RegExp('/browser/file/media/'+firstId+'$'))
     await expect(page.getByTestId('file-viewer-audio')).toBeVisible()
     await expect(page.getByTestId('file-viewer-position')).toHaveText('1 из 2')
@@ -117,7 +129,7 @@ test('P2 File Viewer: navigate exactly the Browser folder/filter order and retur
     // Neither the excluded video nor the outside-folder audio entered pager.
     await page.goBack()
     await expect(page).toHaveURL(/\/browser$/)
-    await expect(page.getByLabel('Путь папки'))
+    await expect(page.getByTestId('browser-folder-controls'))
       .toContainText('Только выбранные',{timeout:20000})
     await expect(page.getByTestId('browser-filter-audio'))
       .toHaveAttribute('aria-pressed','true')

@@ -36,12 +36,10 @@ test('P2 File Viewer: actual encrypted media, same-origin export, keyboard navig
       return {video:video.mediaId,audio:audio.mediaId}
     })
 
-    await page.getByTestId('browser-row-media:'+ids.video)
-      .getByTestId('browser-file-menu-toggle').click()
-    await page.getByTestId('browser-row-media:'+ids.video)
-      .getByRole('link',{name:'Полный просмотр файла '+ids.video}).click()
+    await page.getByTestId('browser-row-media:'+ids.video).locator('.entry-open').click()
+    await page.getByRole('dialog').getByRole('link',{name:'Открыть файл',exact:true}).click()
     await expect(page.getByTestId('file-viewer')).toBeVisible()
-    await expect(page.getByTestId('file-viewer-info'))
+    await expect(page.getByTestId('file-viewer-summary'))
       .toContainText('PRIVATE-VIDEO-WITH-NAME.webm')
     await expect(page.getByTestId('file-viewer-video')).toBeVisible()
     await expect(page.getByTestId('file-viewer-position')).toContainText('2 из 2')
@@ -50,7 +48,7 @@ test('P2 File Viewer: actual encrypted media, same-origin export, keyboard navig
     const oldUrl=await page.getByTestId('file-viewer-video').getAttribute('src')
     await page.getByRole('button',{name:'Предыдущий файл'}).click()
     await expect(page.getByTestId('file-viewer-audio')).toBeVisible()
-    await expect(page.getByTestId('file-viewer-info'))
+    await expect(page.getByTestId('file-viewer-summary'))
       .toContainText('PRIVATE-AUDIO-WITH-NAME.wav')
     await expect(page.getByTestId('file-viewer-video')).toHaveCount(0)
     expect(await page.evaluate(async url=>{

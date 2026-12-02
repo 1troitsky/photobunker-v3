@@ -1,10 +1,9 @@
-import {browserControl} from './support/browser-ui'
 import {revokeGeolocation} from './helpers/native-permissions'
 import {expect,test,type Browser,type Page} from '@playwright/test'
 
 async function requestGpsFromApprovedSheet(page:Page):Promise<void>{
-  await page.getByTestId('camera-open-assignment').click()
-  await page.getByRole('button',{name:'Получить GPS'}).click()
+  await page.getByTestId('camera-gps-pill').click()
+  await page.getByTestId('camera-gps-locate').click()
   await page.getByTestId('camera-sheet-close').click()
 }
 type GeoOptions=Readonly<{enableHighAccuracy?:boolean;maximumAge?:number;timeout?:number}>
@@ -21,8 +20,11 @@ async function register(page:Page):Promise<void>{
 
 async function cameraReady(page:Page,assignmentId?:string):Promise<void>{
   await page.goto(assignmentId?'/camera?assignmentId='+assignmentId:'/camera')
-  if(assignmentId)await expect(page.locator('#camera-assignment'))
-    .toHaveValue(assignmentId,{timeout:30000})
+  if(assignmentId){
+    await page.getByTestId('camera-open-assignment').click()
+    await expect(page.locator('#camera-assignment')).toHaveValue(assignmentId,{timeout:30000})
+    await page.getByTestId('camera-sheet-close').click()
+  }
   await expect.poll(()=>page.locator('video')
     .evaluate(el=>(el as HTMLVideoElement).videoWidth),{timeout:30000})
     .toBeGreaterThan(0)
@@ -40,20 +42,22 @@ async function localPhotos(page:Page){
 }
 
 async function makeSignedGpsRequiredAssignment(page:Page):Promise<string>{
+  const title='Synthetic QA GPS consent assignment'
   await page.goto('/assignments')
-  await page.getByRole('button',{name:'Создать задание'}).click()
-  await page.locator('#assignment-title').fill('Synthetic QA GPS consent assignment')
-  await page.locator('#assignment-instructions').fill('GPS consent must be requested and checked')
-  await page.getByRole('button',{name:'Создать зашифрованное задание'}).click()
-  await browserControl(page,'Синхронизировать')
-  const code=page.locator('.assignment-detail code').first()
-  await expect(code).toBeVisible({timeout:30000})
-  const assignmentId=(await code.textContent())?.trim()??''
-  expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/)
-  await page.locator('#assignment-gps-required').check()
-  await page.getByRole('button',{name:'Подписать новые правила'}).click()
-  await expect(page.getByText('Версия правил: 2')).toBeVisible({timeout:30000})
-  return assignmentId
+  await page.getByRole('button',{name:'Новое задание',exact:true}).click()
+  await page.locator('#assignment-title').fill(title)
+  await page.getByRole('tab',{name:'Правила',exact:true}).click()
+  await page.locator('[name="gpsRequired"]').check()
+  await page.getByTestId('assignment-editor-save').click()
+  const card=page.getByTestId(/^assignment-card-/).filter({hasText:title})
+  await expect(card.getByText('В работе',{exact:true})).toBeVisible()
+  const id=(await card.getAttribute('data-testid'))!.slice('assignment-card-'.length)
+  await expect.poll(()=>page.evaluate(async id=>{
+    const {listAllServerAssignments}=await import('/src/features/assignments/application/assignment-outbox.ts')
+    const row=(await listAllServerAssignments()).find(row=>row.assignmentId===id)
+    return row?.policyRevision===2&&JSON.parse(row.policyAmendmentContract??'{}').requiredGps
+  },id)).toBe(true)
+  return id
 }
 
 // Product regression addition to the unmodified QA #258 test file.
@@ -67,7 +71,7 @@ for(const required of [false,true]){
       const assignmentId=required?await makeSignedGpsRequiredAssignment(page):undefined
       await cameraReady(page,assignmentId)
       await requestGpsFromApprovedSheet(page)
-      await expect(page.getByTestId('camera-gps-indicator')).toContainText('GPS · ±')
+      await expect(page.getByTestId('camera-gps-pill')).toContainText('GPS ±')
       await revokeGeolocation(page)
       await expect.poll(()=>page.evaluate(async()=>
         (await navigator.permissions.query({name:'geolocation'})).state)).not.toBe('granted')

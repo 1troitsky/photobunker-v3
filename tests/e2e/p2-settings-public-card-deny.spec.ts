@@ -7,7 +7,7 @@ test('Public Card 1.1: unknown and expired links fail closed without leaking met
     await expect(page.locator('.shell-header')).toHaveCount(0)
     await expect(page.locator('.shell-dock')).toHaveCount(0)
     await expect(page.getByRole('heading',{name:'Карточка недоступна'})).toBeVisible()
-    await expect(page.getByText('Ссылка не найдена, срок действия истёк или доступ к файлу закрыт.',{exact:false})).toBeVisible()
+    await expect(page.getByText('Ссылка не найдена, истекла или отозвана',{exact:false})).toBeVisible()
     await expect(page.getByRole('button',{name:/скачать/i})).toBeDisabled()
     // The public Fieldwork header deliberately renders the brand icon.
     // Still forbid ALL media elements outside that single verified logo:

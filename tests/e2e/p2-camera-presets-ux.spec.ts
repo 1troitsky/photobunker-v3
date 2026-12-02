@@ -11,7 +11,7 @@ test('Camera Fieldwork 1.2: encrypted device preset with real photo, video and a
   await expect(page.getByTestId('camera-fieldwork')).toBeVisible()
   await page.getByTestId('camera-open-settings').click()
   const sheet=page.getByTestId('camera-settings-panel')
-  await expect(sheet).toHaveCSS('position','fixed')
+  await expect(page.getByTestId('camera-details')).toHaveCSS('position','fixed')
   await expect(page.getByTestId('camera-preset-select')).toHaveAttribute('data-selected-preset','default')
   await expect(page.getByTestId('camera-viewfinder')).toHaveCSS('aspect-ratio','4 / 3')
   await page.getByTestId('camera-photo-aspect').selectOption('1:1')
@@ -41,8 +41,8 @@ test('Camera Fieldwork 1.2: encrypted device preset with real photo, video and a
   const savedId=await page.getByTestId('camera-preset-select').getAttribute('data-selected-preset')
   expect(savedId).toMatch(/^custom-/)
   await page.getByTestId('camera-sheet-close').click()
-  await expect(page.getByTestId('camera-grid')).toBeVisible()
-  await expect(page.getByTestId('camera-gps-indicator')).toHaveCount(0)
+  await expect(page.locator('#grid')).toBeVisible()
+  await expect(page.getByTestId('camera-gps-pill')).toBeHidden()
 
   // Page reload may use the already installed encrypted cache. No fake
   // cloud save or plaintext localStorage is needed for the device preset.
@@ -63,8 +63,11 @@ test('Camera Fieldwork 1.2: encrypted device preset with real photo, video and a
   await expect(page.getByTestId('camera-gps-visibility')).not.toBeChecked()
 
   await page.getByTestId('camera-preset-add').click()
-  await expect(page.getByTestId('camera-preset-status')).toHaveText(
-    'camera.preset_duplicate')
+  await expect(page.getByTestId('camera-preset-status'))
+    .toContainText('Пресет зашифрован')
+  await expect(page.getByTestId('camera-preset-name')).toHaveValue(/Новый пресет/)
+  expect(await page.getByTestId('camera-preset-select').getAttribute('data-selected-preset'))
+    .not.toBe(savedId)
   // Confirm no named secret or full preset entered browser localStorage.
   expect(await page.evaluate(()=>Object.values(localStorage)
     .some(x=>x.includes('Private Fieldwork')))).toBe(false)
