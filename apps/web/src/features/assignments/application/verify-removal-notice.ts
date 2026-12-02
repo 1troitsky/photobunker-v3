@@ -1,3 +1,4 @@
+import {validAssignmentRole} from '../domain/assignment-role'
 import {importSpki,verify} from '../../identity/infrastructure/crypto'
 import {pinnedPeer} from '../../sharing/key-directory'
 import type {SignedDirectory} from '../../sharing/key-directory'
@@ -50,7 +51,7 @@ export async function verifyAssignmentRemovalNotice(
     throw Error('assignment.removal_notice_unverified')
   const invite=exactContract(item.invitationContract,inviteFields)
   const removal=exactContract(item.removalContract,removeFields)
-  if(invite.version!==1||invite.role!=='contributor'
+  if(invite.version!==1||!validAssignmentRole(invite.role)
     ||invite.inviteId!==item.inviteId
     ||invite.assignmentId!==item.assignmentId
     ||invite.ownerAccountId!==item.ownerAccountId

@@ -130,12 +130,17 @@ final class PublicCardTest extends TestCase
     private function assignmentCapture():string
     {
         $id=(string)Str::uuid();
-        DB::table('assignment_records_v1')->insert([
-            'id'=>$id,'owner_account_id'=>$this->account,'operation_id'=>(string)Str::uuid(),
-            'contract_hash'=>str_repeat('a',64),'contract_json'=>'{}','owner_signature'=>'fixture',
-            'private_envelope_json'=>'{}','starts_at'=>now()->subHour()->getTimestampMs(),
-            'created_at'=>now(),'updated_at'=>now(),
-        ]);
+        $raw=json_encode([
+            'version'=>1,'assignmentId'=>$id,'operationId'=>(string)Str::uuid(),
+            'ownerAccountId'=>$this->account,'revision'=>1,'policyRevision'=>1,'state'=>'active',
+            'startsAt'=>now()->subHour()->getTimestampMs(),'endsAt'=>null,
+            'photoGoal'=>null,'allowedMedia'=>['photo'],
+            'privateEnvelope'=>['version'=>1,'iv'=>P::encode(random_bytes(12)),
+                'ciphertext'=>P::encode(random_bytes(128)),
+                'wrappedKey'=>['iv'=>P::encode(random_bytes(12)),'ciphertext'=>P::encode(random_bytes(48))]],
+        ],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $this->postJson('/assignments/v1',['contract'=>$raw,
+            'signature'=>$this->signature("pb3.assignment.v1\n".$raw)])->assertCreated();
         $capture=json_encode(['version'=>2,'capture'=>['assignmentId'=>$id,'ownerAccountId'=>$this->account]]);
         $this->contract['sourceContractHash']=hash('sha256',$capture);
         DB::table('photo_records')->where('id',$this->source)->update([

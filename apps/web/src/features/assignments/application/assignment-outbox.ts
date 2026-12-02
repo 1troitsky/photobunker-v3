@@ -1,3 +1,4 @@
+import { validAssignmentRole, type AssignmentRole } from '../domain/assignment-role'
 import Dexie, { type Table } from 'dexie'
 import { shallowRef } from 'vue'
 import {mixedCreationStage,validMixedCreationIntent} from '../domain/mixed-creation'
@@ -109,8 +110,7 @@ export type AssignmentListing={
   startsAt:number
   endsAt:number|null
 }
-export type AssignmentRole='contributor'|'viewer'|'curator'
-export function validAssignmentRole(value:unknown):value is AssignmentRole{return value==='contributor'||value==='viewer'||value==='curator'}
+export { validAssignmentRole, type AssignmentRole } from '../domain/assignment-role'
 type ReinviteProof={contract:string;signature:string}
 type RejoinCache={key:string;inviteId:string;covered:Record<string,string>;ownerAccountId:string;accountId:string}
 export type ReceivedAssignmentInvite={
@@ -2087,7 +2087,7 @@ export async function prepareGrantMembership(assignmentId:string,recipientId:str
   if(!Array.isArray(response.items)||response.items.length!==expected.length||!expected.length)
     throw Error('assignment.grant_epoch_conflict')
   const key=await importSpki(owner===s.accountId?s.pkg.accountSpki:(await pinnedPeer(owner)).accountSpki)
-  const members=[]
+  const members:{accountId:string;inviteId:string;inviteHash:string}[]=[]
   for(let i=0;i<response.items.length;i++){
     const row=response.items[i]!,p=JSON.parse(row.contract)
     if(row.accountId!==expected[i]||p.version!==1||p.assignmentId!==assignmentId
