@@ -1,4 +1,3 @@
-import {closeBrowserSettings} from './support/browser-ui'
 import {exchangeReady,openPhotoExchange} from './support/browser-ui'
 import {browserControl} from './support/browser-ui'
 import { test, expect } from '@playwright/test'
@@ -169,6 +168,7 @@ test('P1-03: signed recipient key, manual fingerprint, E2EE grant and revoke',as
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const uuid=(await page.locator('.foundation-card code').first().textContent())?.trim()
     expect(uuid).toMatch(/^[a-f0-9-]{36}$/)
     await page.goto('/browser')
@@ -187,11 +187,12 @@ test('P1-03: signed recipient key, manual fingerprint, E2EE grant and revoke',as
     await expect(owner.getByText(/Зашифровано и сохранено локально/)).toBeVisible()
     await owner.getByRole('link',{name:'Browser',exact:true}).click()
     await browserControl(owner,'Синхронизировать')
-    await expect(owner.locator('.photo-row').first()).toHaveAttribute('data-sync-state','synced',{timeout:30000})
+    await owner.getByTestId('browser-tab-personal').click()
+    await expect(owner.getByTestId(/^browser-row-photo:/)).toHaveAttribute('data-sync-state','synced',{timeout:30000})
 
     // First-contact safety verification is explicit; there is no silent TOFU.
     await openPhotoExchange(owner)
-await owner.locator('#recipient-account-id').fill(recipientId)
+    await owner.locator('#recipient-account-id').fill(recipientId)
     await owner.getByRole('button',{name:'Проверить ключ'}).click()
     await expect(owner.getByText('Отпечаток получателя',{exact:true})).toBeVisible()
     await owner.getByLabel('Я сверил отпечаток получателя').check()
@@ -208,15 +209,14 @@ await owner.locator('#recipient-account-id').fill(recipientId)
     await expect(owner.getByText(/ · sent/).first()).toBeVisible({timeout:30000})
 
     await openPhotoExchange(recipient)
-await recipient.getByRole('button',{name:'Обновить полученные'}).click()
+    await recipient.getByRole('button',{name:'Обновить полученные'}).click()
     await expect(recipient.getByRole('button',{name:'Ключ отправителя'})).toBeVisible()
     await recipient.getByRole('button',{name:'Ключ отправителя'}).click()
     await expect(recipient.getByText('Отпечаток отправителя',{exact:true})).toBeVisible()
     await recipient.getByLabel('Я сверил отпечаток отправителя').check()
     await recipient.getByRole('button',{name:'Подтвердить отправителя'}).click()
     await recipient.getByRole('button',{name:'Открыть полученное'}).click()
-    await closeBrowserSettings(recipient)
-    const decrypted=recipient.locator('img.decrypted-preview')
+    const decrypted=recipient.getByTestId('browser-preview').locator('img')
     await expect(decrypted).toBeVisible()
     await expect.poll(()=>decrypted.evaluate(el=>(el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0)
@@ -267,6 +267,7 @@ test('P1-04: A creates encrypted assignment, B accepts and submits a photo grant
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const id=(await page.locator('.foundation-card code').first().textContent())?.trim()??''
     expect(id).toMatch(/^[a-f0-9-]{36}$/)
     await page.goto('/browser')
@@ -432,6 +433,7 @@ test('P1-04: real assignment UI creates, invites, accepts and delivers encrypted
     await page.getByLabel('Я сохранил ключ восстановления').check()
     await page.getByRole('button',{name:'Завершить регистрацию'}).click()
     await expect(page.locator('[data-testid="shell-status-link"][data-session-state="online"]')).toBeVisible()
+    await page.goto('/settings?section=access')
     const id=(await page.locator('.foundation-card code').first().textContent())?.trim()??''
     expect(id).toMatch(/^[0-9a-f-]{36}$/)
     await page.goto('/browser')
